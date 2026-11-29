@@ -7151,6 +7151,7 @@ async function caricaAlnus() {
     state.alnus = { fotografie: foto || [], apertura, controllo, fotoOf,
       giacApertura: gA.data || [], giacControllo: gC.data || [], ofRighe: o.data || [], movimenti: m.data || [],
       movimentiTotali: count == null ? null : count };
+    await caricaCollaudoAllineati();
   } catch (e) { state.alnus = null; }
 }
 let alnusTipi = null;   // Map codice -> tipo_parte dall'anagrafica materiali
@@ -8043,6 +8044,38 @@ function collaudoSistematiLeggi() {
   catch (e) { return {}; }
 }
 function collaudoSistematiScrivi(x) { try { localStorage.setItem(COLLAUDO_SISTEMATI_CHIAVE, JSON.stringify(x)); } catch (e) {} }
+// «✓ ALLINEATO» NEL DATABASE (29 nov, Nico: "una cosa definitiva che dice ok, siamo
+// allineati"). Tabella `collaudo_allineati` (strumenti/migrazione-collaudo-allineati.sql):
+// codice, differenza di quando e' stato segnato, MOTIVO obbligatorio, chi e quando.
+// Uguale per tutti gli admin e su ogni PC; la regola resta quella della ✕: vale finche'
+// la differenza e' quella, se cambia la riga ricompare con «era allineato a …».
+// `state.collaudoAllineati`: undefined = non letta, null = tabella assente (allora
+// resta la ✕ del browser di prima), Map codice -> riga.
+async function caricaCollaudoAllineati() {
+  try {
+    const { data, error } = await sb.from('collaudo_allineati').select('*');
+    if (error) { state.collaudoAllineati = null; return; }
+    state.collaudoAllineati = new Map((data || []).map(r => [String(r.codice).trim().toUpperCase(), r]));
+  } catch (e) { state.collaudoAllineati = null; }
+}
+async function segnaCollaudoAllineato(righe, motivo) {
+  const chi = (state.profile && state.profile.nome) || null;
+  const payload = righe.map(r => ({ codice: String(r.codice).trim().toUpperCase(), differenza: r.differenza,
+    motivo: String(motivo).trim(), segnato_nome: chi, segnato_il: new Date().toISOString() }));
+  const { data, error } = await sb.from('collaudo_allineati').upsert(payload, { onConflict: 'codice' }).select();
+  if (error) throw new Error(error.message);
+  // L'RLS rifiuta in silenzio: niente righe tornate = niente scritto.
+  if (!data || data.length !== payload.length) throw new Error('il database non ha scritto (serve un admin)');
+  data.forEach(r => state.collaudoAllineati.set(String(r.codice).trim().toUpperCase(), r));
+}
+async function togliCollaudoAllineato(codice) {
+  const c = String(codice).trim().toUpperCase();
+  const { data, error } = await sb.from('collaudo_allineati').delete().eq('codice', c).select();
+  if (error) throw new Error(error.message);
+  if (!data || !data.length) throw new Error('il database non ha cancellato (serve un admin)');
+  state.collaudoAllineati.delete(c);
+}
+let collaudoMotivo = '';   // filtro sugli allineati per motivo
 function riquadroCollaudo(ridisegna) {
   const box = el('div', { style: 'margin-top:18px;' });
   // Il punto zero: l'ultima apertura fra i movimenti. Le nostre righe registrate prima
@@ -8062,22 +8095,68 @@ function riquadroCollaudo(ridisegna) {
   const diversi = righe.filter(r => Math.abs(r.differenza) >= 0.0005);
   // Sistemati: stessa differenza di quando si e' premuta la ✕. Una segnatura il cui
   // codice ha ora un'altra differenza si butta (la riga e' gia' ricomparsa).
+  // Allineati: nel database se la tabella c'e' (stessa differenza di quando e' stato
+  // segnato, col motivo), altrimenti la ✕ del browser di prima.
+  const DB = state.collaudoAllineati instanceof Map ? state.collaudoAllineati : null;
+  const uguale = (a, b) => Math.abs(Number(a) - Number(b)) < 0.0005;
+  let eSistemato, segnatoCambiato;
   const sistemati = collaudoSistematiLeggi();
-  let potati = false;
-  righe.forEach(r => { if (sistemati[r.codice] != null && Math.abs(Number(sistemati[r.codice]) - r.differenza) >= 0.0005) { delete sistemati[r.codice]; potati = true; } });
-  if (potati) collaudoSistematiScrivi(sistemati);
-  const eSistemato = (r) => sistemati[r.codice] != null && Math.abs(r.differenza) >= 0.0005;
-  const nSistemati = diversi.filter(eSistemato).length;
+  if (DB) {
+    eSistemato = (r) => { const s = DB.get(r.codice); return !!s && Math.abs(r.differenza) >= 0.0005 && uguale(s.differenza, r.differenza); };
+    segnatoCambiato = (r) => { const s = DB.get(r.codice); return s && Math.abs(r.differenza) >= 0.0005 && !uguale(s.differenza, r.differenza) ? s : null; };
+  } else {
+    let potati = false;
+    righe.forEach(r => { if (sistemati[r.codice] != null && !uguale(sistemati[r.codice], r.differenza)) { delete sistemati[r.codice]; potati = true; } });
+    if (potati) collaudoSistematiScrivi(sistemati);
+    eSistemato = (r) => sistemati[r.codice] != null && Math.abs(r.differenza) >= 0.0005;
+    segnatoCambiato = () => null;
+  }
+  const allineati = diversi.filter(eSistemato);
+  const nSistemati = allineati.length;
   const aperti = diversi.filter(r => !eSistemato(r));
   const soloAlnus = aperti.filter(r => !r.righeNostre).length;
+  // Fin dove si puo' dire «allineati»: l'ultimo import dei movimenti di Alnus.
+  const righeAlnus = state.movimenti.filter(m => m.documento_tipo === 'ALNUS');
+  const ultimoImport = righeAlnus.map(m => m.creato_il).filter(Boolean).sort().pop() || null;
+  const ultimoGiorno = righeAlnus.map(m => String(m.data || '').slice(0, 10)).filter(Boolean).sort().pop() || null;
+  const finoA = ultimoImport ? 'movimenti di Alnus importati il ' + fmtQuando(ultimoImport) + (ultimoGiorno ? ' (fino al ' + fmtIT(ultimoGiorno) + ')' : '') : 'movimenti di Alnus importati';
+  const tutto = !aperti.length && righe.length;
+  box.append(el('div', { style: 'margin:0 0 10px;padding:10px 12px;border-radius:8px;max-width:980px;border:1px solid ' + (tutto ? 'var(--grn)' : 'var(--or)') + ';' },
+    el('div', { style: 'font-size:14px;font-weight:700;color:' + (tutto ? 'var(--grn)' : 'var(--or)') + ';' },
+      tutto ? '✓ Gestionale e Alnus allineati fino ai ' + finoA
+        : '⚠ ' + plAlnus(aperti.length, 'codice non torna', 'codici non tornano') + ' coi ' + finoA),
+    el('div', { class: 'sub', style: 'font-size:12px;margin-top:3px;' },
+      plAlnus(righe.length, 'codice mosso', 'codici mossi') + ' · ' + (righe.length - diversi.length) + ' tornano'
+      + (nSistemati ? ' · ' + plAlnus(nSistemati, 'allineato con motivo', 'allineati con motivo') : '')
+      + (aperti.length && soloAlnus ? ' · ' + soloAlnus + ' dei non tornano mossi solo in Alnus' : '')
+      + (DB ? '' : ' · ⚠ «allineato» ancora nel browser: manca la tabella collaudo_allineati (strumenti/migrazione-collaudo-allineati.sql)'))));
+  // I motivi, raggruppati: al passaggio definitivo e' l'elenco delle cose da sistemare.
+  if (DB && nSistemati) {
+    const perMotivo = new Map();
+    allineati.forEach(r => { const m = DB.get(r.codice).motivo; perMotivo.set(m, (perMotivo.get(m) || 0) + 1); });
+    box.append(el('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:-2px 0 10px;max-width:980px;' },
+      el('span', { class: 'sub', style: 'font-size:12px;' }, 'Allineati per motivo:'),
+      ...[...perMotivo.entries()].sort((a, b) => b[1] - a[1]).map(([m, k]) => el('button', { class: 'btnsm',
+        style: 'font-size:11px;' + (collaudoMotivo === m ? 'border-color:var(--grn);color:var(--grn);font-weight:700;' : ''),
+        title: collaudoMotivo === m ? 'Togli il filtro' : 'Mostra solo questi',
+        onclick: () => { collaudoMotivo = collaudoMotivo === m ? '' : m; if (collaudoMotivo) collaudoVediSistemati = true; ridisegna(); } }, m + ' · ' + k))));
+  }
+  // Le ✕ messe prima nel browser: una volta sola nel database.
+  const vecchie = DB ? righe.filter(r => sistemati[r.codice] != null && uguale(sistemati[r.codice], r.differenza) && Math.abs(r.differenza) >= 0.0005 && !DB.has(r.codice)) : [];
+  if (vecchie.length && eAdminOra()) {
+    const bPorta = el('button', { class: 'btnsm', onclick: async () => {
+      bPorta.disabled = true; bPorta.textContent = 'Porto…';
+      try { await segnaCollaudoAllineato(vecchie, 'segnato prima dal browser'); collaudoSistematiScrivi({}); ridisegna(); }
+      catch (e) { bPorta.disabled = false; bPorta.textContent = 'Riprova'; toast('Non portate: ' + e.message, 'err'); } } }, 'Porta nel database');
+    box.append(el('div', { style: 'margin:-2px 0 10px;padding:8px 12px;border-radius:8px;border:1px dashed var(--or);font-size:12px;display:flex;gap:10px;align-items:center;max-width:980px;' },
+      el('span', {}, 'In questo browser ci sono ' + plAlnus(vecchie.length, '✕ segnata', '✕ segnate') + ' prima del database: portale lì, col motivo «segnato prima dal browser» (poi lo cambi riga per riga).'), bPorta));
+  }
   box.append(el('div', { class: 'sub', style: 'font-size:12px;line-height:1.6;margin-bottom:8px;max-width:980px;' },
     'Dal punto zero' + (apertura && apertura.creato_il ? ' (' + fmtQuando(apertura.creato_il) + ')' : '') + ' la giacenza è del gestionale; i movimenti di Alnus importati sono solo il termine di paragone. '
     + 'Dal giorno scelto, per ogni codice di Alnus: quello che è stato registrato nel gestionale (DDT in entrata, lotti di produzione, rettifiche, resi) '
     + 'contro i movimenti di Alnus. Spostamenti in reparto, dai terzisti e prelievi 01→WIP si annullano. A destra la giacenza dei due. '
-    + 'Una differenza controllata (es. un _K rientrato dal terzista: da noi il rientro non è materiale) si toglie con ✕: ricompare da sola se cambia. '
-    + plAlnus(righe.length, 'codice mosso', 'codici mossi') + ' · ' + (righe.length - diversi.length) + ' tornano · '
-    + (aperti.length ? aperti.length + ' non tornano' + (soloAlnus ? ' (' + soloAlnus + ' mossi solo in Alnus)' : '') : 'nessuno che non torna')
-    + (nSistemati ? ' · ' + plAlnus(nSistemati, 'sistemato', 'sistemati') : '') + '.'));
+    + (DB ? 'Una differenza controllata si segna con ✓ e il suo motivo (es. un _K rientrato dal terzista: da noi il rientro non è materiale): vale per tutti, e ricompare da sola se la differenza cambia.'
+      : 'Una differenza controllata (es. un _K rientrato dal terzista: da noi il rientro non è materiale) si toglie con ✕: ricompare da sola se cambia.')));
   const cerca = el('input', { type: 'text', class: 'search', id: 'collaudo-cerca', value: collaudoCerca, placeholder: 'Cerca codice o descrizione…',
     oninput: (e) => { collaudoCerca = e.target.value; ridisegnaDopoRicerca('alnus'); } });
   box.append(el('div', { style: 'display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:8px;' },
@@ -8087,11 +8166,12 @@ function riquadroCollaudo(ridisegna) {
       'Solo i codici che non tornano'),
     nSistemati ? el('label', { style: 'font-size:12px;display:inline-flex;gap:4px;align-items:center;cursor:pointer;' },
       el('input', { type: 'checkbox', checked: collaudoVediSistemati ? true : null, onchange: (e) => { collaudoVediSistemati = e.target.checked; ridisegna(); } }),
-      'Mostra i ' + nSistemati + ' sistemati') : '',
+      'Mostra i ' + nSistemati + (DB ? ' allineati' : ' sistemati')) : '',
     cerca));
   const q = collaudoCerca.trim().toLowerCase();
+  const motivoOk = (r) => !DB || !collaudoMotivo || (eSistemato(r) && DB.get(r.codice).motivo === collaudoMotivo);
   const vis = righe.filter(r => (!collaudoSoloDiversi || Math.abs(r.differenza) >= 0.0005)
-    && (collaudoVediSistemati || !eSistemato(r))
+    && (collaudoVediSistemati || !eSistemato(r)) && motivoOk(r)
     && (!q || r.codice.toLowerCase().includes(q) || String(r.descrizione).toLowerCase().includes(q)));
   if (!vis.length) { box.append(el('div', { class: 'empty' }, righe.length ? (nSistemati ? 'Tutti i codici mossi tornano o sono sistemati.' : 'Tutti i codici mossi tornano.') : 'Nessun movimento dal giorno scelto.')); return box; }
   const n = (x) => Math.abs(x) < 0.0005 ? '—' : (x > 0 ? '+' : '') + nfIT(x);
@@ -8104,8 +8184,29 @@ function riquadroCollaudo(ridisegna) {
       : i >= 9 ? 'Giacenza di oggi: gestionale = somma dei movimenti in conto; Alnus = foto d’apertura + movimenti di Alnus' : '' }, t)))));
   const tb = el('tbody');
   (collaudoTutti ? vis : vis.slice(0, 200)).forEach(r => {
-    const dif = r.differenza, sis = eSistemato(r);
-    const segna = Math.abs(dif) < 0.0005 ? '' : el('button', { class: 'btnsm',
+    const dif = r.differenza, sis = eSistemato(r), era = segnatoCambiato(r);
+    const motivi = DB ? [...new Set([...DB.values()].map(s => s.motivo))] : [];
+    const sDb = DB && sis ? DB.get(r.codice) : null;
+    const segna = Math.abs(dif) < 0.0005 ? '' : DB ? (!eAdminOra() ? '' : el('button', { class: 'btnsm',
+      style: 'padding:1px 7px;font-size:11px;' + (sis ? '' : 'color:var(--grn);'),
+      title: sis ? 'Togli «allineato»: torna fra quelli che non tornano' : 'Segna come allineato, col motivo: vale finché la differenza resta ' + (dif > 0 ? '+' : '') + nfIT(dif),
+      onclick: async (e) => { e.stopPropagation();
+        try {
+          if (sis) {
+            if ((await chiediConferma({ titolo: 'Togliere «allineato» da ' + r.codice + '?', conferma: 'Togli',
+              testo: 'Motivo: ' + sDb.motivo + '\nSegnato ' + (sDb.segnato_nome ? 'da ' + sDb.segnato_nome + ' ' : '') + 'il ' + fmtQuando(sDb.segnato_il) + '.' })) !== 'conferma') return;
+            await togliCollaudoAllineato(r.codice);
+          } else {
+            const m = await chiediTesto({ titolo: 'Allineato: ' + r.codice, conferma: '✓ Allineato',
+              testo: 'Differenza ' + (dif > 0 ? '+' : '') + nfIT(dif) + ' (gestionale ' + nfIT(r.nostro.totale) + ' · Alnus ' + nfIT(r.alnus.totale) + ').\n'
+                + 'Perché va bene così? Il motivo lo vedono tutti e resta finché la differenza non cambia.'
+                + (era ? '\nEra allineato a ' + (era.differenza > 0 ? '+' : '') + nfIT(era.differenza) + ': «' + era.motivo + '».' : ''),
+              valore: era ? era.motivo : '', placeholder: 'es. SZ- Senzani: raggruppate in box_EL', suggerimenti: motivi });
+            if (!m) return;
+            await segnaCollaudoAllineato([r], m);
+          }
+          ridisegna();
+        } catch (er) { toast('Non salvato: ' + er.message, 'err'); } } }, sis ? '↺' : '✓')) : el('button', { class: 'btnsm',
       style: 'padding:1px 7px;font-size:11px;',
       title: sis ? 'Rimetti fra quelli che non tornano' : 'Segna come sistemato: la riga sparisce finché la differenza resta ' + (dif > 0 ? '+' : '') + nfIT(dif),
       onclick: (e) => { e.stopPropagation(); const x = collaudoSistematiLeggi();
@@ -8113,7 +8214,9 @@ function riquadroCollaudo(ridisegna) {
         collaudoSistematiScrivi(x); ridisegna(); } }, sis ? '↺' : '✕');
     tb.append(el('tr', { style: 'cursor:pointer;' + (sis ? 'opacity:.55;' : ''), title: sis ? 'Sistemato · apri la scheda del codice' : 'Apri la scheda del codice', onclick: () => apriSchedaCodice(r.codice) },
       el('td', { class: 'mono', style: 'font-weight:700;white-space:nowrap;' }, testoCopiabile(r.codice, 'Codice copiato')),
-      el('td', { style: 'max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;', title: r.descrizione }, r.descrizione),
+      el('td', { style: 'max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;', title: r.descrizione }, r.descrizione,
+        sDb ? el('div', { style: 'font-size:11px;color:var(--grn);white-space:normal;', title: 'Segnato ' + (sDb.segnato_nome ? 'da ' + sDb.segnato_nome + ' ' : '') + 'il ' + fmtQuando(sDb.segnato_il) }, '✓ ' + sDb.motivo) : '',
+        era ? el('div', { style: 'font-size:11px;color:var(--or);white-space:normal;' }, 'era allineato a ' + (era.differenza > 0 ? '+' : '') + nfIT(era.differenza) + ': ' + era.motivo + ' · la differenza è cambiata') : ''),
       coppia(r, 'arrivi'), coppia(r, 'consumi'), coppia(r, 'rettifiche'), coppia(r, 'uscite'),
       el('td', { class: 'mono', style: 'text-align:right;' }, n(r.nostro.totale)),
       el('td', { class: 'mono', style: 'text-align:right;' }, n(r.alnus.totale)),
