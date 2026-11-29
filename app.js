@@ -8431,15 +8431,15 @@ function documentiRegistro() {
     state.spedizioni.filter(s => s && s.ddt && Number(s.quantita) > 0).forEach(s => {
       const o = opDi(s.operazione_id);
       const k = String(s.ddt).trim() + '|' + giorno(s.data).slice(0, 4) + '|' + ((o && o.cliente_id) || '');
-      if (!per.has(k)) per.set(k, { s, o, ops: [], pezzi: 0 });
-      const d = per.get(k); d.pezzi += Number(s.quantita) || 0;
+      if (!per.has(k)) per.set(k, { s, o, ops: [], pezzi: 0, sped: [] });
+      const d = per.get(k); d.pezzi += Number(s.quantita) || 0; d.sped.push(s);
       if (o && !d.ops.includes(o)) d.ops.push(o);
     });
     per.forEach(d => out.push({ tipo: 'ddt_cliente', data: giorno(d.s.data), numero: 'DDT ' + String(d.s.ddt).trim(),
       azienda: d.o ? (nomeAziendaDi(d.o.cliente_id) || '—') : '—',
       rif: (d.s.causale ? d.s.causale + ' · ' : '') + d.ops.map(o => (o.numero_ordine || '') + '/' + (o.pos || '')).join(', '),
       contenuto: d.ops.length + (d.ops.length === 1 ? ' commessa' : ' commesse') + ' · ' + nfIT(d.pezzi) + ' pz',
-      azioni: d.ops.length === 1 ? [{ t: 'Commessa', title: 'Apri la commessa (Ciclo produttivo)', fn: () => openOperazioneModal(d.ops[0], { scheda: 'mat' }) }] : [] }));
+      azioni: [{ t: 'Righe', title: 'Il contenuto di questo DDT: commesse, pezzi e matricole', fn: () => apriDdtCliente(d.sped) }] }));
   } else nonLetti.push('DDT al cliente');
   // 2. DDT di rientro: il documento e' del terzista, qui c'e' la traccia.
   if (Array.isArray(state.rientriTerzista)) {
@@ -8462,6 +8462,46 @@ function documentiRegistro() {
   } else nonLetti.push('DDT ai terzisti');
   out.sort((a, b) => String(b.data).localeCompare(String(a.data)) || String(b.numero).localeCompare(String(a.numero), 'it', { numeric: true }));
   return { lista: out, nonLetti };
+}
+// IL CONTENUTO DI UN DDT AL CLIENTE (29 nov, Nico: "non riesco a vedere il contenuto di
+// alcuni DDT in uscita, come questo di JMA"): le spedizioni di quella bolla, una riga per
+// commessa con riferimento, articolo, pezzi e matricole; clic sulla commessa = la apre.
+// Solo vista: la stampa del DDT al cliente non c'e' ancora.
+function apriDdtCliente(speds) {
+  speds = (speds || []).slice().sort((a, b) => {
+    const oa = (state.operazioni || []).find(o => o.id === a.operazione_id) || {}, ob = (state.operazioni || []).find(o => o.id === b.operazione_id) || {};
+    return String(oa.numero_ordine || '').localeCompare(String(ob.numero_ordine || ''), 'it', { numeric: true })
+      || String(oa.pos || '').localeCompare(String(ob.pos || ''), 'it', { numeric: true });
+  });
+  if (!speds.length) return;
+  const s0 = speds[0];
+  const op0 = (state.operazioni || []).find(o => o.id === s0.operazione_id) || {};
+  const v = veloTerzista('DDT ' + String(s0.ddt).trim() + ' · ' + (nomeAziendaDi(op0.cliente_id) || ''), 900);
+  const pezzi = speds.reduce((t, s) => t + (Number(s.quantita) || 0), 0);
+  const nMatr = speds.reduce((t, s) => t + (Array.isArray(s.matricole) ? s.matricole.length : 0), 0);
+  v.corpo.append(el('div', { class:'sub', style:'font-size:12px;margin-bottom:10px;' },
+    'Data ' + fmtIT(s0.data) + (s0.causale ? ' · ' + s0.causale : '') + ' · ' + speds.length + (speds.length === 1 ? ' riga' : ' righe')
+    + ' · ' + nfIT(pezzi) + ' pz' + (nMatr ? ' · ' + nMatr + ' matricole' : '')));
+  const COLD = 'display:grid;grid-template-columns:170px 150px minmax(0,1fr) 60px;gap:10px;align-items:start;';
+  const et = (t, dx) => el('span', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' + (dx ? 'text-align:right;' : '') }, t);
+  v.corpo.append(el('div', { style: COLD + 'padding-bottom:4px;border-bottom:1px solid var(--brd);' },
+    et('Ordine / pos'), et('Rif. cliente'), et('Articolo'), et('Pezzi', 1)));
+  speds.forEach(s => {
+    const o = (state.operazioni || []).find(x => x.id === s.operazione_id) || {};
+    const a = (state.articoli || []).find(x => x.id === o.articolo_id) || {};
+    const matr = Array.isArray(s.matricole) ? s.matricole : [];
+    v.corpo.append(el('div', { style: COLD + 'padding:6px 0;border-bottom:1px solid var(--brd);font-size:12px;' },
+      o.id ? el('a', { href:'#', class:'mono', title:'Apri la commessa',
+        onclick: (e) => { e.preventDefault(); v.chiudi(); openOperazioneModal(o, { scheda: 'mat' }); } }, (o.numero_ordine || '') + '/' + (o.pos || ''))
+        : el('span', { class:'mono' }, '—'),
+      el('span', { class:'mono' }, o.riferimento_cliente || '—'),
+      el('div', {}, el('span', { class:'mono', style:'font-weight:700;' }, a.codice || '—'), a.descrizione ? ' ' + a.descrizione : '',
+        matr.length ? el('div', { class:'mono', style:'margin-top:4px;font-size:11px;column-width:110px;column-gap:12px;' },
+          ...matr.map(m => el('div', {}, m))) : '',
+        s.note ? el('div', { class:'sub', style:'font-size:11px;margin-top:2px;' }, s.note) : ''),
+      el('span', { class:'mono', style:'text-align:right;font-weight:700;' }, nfIT(s.quantita))));
+  });
+  v.piede.append(el('button', { class:'btng', onclick: v.chiudi }, 'Chiudi'));
 }
 // ＋ DDT IN ENTRATA A MANO (19 nov, Nico: "DDT in entrata da inserire
 // manualmente"). Le righe diventano carichi come quelli dell'automazione,
