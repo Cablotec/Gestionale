@@ -2823,15 +2823,17 @@ function controllaRigaDdtOrdine(riga, testo) {
   if (!riga.od && n > riga.pronti) return { pezzi: n, lotto: 0, errore: 'pronti ' + riga.pronti + ': prima la produzione' };
   return { pezzi: n, lotto: riga.od ? Math.max(0, n - riga.pronti) : 0, errore: '' };
 }
-// MATRICOLE della riga (28 nov, Nico: "in jma avrei necessita' di inserire elenco matricole
-// che solitamente copio in colonna da excel per ogni riga"; DDT di Alnus BO 898: una
-// matricola per pezzo sotto la riga). Si incolla una colonna di Excel: a capo, tab, punto e
-// virgola o virgola separano; spazi tolti, vuote e doppioni scartati (ordine tenuto).
-function matricoleDaTesto(testo) {
-  const visti = new Set(), out = [];
-  String(testo == null ? '' : testo).split(/[\r\n\t;,]+/).forEach(x => {
-    const m = x.trim();
-    if (m && !visti.has(m)) { visti.add(m); out.push(m); }
-  });
-  return out;
+// NOTE DELLA RIGA (28 nov nate come «matricole», 29 nov rese GENERICHE, Nico: "invece del
+// campo + matricole, si può lasciare un nome comune per tutti i clienti tipo note?").
+// Testo libero sotto la riga del DDT, per tutti i clienti: per JMA la colonna di matricole
+// incollata da Excel, per altri una scritta qualunque. Si tiene COM'E' SCRITTO, riga per
+// riga: si tolgono solo gli spazi in fondo e le righe vuote. Niente divisione su virgole,
+// niente doppioni tolti, niente conto contro i pezzi (erano regole da matricole).
+// Si salva in `spedizioni.matricole` (text[], il nome della colonna e' rimasto quello).
+function righeNotaDaTesto(testo) {
+  return String(testo == null ? '' : testo).split(/\r?\n|\r/).map(x => x.replace(/\s+$/, '')).filter(x => x.trim() !== '');
+}
+// Molte righe corte (matricole, codici) stanno meglio in colonne; un testo normale no.
+function notaInColonne(righe) {
+  return Array.isArray(righe) && righe.length >= 4 && righe.every(r => String(r).trim().length <= 16);
 }

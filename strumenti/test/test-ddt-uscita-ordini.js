@@ -52,13 +52,15 @@ console.log('\nOD dal numero');
 t('/OD/ riconosciuto', od('2026/OD/00072') && od('2026/od/1'));
 t('OC non e\' OD', !od('2026/OC/00072') && !od(null));
 
-console.log('\nmatricole incollate da Excel');
-const mt = sandbox.matricoleDaTesto;
-t('colonna di Excel (a capo Windows)', mt('1062686022\r\n1062686023\r\n').join() === '1062686022,1062686023');
-t('spazi e righe vuote tolti', mt('  1063145001 \n\n\n').join() === '1063145001');
-t('tab e punto e virgola separano', mt('A1\tA2;A3').length === 3);
-t('doppioni scartati, ordine tenuto', mt('B\nA\nB').join() === 'B,A');
-t('vuoto = nessuna', mt('').length === 0 && mt(null).length === 0);
+console.log('\nnote di riga (generiche, 29 nov)');
+const mt = sandbox.righeNotaDaTesto, col = sandbox.notaInColonne;
+t('colonna di Excel (a capo Windows)', mt('1062686022\r\n1062686023\r\n').join('|') === '1062686022|1062686023');
+t('righe vuote e spazi in fondo tolti', mt('1063145001   \n\n\n').join('|') === '1063145001');
+t('una frase con le virgole resta intera', mt('Imballo A, B; consegna urgente').length === 1);
+t('i doppioni restano (testo libero)', mt('B\nA\nB').join('|') === 'B|A|B');
+t('vuoto = nessuna riga', mt('').length === 0 && mt(null).length === 0);
+t('matricole corte e tante: in colonne', col(['1062686022','1062686023','1062686024','1062686025']));
+t('una frase: non in colonne', !col(['Consegnare entro venerdi al magazzino 3']));
 
 console.log('\n' + ok + ' ok, ' + ko + ' KO');
 process.exit(ko ? 1 : 0);

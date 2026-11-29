@@ -8440,7 +8440,7 @@ function documentiRegistro() {
       rif: (d.s.causale ? d.s.causale + ' · ' : '') + d.ops.map(o => (o.numero_ordine || '') + '/' + (o.pos || '')).join(', '),
       contenuto: d.ops.length + (d.ops.length === 1 ? ' commessa' : ' commesse') + ' · ' + nfIT(d.pezzi) + ' pz',
       azioni: [{ t: '🖨 DDT', title: 'Apri e stampa il DDT', fn: () => apriStampaDdtCliente(d.sped) },
-        { t: 'Righe', title: 'Il contenuto di questo DDT: commesse, pezzi e matricole', fn: () => apriDdtCliente(d.sped) }] }));
+        { t: 'Righe', title: 'Il contenuto di questo DDT: commesse, pezzi e note di riga', fn: () => apriDdtCliente(d.sped) }] }));
   } else nonLetti.push('DDT al cliente');
   // 2. DDT di rientro: il documento e' del terzista, qui c'e' la traccia.
   if (Array.isArray(state.rientriTerzista)) {
@@ -8510,8 +8510,8 @@ function stampaDdtCliente(speds, t) {
       html += '<tr><td class="c">' + esc(a.codice || '') + '</td><td>' + esc(a.descrizione || '')
         + '<div style="font-size:7.6pt;color:#4a4542;margin-top:.6mm;">Riga ' + esc(o.pos || '')
         + (o.riferimento_cliente ? ' · Rif. cliente ' + esc(o.riferimento_cliente) : '') + '</div>'
-        + (matr.length ? '<div style="font-size:7.8pt;margin-top:.8mm;column-width:24mm;column-gap:4mm;">'
-          + matr.map(m => '<div>' + esc(m) + '</div>').join('') + '</div>' : '')
+        + (matr.length ? '<div style="font-size:7.8pt;margin-top:.8mm;' + (notaInColonne(matr) ? 'column-width:24mm;column-gap:4mm;' : '') + '">'
+          + matr.map(m => '<div style="white-space:pre-wrap;">' + esc(m) + '</div>').join('') + '</div>' : '')
         + (s.note ? '<div style="font-size:7.6pt;color:#4a4542;margin-top:.6mm;">' + esc(s.note) + '</div>' : '')
         + '</td><td class="q">' + esc(nfIT(s.quantita)) + '</td><td class="u">nr</td></tr>';
     });
@@ -8550,10 +8550,9 @@ function apriDdtCliente(speds) {
   const op0 = (state.operazioni || []).find(o => o.id === s0.operazione_id) || {};
   const v = veloTerzista('DDT ' + String(s0.ddt).trim() + ' · ' + (nomeAziendaDi(op0.cliente_id) || ''), 900);
   const pezzi = speds.reduce((t, s) => t + (Number(s.quantita) || 0), 0);
-  const nMatr = speds.reduce((t, s) => t + (Array.isArray(s.matricole) ? s.matricole.length : 0), 0);
   v.corpo.append(el('div', { class:'sub', style:'font-size:12px;margin-bottom:10px;' },
     'Data ' + fmtIT(s0.data) + (s0.causale ? ' · ' + s0.causale : '') + ' · ' + speds.length + (speds.length === 1 ? ' riga' : ' righe')
-    + ' · ' + nfIT(pezzi) + ' pz' + (nMatr ? ' · ' + nMatr + ' matricole' : '')));
+    + ' · ' + nfIT(pezzi) + ' pz'));
   const COLD = 'display:grid;grid-template-columns:170px 150px minmax(0,1fr) 60px;gap:10px;align-items:start;';
   const et = (t, dx) => el('span', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' + (dx ? 'text-align:right;' : '') }, t);
   v.corpo.append(el('div', { style: COLD + 'padding-bottom:4px;border-bottom:1px solid var(--brd);' },
@@ -8568,8 +8567,8 @@ function apriDdtCliente(speds) {
         : el('span', { class:'mono' }, '—'),
       el('span', { class:'mono' }, o.riferimento_cliente || '—'),
       el('div', {}, el('span', { class:'mono', style:'font-weight:700;' }, a.codice || '—'), a.descrizione ? ' ' + a.descrizione : '',
-        matr.length ? el('div', { class:'mono', style:'margin-top:4px;font-size:11px;column-width:110px;column-gap:12px;' },
-          ...matr.map(m => el('div', {}, m))) : '',
+        matr.length ? el('div', { style:'margin-top:4px;font-size:11px;' + (notaInColonne(matr) ? 'column-width:110px;column-gap:12px;' : '') },
+          ...matr.map(m => el('div', { style:'white-space:pre-wrap;' }, m))) : '',
         s.note ? el('div', { class:'sub', style:'font-size:11px;margin-top:2px;' }, s.note) : ''),
       el('span', { class:'mono', style:'text-align:right;font-weight:700;' }, nfIT(s.quantita))));
   });
@@ -9338,15 +9337,16 @@ function apriResoCliente(poi, causaleIniziale) {
       const inp = el('input', { type:'text', inputmode:'numeric', style:'text-align:right;', placeholder: String(r.max),
         title: 'Al massimo ' + r.max + ' pz' });
       const nota = el('span', { class:'sub', style:'font-size:11px;' });
-      // MATRICOLE (28 nov, Nico: "elenco matricole che solitamente copio in colonna da excel
-      // per ogni riga"): casella chiusa dietro un bottone, si incolla la colonna di Excel.
-      const taMat = el('textarea', { rows: 4, placeholder:'Incolla qui la colonna di matricole da Excel (una per riga)',
-        style:'width:100%;box-sizing:border-box;font-family:var(--mono, monospace);font-size:12px;' });
+      // NOTE DI RIGA (28 nov «matricole», 29 nov generiche per tutti i clienti, Nico): testo
+      // libero sotto la riga del DDT, chiuso dietro un bottone; per JMA ci si incolla la
+      // colonna di matricole da Excel. Si stampa com'e' scritto (`righeNotaDaTesto`).
+      const taMat = el('textarea', { rows: 4, placeholder:'Note di questa riga: stampate sotto la riga del DDT (es. matricole incollate da Excel, una per riga)',
+        style:'width:100%;box-sizing:border-box;font-size:12px;' });
       const boxMat = el('div', { style:'grid-column:1/-1;display:none;padding:2px 0 6px;' }, taMat);
       const btnMat = el('button', { type:'button', class:'btnsm', style:'padding:0 6px;font-size:11px;align-self:flex-start;',
-        onclick: () => { const ap = boxMat.style.display === 'none'; boxMat.style.display = ap ? 'block' : 'none'; if (ap) taMat.focus(); } }, '＋ matricole');
+        onclick: () => { const ap = boxMat.style.display === 'none'; boxMat.style.display = ap ? 'block' : 'none'; if (ap) taMat.focus(); } }, '＋ note');
       taMat.addEventListener('input', aggiorna);
-      const x = { r, inp, nota, btnMat, matr: () => matricoleDaTesto(taMat.value), esito: () => controllaRigaDdtOrdine(r, inp.value) };
+      const x = { r, inp, nota, btnMat, matr: () => righeNotaDaTesto(taMat.value), esito: () => controllaRigaDdtOrdine(r, inp.value) };
       inp.addEventListener('input', aggiorna);
       inp.addEventListener('dblclick', () => { inp.value = String(r.max); aggiorna(); });
       righeOrd.push(x);
@@ -9425,12 +9425,9 @@ function apriResoCliente(poi, causaleIniziale) {
       x.inp.style.borderColor = e.errore ? 'var(--red)' : '';
       x.nota.style.color = e.errore ? 'var(--red)' : (e.lotto > 0 ? 'var(--or)' : '');
       x.nota.textContent = e.errore ? e.errore : (e.lotto > 0 ? 'produce ' + e.lotto + ' pz e spedisce' : (e.pezzi ? 'spedisce' : ''));
-      // Matricole: il conto sul bottone; diverse dai pezzi = avviso, non blocco.
+      // Note di riga: quante righe sul bottone (per le matricole si confronta coi pezzi a occhio).
       const nm = x.matr().length;
-      x.btnMat.textContent = nm ? '✎ ' + nm + (nm === 1 ? ' matricola' : ' matricole') : '＋ matricole';
-      if (nm && !e.errore && e.pezzi && nm !== e.pezzi) {
-        x.nota.textContent += ' · ' + nm + ' matricole su ' + e.pezzi + ' pz'; x.nota.style.color = 'var(--or)';
-      }
+      x.btnMat.textContent = nm ? '✎ note (' + nm + (nm === 1 ? ' riga)' : ' righe)') : '＋ note';
       if (e.errore) err++; else if (e.pezzi) n++;
     });
     msg.textContent = err ? err + (err === 1 ? ' riga da correggere' : ' righe da correggere') : n + (n === 1 ? ' riga' : ' righe');
@@ -20104,8 +20101,8 @@ function openOperazioneModal(o, opts) {
           const row = rigaElenco(s.data,
             el('span', { class:'mono', style:'font-weight:700;text-align:right;' + (prep ? 'color:var(--ylw);' : '') },
               prep ? 'preparata' : nfIT(s.quantita) + ' pz'),
-            // Causale e matricole (28 nov): l'elenco delle matricole al passaggio del mouse.
-            [s.ddt ? 'DDT ' + s.ddt : '', s.causale, Array.isArray(s.matricole) && s.matricole.length ? s.matricole.length + ' matricole' : '',
+            // Causale e note di riga (28-29 nov): il testo al passaggio del mouse.
+            [s.ddt ? 'DDT ' + s.ddt : '', s.causale, Array.isArray(s.matricole) && s.matricole.length ? 'note (' + s.matricole.length + (s.matricole.length === 1 ? ' riga)' : ' righe)') : '',
               s.destinatario, s.note].filter(Boolean).join(' · '),
             isAdmin ? el('button', { type:'button', class:'btnsm', style:'padding:0 6px;font-size:11px;',
               title:'Elimina questa spedizione',
@@ -20137,7 +20134,7 @@ function openOperazioneModal(o, opts) {
               },
             }, '✕') : null,
             scaduta ? 'Preparata il ' + fmtIT(s.data) + ' e mai confermata.'
-              : (Array.isArray(s.matricole) && s.matricole.length ? 'Matricole:\n' + s.matricole.join('\n') : ''));
+              : (Array.isArray(s.matricole) && s.matricole.length ? 'Note:\n' + s.matricole.join('\n') : ''));
           listWrap.append(row);
 
           // CONFERMA: la merce parte, si scrive quanta. Da qui in poi la riga
