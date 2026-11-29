@@ -8439,7 +8439,8 @@ function documentiRegistro() {
       azienda: d.o ? (nomeAziendaDi(d.o.cliente_id) || '—') : '—',
       rif: (d.s.causale ? d.s.causale + ' · ' : '') + d.ops.map(o => (o.numero_ordine || '') + '/' + (o.pos || '')).join(', '),
       contenuto: d.ops.length + (d.ops.length === 1 ? ' commessa' : ' commesse') + ' · ' + nfIT(d.pezzi) + ' pz',
-      azioni: [{ t: 'Righe', title: 'Il contenuto di questo DDT: commesse, pezzi e matricole', fn: () => apriDdtCliente(d.sped) }] }));
+      azioni: [{ t: '🖨 DDT', title: 'Apri e stampa il DDT', fn: () => apriStampaDdtCliente(d.sped) },
+        { t: 'Righe', title: 'Il contenuto di questo DDT: commesse, pezzi e matricole', fn: () => apriDdtCliente(d.sped) }] }));
   } else nonLetti.push('DDT al cliente');
   // 2. DDT di rientro: il documento e' del terzista, qui c'e' la traccia.
   if (Array.isArray(state.rientriTerzista)) {
@@ -8462,6 +8463,77 @@ function documentiRegistro() {
   } else nonLetti.push('DDT ai terzisti');
   out.sort((a, b) => String(b.data).localeCompare(String(a.data)) || String(b.numero).localeCompare(String(a.numero), 'it', { numeric: true }));
   return { lista: out, nonLetti };
+}
+// STAMPA DEL DDT AL CLIENTE (29 nov, Nico: "anche i PDF sono assolutamente obbligatori").
+// Sulla carta comune (`stampaCartaCablotec`), come il DDT di Alnus (BO 898): righe raggruppate
+// per ORDINE (riga di gruppo: ordine, rif. cliente), per riga codice, descrizione, «Riga: pos ·
+// Rif. cliente», le MATRICOLE sotto, quantita' e U.M. La testata (colli, pesi, vettore…) dalla
+// finestra comune `finestraTestataDdt`, ricordata nel browser per DDT.
+function apriStampaDdtCliente(speds) {
+  if (!speds || !speds.length) return;
+  const s0 = speds[0];
+  const op0 = (state.operazioni || []).find(o => o.id === s0.operazione_id) || {};
+  const anno = String(s0.data || '').slice(0, 4);
+  finestraTestataDdt('DDT ' + String(s0.ddt).trim() + ' · ' + (nomeAziendaDi(op0.cliente_id) || ''),
+    'ddt-cliente-' + anno + '-' + String(s0.ddt).trim() + '-' + (op0.cliente_id || ''),
+    { causale: s0.causale || 'Vendita', inizio: null, annotazioni: '' },
+    speds.length + (speds.length === 1 ? ' riga' : ' righe') + ' del DDT registrato.',
+    (t) => stampaDdtCliente(speds, t));
+}
+function stampaDdtCliente(speds, t) {
+  const esc = cartaEsc;
+  const opDi = (id) => (state.operazioni || []).find(o => o.id === id) || {};
+  const s0 = speds[0];
+  const az = (state.aziende || []).find(a => a.id === opDi(s0.operazione_id).cliente_id) || {};
+  const nomeDest = az.nome || '—';
+  const ind = cartaIndirizzo(az);
+  const inizio = t.inizio ? new Date(t.inizio) : null;
+  const inizioTxt = inizio && !isNaN(inizio) ? inizio.toLocaleString('it-IT', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' }) : '';
+  const kg = (v) => v ? v + ' kg' : '';
+  // Per ordine, nell'ordine di ordine e posizione.
+  const perOrd = new Map();
+  speds.slice().sort((a, b) => {
+    const oa = opDi(a.operazione_id), ob = opDi(b.operazione_id);
+    return String(oa.numero_ordine || '').localeCompare(String(ob.numero_ordine || ''), 'it', { numeric: true })
+      || String(oa.pos || '').localeCompare(String(ob.pos || ''), 'it', { numeric: true });
+  }).forEach(s => { const k = opDi(s.operazione_id).numero_ordine || ''; if (!perOrd.has(k)) perOrd.set(k, []); perOrd.get(k).push(s); });
+  let html = '';
+  perOrd.forEach((lista, ord) => {
+    // Il riferimento d'ordine del cliente: la parte comune (JMA: dopo la barra, 70020606).
+    const rifs = [...new Set(lista.map(s => String(opDi(s.operazione_id).riferimento_cliente || '').split(' / ').pop()).filter(Boolean))];
+    html += '<tr class="g"><td colspan="4"><b>Rif. ns. ordine ' + esc(ord) + '</b><em> (segue)</em>'
+      + (rifs.length ? '<span>Rif. vs. documento <b>' + esc(rifs.join(', ')) + '</b></span>' : '') + '</td></tr>';
+    lista.forEach(s => {
+      const o = opDi(s.operazione_id);
+      const a = (state.articoli || []).find(x => x.id === o.articolo_id) || {};
+      const matr = Array.isArray(s.matricole) ? s.matricole : [];
+      html += '<tr><td class="c">' + esc(a.codice || '') + '</td><td>' + esc(a.descrizione || '')
+        + '<div style="font-size:7.6pt;color:#4a4542;margin-top:.6mm;">Riga ' + esc(o.pos || '')
+        + (o.riferimento_cliente ? ' · Rif. cliente ' + esc(o.riferimento_cliente) : '') + '</div>'
+        + (matr.length ? '<div style="font-size:7.8pt;margin-top:.8mm;column-width:24mm;column-gap:4mm;">'
+          + matr.map(m => '<div>' + esc(m) + '</div>').join('') + '</div>' : '')
+        + (s.note ? '<div style="font-size:7.6pt;color:#4a4542;margin-top:.6mm;">' + esc(s.note) + '</div>' : '')
+        + '</td><td class="q">' + esc(nfIT(s.quantita)) + '</td><td class="u">nr</td></tr>';
+    });
+  });
+  return stampaCartaCablotec({
+    titolo: 'Documento di trasporto', sottotitolo: 'D.P.R. 472/1996', titoloFinestra: 'DDT ' + String(s0.ddt).trim(),
+    numero: String(s0.ddt).trim(), data: fmtIT(s0.data),
+    schede: [{ lab: 'Destinatario', nome: nomeDest, righe: ind, nota: az.p_iva ? 'P.IVA ' + az.p_iva : '' },
+      { lab: 'Luogo di destinazione', nome: nomeDest, righe: ind }],
+    striscia: [['Causale', t.causale], ['Resa', t.porto], ['Trasporto a cura del', t.cura],
+      ['Operatore', state.profile && state.profile.nome ? state.profile.nome : '']],
+    colonne: [{ t: 'Codice', w: '24%' }, { t: 'Descrizione' }, { t: 'Quantità', w: '14%', cls: 'q' }, { t: 'U.M.', w: '8%' }],
+    righe: html,
+    piede: '<div class="tr">' + cartaCella('Aspetto dei beni', t.aspetto) + cartaCella('N. colli', t.colli)
+      + cartaCella('Peso netto', kg(t.pesoNetto)) + cartaCella('Peso lordo', kg(t.peso))
+      + cartaCella('Vettore', t.vettore, 's2') + cartaCella('Inizio trasporto', inizioTxt, 's2') + '</div>'
+      + '<div class="an">' + cartaCella('Annotazioni', t.annotazioni) + '</div>'
+      + '<div class="fi"><div><div class="lab">Firma conducente</div></div><div><div class="lab">Firma vettore</div></div>'
+      + '<div><div class="lab">Firma destinatario</div></div></div>',
+    conta: speds.length + (speds.length === 1 ? ' riga' : ' righe') + ' · '
+      + nfIT(speds.reduce((x, s) => x + (Number(s.quantita) || 0), 0)) + ' pz',
+  });
 }
 // IL CONTENUTO DI UN DDT AL CLIENTE (29 nov, Nico: "non riesco a vedere il contenuto di
 // alcuni DDT in uscita, come questo di JMA"): le spedizioni di quella bolla, una riga per
@@ -8501,7 +8573,8 @@ function apriDdtCliente(speds) {
         s.note ? el('div', { class:'sub', style:'font-size:11px;margin-top:2px;' }, s.note) : ''),
       el('span', { class:'mono', style:'text-align:right;font-weight:700;' }, nfIT(s.quantita))));
   });
-  v.piede.append(el('button', { class:'btng', onclick: v.chiudi }, 'Chiudi'));
+  v.piede.append(el('button', { class:'btng', onclick: v.chiudi }, 'Chiudi'),
+    el('button', { class:'btnp', onclick: () => { v.chiudi(); apriStampaDdtCliente(speds); } }, '🖨 DDT'));
 }
 // ＋ DDT IN ENTRATA A MANO (19 nov, Nico: "DDT in entrata da inserire
 // manualmente"). Le righe diventano carichi come quelli dell'automazione,
@@ -9479,6 +9552,11 @@ function apriResoCliente(poi, causaleIniziale) {
         + (esito && esito.lotti ? ' · ' + esito.lotti + (esito.lotti === 1 ? ' lotto' : ' lotti') + ' degli OD' : ''), 'ok', 8000);
       await Promise.all([rileggiCommesseSpedite(ids), caricaMovimenti()]);
       if (typeof poi === 'function') poi();
+      // Il DDT si apre da solo, come gli altri (29 nov: il PDF e' obbligatorio).
+      const numero = inNum.value.trim(), anno = String(inData.value || '').slice(0, 4);
+      const sped = (state.spedizioni || []).filter(s => ids.includes(s.operazione_id) && String(s.ddt || '').trim() === numero
+        && String(s.data || '').slice(0, 4) === anno && Number(s.quantita) > 0);
+      if (sped.length) apriStampaDdtCliente(sped);
     } catch (e) {
       ok.disabled = false; ok.textContent = 'Registra DDT';
       toast('DDT non registrato, non è stato scritto niente: ' + (e.message || e), 'err', 12000);
