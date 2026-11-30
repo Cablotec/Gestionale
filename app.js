@@ -6205,7 +6205,7 @@ async function finestraTestataDdt(titolo, chiaveLoc, def, avviso, stampa) {
     const diverso = anag && JSON.stringify(anag) !== JSON.stringify(destinatario);
     boxDest.append(el('div', {}, el('b', {}, 'Destinatario: '), testoDest(destinatario),
       el('div', { class:'sub', style:'font-size:11px;' }, salvata.destinatario && JSON.stringify(salvata.destinatario) !== JSON.stringify(destinatario)
-        ? 'ripreso dall'anagrafica: si fissa al «💾 Salva»'
+        ? 'ripreso dall\'anagrafica: si fissa al «💾 Salva»'
         : salvata.destinatario
         ? (diverso ? '⚠ fissato al salvataggio: in anagrafica ora è «' + testoDest(anag) + '»' : 'fissato al salvataggio della testata')
         : 'dall\'anagrafica: si fissa al «💾 Salva»')));
