@@ -6144,9 +6144,29 @@ function apriDdtTerzista(x) {
 // La finestra della TESTATA di un DDT (causale, colli, pesi, resa, vettore,
 // inizio trasporto, annotazioni), comune a tutti i DDT che escono: si ricorda
 // nel browser per documento (`chiaveLoc`) e al clic chiama `stampa(t)`.
-function finestraTestataDdt(titolo, chiaveLoc, def, avviso, stampa) {
+// TESTATA NEL DATABASE (30 nov, Nico: "sì, spostala nel database"): `ddt_testate`, una riga
+// per DDT con la stessa chiave che prima stava nel browser. Si legge PRIMA di aprire la
+// finestra (vince sul browser); si scrive DOPO aver aperto la stampa (niente `await` prima di
+// `window.open`, o il browser la blocca). Senza tabella o senza permesso resta il browser.
+async function leggiTestataDdt(chiave) {
+  try {
+    const { data, error } = await sb.from('ddt_testate').select('testata,salvata_da,salvata_il').eq('chiave', chiave).maybeSingle();
+    if (error) return { assente: true };
+    return data ? { testata: data.testata || {}, da: data.salvata_da, il: data.salvata_il } : { nuova: true };
+  } catch (e) { return { assente: true }; }
+}
+async function scriviTestataDdt(chiave, testata) {
+  try {
+    const { error } = await sb.from('ddt_testate').upsert({ chiave, testata, salvata_il: new Date().toISOString(),
+      salvata_da: (state.profile && (state.profile.nome || state.profile.email)) || null }, { onConflict: 'chiave' });
+    return !error;
+  } catch (e) { return false; }
+}
+async function finestraTestataDdt(titolo, chiaveLoc, def, avviso, stampa) {
   let salvata = {};
   try { salvata = JSON.parse(localStorage.getItem(chiaveLoc) || '{}') || {}; } catch (e) { salvata = {}; }
+  const db = await leggiTestataDdt(chiaveLoc);
+  if (db.testata) salvata = db.testata;
   const v = veloTerzista(titolo, 760);
   const campo = (etichetta, input) => el('div', { class:'field' }, el('label', {}, etichetta), input);
   const inCaus = el('input', { type:'text', value: salvata.causale || def.causale || '' });
@@ -6176,7 +6196,9 @@ function finestraTestataDdt(titolo, chiaveLoc, def, avviso, stampa) {
   selLuogo.value = salvata.luogo === null ? '' : String(iRic >= 0 ? iRic : (salvata.luogo === undefined && iPred >= 0 ? iPred : ''));
   v.corpo.append(
     el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
-      'Documento di prova: esce con la scritta FAC SIMILE e non vale come DDT. ' + (avviso || '')),
+      'Documento di prova: esce con la scritta FAC SIMILE e non vale come DDT. ' + (avviso || '')
+      + (db.il ? ' Testata salvata' + (db.da ? ' da ' + db.da : '') + ' il ' + fmtQuando(db.il) + '.'
+        : db.assente ? ' ⚠ Testata solo in questo browser: manca la tabella ddt_testate.' : '')),
     el('div', { class:'frow' }, campo('Causale del trasporto', inCaus), campo('Aspetto dei beni', inAsp)),
     el('div', { class:'frow' }, campo('N. colli', inColli), campo('Peso netto kg', inPesoN), campo('Peso lordo kg', inPeso), campo('Resa (porto)', inPorto)),
     el('div', { class:'frow' }, campo('Trasporto a cura del', selCura), campo('Vettore', inVett), campo('Inizio trasporto', inInizio)),
@@ -6188,8 +6210,11 @@ function finestraTestataDdt(titolo, chiaveLoc, def, avviso, stampa) {
       pesoNetto: inPesoN.value.trim(), peso: inPeso.value.trim(), porto: inPorto.value.trim(), cura: selCura.value, vettore: inVett.value.trim(),
       inizio: inInizio.value, annotazioni: inAnn.value.trim(),
       ...(luoghi.length ? { luogo: selLuogo.value === '' ? null : luoghi[Number(selLuogo.value)] } : {}) };
-    try { localStorage.setItem(chiaveLoc, JSON.stringify(t)); } catch (e) { /* solo comodita' */ }
+    try { localStorage.setItem(chiaveLoc, JSON.stringify(t)); } catch (e) { /* ripiego */ }
     stampa(t);
+    if (!db.assente) scriviTestataDdt(chiaveLoc, t).then(ok => {
+      if (!ok) toast('DDT stampato, ma la testata non si è salvata nel database (solo in questo browser).', 'err', 8000);
+    });
   };
   v.piede.append(el('button', { class:'btng', onclick: v.chiudi }, 'Chiudi'), ok);
 }
