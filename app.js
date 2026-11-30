@@ -3510,6 +3510,42 @@ function openClienteModal(c) {
       onclick: () => { contatti.push({ ruolo: null, nome: null, email: null, telefono: null }); disegnaContatti(); } }, '+ Contatto'));
   };
   disegnaContatti();
+  // LUOGHI DI DESTINAZIONE (30 nov, Nico: "implementare i vari luoghi di destinazione
+  // all'interno delle anagrafiche cliente"; nato dalla BO 906 a Sacmi, consegnata a
+  // Cablotec via Fermi). `aziende.destinazioni` jsonb [{ nome, via, cap, citta, provincia,
+  // predefinita }]: il DDT li propone come «Luogo di destinazione» (`finestraTestataDdt`).
+  const destinazioniDisponibili = (state.aziende || []).some(a => a && ('destinazioni' in a));
+  let destinazioni = (Array.isArray(c.destinazioni) ? c.destinazioni : []).map(x => ({ ...x }));
+  const boxDest = el('div', { style:'display:flex;flex-direction:column;gap:4px;' });
+  const disegnaDest = () => {
+    boxDest.innerHTML = '';
+    if (!destinazioniDisponibili) {
+      boxDest.append(el('div', { class:'sub', style:'font-size:11px;' }, 'Richiede la colonna aziende.destinazioni (migrazione dal pannello Supabase).'));
+      return;
+    }
+    if (!destinazioni.length) boxDest.append(el('div', { class:'sub', style:'font-size:11px;' },
+      'Nessun luogo: i DDT usano l\'indirizzo qui sopra.'));
+    destinazioni.forEach((d, i) => {
+      const campo = (k, ph, w) => {
+        const inp = el('input', { type:'text', value: d[k] || '', placeholder: ph, style:'flex:' + w + ';min-width:0;' });
+        inp.oninput = () => { d[k] = inp.value.trim() || null; };
+        if (readonly) inp.disabled = true;
+        return inp;
+      };
+      const stella = el('button', { type:'button', class:'btnsm', title: d.predefinita ? 'Proposto di serie nei DDT' : 'Proponi questo luogo di serie nei DDT',
+        style:'padding:0 6px;' + (d.predefinita ? 'color:var(--acc);' : 'color:var(--mut);'),
+        onclick: () => { const era = !!d.predefinita; destinazioni.forEach(z => { z.predefinita = false; }); d.predefinita = !era; disegnaDest(); } }, d.predefinita ? '★' : '☆');
+      if (readonly) stella.disabled = true;
+      boxDest.append(el('div', { style:'display:flex;gap:6px;align-items:center;' }, stella,
+        campo('nome', 'nome (es. Cablotec - cab 2)', 1.3), campo('via', 'via e civico', 1.4), campo('cap', 'CAP', .45),
+        campo('citta', 'città', .9), campo('provincia', 'prov.', .35),
+        readonly ? '' : el('button', { type:'button', class:'btnsm', title:'Togli il luogo',
+          onclick: () => { destinazioni.splice(i, 1); disegnaDest(); } }, '✕')));
+    });
+    if (!readonly) boxDest.append(el('button', { type:'button', class:'btnsm', style:'align-self:flex-start;',
+      onclick: () => { destinazioni.push({ nome: null, via: null, cap: null, citta: null, provincia: null, predefinita: !destinazioni.length }); disegnaDest(); } }, '+ Luogo di destinazione'));
+  };
+  disegnaDest();
   const inNote = el('textarea', { name:'note', rows:'2' }, c.note || '');
   const selAttivo = el('select', { name:'attivo' },
     el('option', { value:'true' }, 'Attivo'),
@@ -3632,6 +3668,7 @@ function openClienteModal(c) {
       el('div', { class:'field' }, el('label', {}, 'CAP'), inCap),
       el('div', { class:'field' }, el('label', {}, 'Prov.'), inProvincia),
     ),
+    el('div', { class:'field' }, el('label', {}, 'Luoghi di destinazione (DDT)'), boxDest),
     el('div', { class:'sub', style:'margin:14px 0 6px;color:var(--mut);text-transform:uppercase;letter-spacing:.1em;font-size:11px;' },
       '── Altri dati ──'),
     el('div', { class:'frow' },
@@ -3708,6 +3745,14 @@ function openClienteModal(c) {
         const male = pieni.find(x => x.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x.email));
         if (male) return toast('Contatto ' + (male.ruolo || male.nome || '') + ': email non valida (' + male.email + ')', 'err');
         payload.contatti = pieni;
+      }
+      if (destinazioniDisponibili) {
+        const piene = destinazioni.filter(x => x.nome || x.via || x.citta)
+          .map(x => ({ nome: x.nome || null, via: x.via || null, cap: x.cap || null, citta: x.citta || null,
+            provincia: x.provincia ? String(x.provincia).toUpperCase() : null, predefinita: !!x.predefinita }));
+        const senza = piene.find(x => !x.via || !x.citta);
+        if (senza) return toast('Luogo di destinazione ' + (senza.nome || '') + ': servono via e città', 'err');
+        payload.destinazioni = piene;
       }
       if (!payload.nome) return toast('Nome obbligatorio', 'err');
       // P.IVA (27 nov): obbligatoria e controllata sulle NUOVE. Su una scheda
@@ -6092,7 +6137,7 @@ function apriDdtTerzista(x) {
   if (!num) return toast('Il DDT nasce dalla spedizione confermata a un terzista.', 'err');
   const righe = righeDdtTerzista(x);
   finestraTestataDdt('DDT fac simile ' + num + ' · ' + nomeAziendaDi(x.terzista_id), 'ddt-testata-' + x.id,
-    { causale: 'Conto lavorazione', inizio: x.inviato_il, annotazioni: x.nota || '' },
+    { causale: 'Conto lavorazione', inizio: x.inviato_il, annotazioni: x.nota || '', aziendaId: x.terzista_id },
     righe.length + (righe.length === 1 ? ' riga' : ' righe') + ', con le quantità confermate alla spedizione.',
     (t) => stampaDdtTerzista(x, num, INTESTAZIONE_CABLOTEC.join('\n'), t));
 }
@@ -6119,18 +6164,30 @@ function finestraTestataDdt(titolo, chiaveLoc, def, avviso, stampa) {
   const inInizio = el('input', { type:'datetime-local', value: salvata.inizio || inizioDef });
   const inAnn = el('textarea', { rows:'2', style:'width:100%;font-size:12px;' });
   inAnn.value = salvata.annotazioni != null ? salvata.annotazioni : (def.annotazioni || '');
+  // LUOGO DI DESTINAZIONE (30 nov): la sede del destinatario o uno dei suoi luoghi
+  // (`aziende.destinazioni`); di serie quello ricordato per questo DDT, poi il ★, poi la sede.
+  const azDest = def.aziendaId ? (state.aziende || []).find(a => a.id === def.aziendaId) : null;
+  const luoghi = azDest && Array.isArray(azDest.destinazioni) ? azDest.destinazioni.filter(d => d && (d.via || d.citta)) : [];
+  const chiaveLuogo = (d) => [d.nome, d.via, d.cap, d.citta].map(x => x || '').join('|');
+  const selLuogo = el('select', {}, el('option', { value:'' }, 'Sede del destinatario (indirizzo dell\'anagrafica)'),
+    ...luoghi.map((d, i) => el('option', { value: String(i) }, [d.nome, d.via, d.citta].filter(Boolean).join(' · ') + (d.predefinita ? ' ★' : ''))));
+  const iRic = salvata.luogo ? luoghi.findIndex(d => chiaveLuogo(d) === chiaveLuogo(salvata.luogo)) : -1;
+  const iPred = luoghi.findIndex(d => d.predefinita);
+  selLuogo.value = salvata.luogo === null ? '' : String(iRic >= 0 ? iRic : (salvata.luogo === undefined && iPred >= 0 ? iPred : ''));
   v.corpo.append(
     el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
       'Documento di prova: esce con la scritta FAC SIMILE e non vale come DDT. ' + (avviso || '')),
     el('div', { class:'frow' }, campo('Causale del trasporto', inCaus), campo('Aspetto dei beni', inAsp)),
     el('div', { class:'frow' }, campo('N. colli', inColli), campo('Peso netto kg', inPesoN), campo('Peso lordo kg', inPeso), campo('Resa (porto)', inPorto)),
     el('div', { class:'frow' }, campo('Trasporto a cura del', selCura), campo('Vettore', inVett), campo('Inizio trasporto', inInizio)),
+    luoghi.length ? campo('Luogo di destinazione', selLuogo) : '',
     campo('Annotazioni', inAnn));
   const ok = el('button', { class:'btnp' }, '🖨 Stampa DDT');
   ok.onclick = async () => {
     const t = { causale: inCaus.value.trim(), aspetto: inAsp.value.trim(), colli: inColli.value.trim(),
       pesoNetto: inPesoN.value.trim(), peso: inPeso.value.trim(), porto: inPorto.value.trim(), cura: selCura.value, vettore: inVett.value.trim(),
-      inizio: inInizio.value, annotazioni: inAnn.value.trim() };
+      inizio: inInizio.value, annotazioni: inAnn.value.trim(),
+      ...(luoghi.length ? { luogo: selLuogo.value === '' ? null : luoghi[Number(selLuogo.value)] } : {}) };
     try { localStorage.setItem(chiaveLoc, JSON.stringify(t)); } catch (e) { /* solo comodita' */ }
     stampa(t);
   };
@@ -6161,7 +6218,7 @@ function resoDaMovimenti(k) {
 function apriDdtReso(doc) {
   if (!doc) return toast('DDT non trovato fra i movimenti: premi ⟳ Aggiorna.', 'err');
   finestraTestataDdt('DDT ' + doc.numero + ' · ' + doc.causale + ' · ' + doc.nome, 'ddt-reso-' + doc.k,
-    { causale: doc.causale || 'Reso', inizio: null, annotazioni: doc.nota || '' },
+    { causale: doc.causale || 'Reso', inizio: null, annotazioni: doc.nota || '', aziendaId: doc.aziendaId },
     doc.righe.length + (doc.righe.length === 1 ? ' riga' : ' righe') + ' del DDT registrato.',
     (t) => stampaDdtReso(doc, t));
 }
@@ -6178,7 +6235,7 @@ function stampaDdtReso(doc, t) {
     titolo: 'Documento di trasporto', sottotitolo: 'D.P.R. 472/1996', titoloFinestra: 'DDT ' + doc.numero,
     numero: doc.numero, data: fmtIT(doc.data),
     schede: [{ lab: 'Destinatario', nome: nomeDest, righe: ind, nota: az.p_iva ? 'P.IVA ' + az.p_iva : '' },
-      { lab: 'Luogo di destinazione', nome: nomeDest, righe: ind }],
+      luogoDestinazioneDdt(t, nomeDest, ind)],
     striscia: [['Causale', t.causale], ['Resa', t.porto], ['Trasporto a cura del', t.cura],
       ['Operatore', state.profile && state.profile.nome ? state.profile.nome : '']],
     colonne: [{ t: 'Codice', w: '24%' }, { t: 'Descrizione' }, { t: 'Quantità', w: '14%', cls: 'q' }, { t: 'U.M.', w: '8%' }],
@@ -6336,6 +6393,13 @@ function cartaEsc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c =>
 function cartaCella(l, v, cls) {
   return '<div' + (cls ? ' class="' + cls + '"' : '') + '><div class="lab">' + cartaEsc(l) + '</div><div class="v">' + (cartaEsc(v) || '&nbsp;') + '</div></div>';
 }
+// La scheda «Luogo di destinazione» di un DDT: il luogo scelto nella testata (`t.luogo`)
+// o, senza, la sede del destinatario.
+function luogoDestinazioneDdt(t, nomeDest, ind) {
+  const d = t && t.luogo;
+  if (!d) return { lab: 'Luogo di destinazione', nome: nomeDest, righe: ind };
+  return { lab: 'Luogo di destinazione', nome: d.nome || nomeDest, righe: cartaIndirizzo(d) };
+}
 function cartaIndirizzo(az) {
   return [az.via, [az.cap, az.citta, az.provincia ? '(' + az.provincia + ')' : ''].filter(Boolean).join(' ')].filter(Boolean);
 }
@@ -6381,7 +6445,7 @@ function stampaDdtTerzista(x, num, mittente, t) {
     titolo: 'Documento di trasporto', sottotitolo: 'D.P.R. 472/1996', titoloFinestra: 'DDT fac simile ' + num,
     numero: num, data: fmtIT(String(x.inviato_il).slice(0, 10)),
     schede: [{ lab: 'Destinatario', nome: nomeDest, righe: ind, nota: az.p_iva ? 'P.IVA ' + az.p_iva : '' },
-      { lab: 'Luogo di destinazione', nome: nomeDest, righe: ind }],
+      luogoDestinazioneDdt(t, nomeDest, ind)],
     striscia: [['Causale', t.causale], ['Resa', t.porto], ['Trasporto a cura del', t.cura],
       ['Operatore', state.profile && state.profile.nome ? state.profile.nome : '']],
     colonne: [{ t: 'Codice', w: '24%' }, { t: 'Descrizione' }, { t: 'Quantità', w: '14%', cls: 'q' }, { t: 'U.M.', w: '8%' }],
@@ -8580,7 +8644,7 @@ function apriStampaDdtCliente(speds) {
   const anno = String(s0.data || '').slice(0, 4);
   finestraTestataDdt('DDT ' + String(s0.ddt).trim() + ' · ' + (nomeAziendaDi(op0.cliente_id) || ''),
     'ddt-cliente-' + anno + '-' + String(s0.ddt).trim() + '-' + (op0.cliente_id || ''),
-    { causale: s0.causale || 'Vendita', inizio: null, annotazioni: '' },
+    { causale: s0.causale || 'Vendita', inizio: null, annotazioni: '', aziendaId: op0.cliente_id },
     speds.length + (speds.length === 1 ? ' riga' : ' righe') + ' del DDT registrato.',
     (t) => stampaDdtCliente(speds, t));
 }
@@ -8624,7 +8688,7 @@ function stampaDdtCliente(speds, t) {
     titolo: 'Documento di trasporto', sottotitolo: 'D.P.R. 472/1996', titoloFinestra: 'DDT ' + String(s0.ddt).trim(),
     numero: String(s0.ddt).trim(), data: fmtIT(s0.data),
     schede: [{ lab: 'Destinatario', nome: nomeDest, righe: ind, nota: az.p_iva ? 'P.IVA ' + az.p_iva : '' },
-      { lab: 'Luogo di destinazione', nome: nomeDest, righe: ind }],
+      luogoDestinazioneDdt(t, nomeDest, ind)],
     striscia: [['Causale', t.causale], ['Resa', t.porto], ['Trasporto a cura del', t.cura],
       ['Operatore', state.profile && state.profile.nome ? state.profile.nome : '']],
     colonne: [{ t: 'Codice', w: '24%' }, { t: 'Descrizione' }, { t: 'Quantità', w: '14%', cls: 'q' }, { t: 'U.M.', w: '8%' }],
