@@ -981,8 +981,8 @@ table.assv2-rie td.ore-tot{background:rgba(212,255,78,.06);font-weight:700;color
 /* ⚠⚠ TESTO PIU' LEGGIBILE (30 nov, Claudio: il chiaro "affatica la vista";
    scelte sulla pagina di prova le tre spunte). Nato solo per il chiaro, poi
    esteso allo scuro (Nico: "fallo anche sullo scuro"). Solo nel GESTIONALE:
-   vale sotto `<html class="gest">` (index.html); kiosk, telefono e prelievo
-   non hanno la classe e restano come prima. Il testo scuro su fondo chiaro appare piu' sottile di quello
+   vale sotto `<html class="gest">` (index.html e, dal `.05`, kiosk.html);
+   telefono e prelievo non hanno la classe e restano come prima. Il testo scuro su fondo chiaro appare piu' sottile di quello
    chiaro sul nero: a 11 px e in Syne stancava.
    1. PIU' GRANDE: +1px su tutti i testi fino a 14px. Regole di questo file:
       `calc(Npx + var(--fp))` (--fp 0 fuori dal gestionale); stili in linea di app.js: selettori sull'attributo
