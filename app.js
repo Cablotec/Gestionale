@@ -17290,7 +17290,6 @@ function renderPianificazione(root) {
     el('th', {}, 'Note'),
     sortHead('prep',            'Prep. materiale', {tc:true}),
     sortHead('stato',           'Stato', {tc:true}),
-    el('th', { class:'tc' }, 'Azioni'),
   )));
 
   const tb = el('tbody');
@@ -17795,22 +17794,9 @@ function renderPianificazione(root) {
     }
     tr.append(statoCell);
 
-    // Azioni: solo il furgoncino, cioè spedire (31 ago, richiesta Nico).
-    // Il ✓ non diceva cosa faceva; 🚚 sì. L'ELIMINA è sparito da qui: stava a
-    // un pixel dall'unica azione che si usa davvero, su una riga che al clic
-    // apre la scheda, e cancellare una commessa non è un gesto da fare di
-    // sfuggita in mezzo alla lista. Resta dov'è giusto che sia, dentro la
-    // scheda della commessa (bottone 🗑 Elimina), dove si vede cosa si perde.
-    const azioniCell = el('td', { class:'tc' });
-    if (isAdmin && o.stato !== 'spedita') {
-      azioniCell.append(el('button', {
-        class:'btnsm',
-        style:'background:rgba(78,255,163,.15);color:var(--grn);border-color:var(--grn);font-size:15px;line-height:1;',
-        title:'Spedisci: registra la spedizione (data, quantità, DDT)',
-        onclick:(e)=>{ e.stopPropagation(); quickSpedizione(o); },
-      }, '🚚'));
-    }
-    tr.append(azioniCell);
+    // ⚠ Colonna «Azioni» col furgoncino 🚚 TOLTA (30 nov, Nico: "ormai non serve
+    // piu'"): le spedizioni si registrano dal DDT in uscita (Documenti) o dal
+    // Ciclo produttivo della commessa. L'elimina sta nella scheda (🗑 Elimina).
 
     tb.append(tr);
   });
