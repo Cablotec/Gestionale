@@ -9944,6 +9944,18 @@ function rigaRichiestaTerzista(x, poi, conCommessa, opQui) {
     azioni);
 }
 
+// TITOLI DELLE FASI EVIDENZIATI (30 nov, Claudio: "cosi' sono dispersivi"):
+// ogni riquadro del ciclo ha in testa una fascia con il numero in un tondino.
+// Una forma sola per Materiali, fasi, Produzione e Spedizione (classe in app.css).
+function titoloCiclo(num, nome) {
+  const n = el('span', { class:'ciclo-num' }, num == null ? '' : String(num));
+  if (num == null) n.style.display = 'none';
+  return el('span', { class:'ciclo-nome' }, n, el('span', {}, nome));
+}
+function aggiornaTitoloCiclo(box, num, nome) {
+  box.replaceChildren(titoloCiclo(num, nome));
+}
+
 // ── CICLO PRODUTTIVO (17 nov, Nico) ──────────────────────────────────
 // La linguetta della commessa che era «Materiali»: il PERCORSO delle fasi a
 // tappe, e per ogni fase i suoi passi (lista, uscita, lavorazione, avanzi).
@@ -10398,8 +10410,8 @@ function sezioneCicloProduttivo(o, art, poi, opts) {
     const card = el('div', { class:'ciclo-fase', style:'border:1px solid ' + (s === 'avviso' ? 'var(--or)' : 'var(--brd)')
       + ';border-radius:8px;padding:10px 12px;margin-bottom:8px;' });
     const nMat = f.voci.length;
-    card.append(el('div', { style:'display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:8px;' },
-      el('span', { style:'font-weight:700;font-size:13px;' }, (i + 2) + ' · ' + (rep ? NOME_REPARTO : nomeAziendaDi(f.id))),
+    card.append(el('div', { class:'ciclo-tit' },
+      titoloCiclo(i + 2, rep ? NOME_REPARTO : nomeAziendaDi(f.id)),
       el('span', { class:'sub', style:'font-size:11px;' }, (rep ? 'in casa' : 'terzista')
         + (nMat ? ' · ' + nMat + (nMat === 1 ? ' materiale' : ' materiali') : (rep ? '' : ' · nessun materiale da mandare'))),
       (!rep && opts.azioniFornitore) ? (opts.azioniFornitore(f) || '') : ''));
@@ -18869,8 +18881,8 @@ function openOperazioneModal(o, opts) {
   // Due riquadri come quelli delle fasi, numerati di seguito (19 nov, Nico: "come
   // prosecuzione lineare": Materiali → fasi → Produzione → Spedizione).
   const stileCard = 'border:1px solid var(--brd);border-radius:8px;padding:10px 12px;margin-bottom:8px;';
-  const titoloProd = el('div', { style:'font-weight:700;font-size:13px;margin-bottom:4px;' }, 'Produzione');
-  const titoloSped = el('div', { style:'font-weight:700;font-size:13px;margin-bottom:4px;' }, 'Spedizione');
+  const titoloProd = el('div', { class:'ciclo-tit' }, titoloCiclo(null, 'Produzione'));
+  const titoloSped = el('div', { class:'ciclo-tit' }, titoloCiclo(null, 'Spedizione'));
   const cardProd = el('div', { class:'ciclo-produzione', style: stileCard }, titoloProd);
   const cardSped = el('div', { class:'ciclo-spedizione', style: stileCard }, titoloSped);
   const prodWrap = el('div', { class:'prod-sped', style:'margin-top:10px;' }, cardProd, cardSped);
@@ -18905,8 +18917,8 @@ function openOperazioneModal(o, opts) {
     (c || sezMateriali).append(prodWrap);
     // Numeri di seguito alle fasi: 1 Materiali, 2..n fasi, poi Produzione e Spedizione.
     const nFasi = c ? c.querySelectorAll(':scope > .ciclo-fase').length : 0;
-    titoloProd.textContent = (c ? (nFasi + 2) + ' · ' : '') + 'Produzione';
-    titoloSped.textContent = (c ? (nFasi + 3) + ' · ' : '') + 'Spedizione';
+    aggiornaTitoloCiclo(titoloProd, c ? nFasi + 2 : null, 'Produzione');
+    aggiornaTitoloCiclo(titoloSped, c ? nFasi + 3 : null, 'Spedizione');
     if (rifaiProduzione) rifaiProduzione();
   };
   const renderMancanti = () => {
@@ -19102,7 +19114,7 @@ function openOperazioneModal(o, opts) {
       // n. componenti, ⟳ Rigenera) e la lista completa diventano il primo riquadro.
       const cardMat = el('div', { class:'ciclo-materiali',
         style:'border:1px solid var(--brd);border-radius:8px;padding:10px 12px;margin-bottom:8px;' },
-        el('div', { style:'font-weight:700;font-size:13px;margin-bottom:6px;' }, '1 · Materiali'));
+        el('div', { class:'ciclo-tit' }, titoloCiclo(1, 'Materiali')));
       while (sezMateriali.firstChild) cardMat.append(sezMateriali.firstChild);
       ciclo.insertBefore(cardMat, ciclo.children[1] || null);
       sezMateriali.append(ciclo);
