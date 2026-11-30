@@ -518,15 +518,18 @@ function pressoTerzisti(movimenti) {
   return out;
 }
 
-// AVVISO AL LOTTO (27 nov, Nico su 00527/0010: "perche' li ha scaricati in produzione se
-// in reparto WIP erano mancanti?"). Il lotto consuma TUTTA la lista: prima dai posti della
-// commessa (reparto, terzisti), poi dalla sede, anche sotto zero. Un codice della lista mai
-// portato in reparto puo' essere una minuteria presa dallo scaffale (giusto) o un codice
-// che non serve piu' (lista da correggere PRIMA del lotto). Questa funzione dice quali:
-// per ogni riga che il lotto scarica (non MAC, non lavorazione `_K`), serve = qta_pz ×
-// pezzi, nei posti = quanto la commessa ha nei suoi posti (`pressoTerzisti`); se manca,
-// la differenza viene dalla sede. Ritorna [{ codice, descrizione, serve, neiPosti, dallaSede }].
-function codiciFuoriRepartoAlLotto(materiali, pezzi, movimenti, operazioneId) {
+// BLOCCO AL LOTTO (30 nov, Nico: "deve prendere solo dai materiali preparati e allocati
+// per quell'ordine in WIP"; se manca, "Blocca il lotto"). Nato il 27 nov come avviso (il
+// lotto allora prendeva il resto dalla SEDE, anche sotto zero); dal 30 nov il lotto scarica
+// solo dai posti della commessa (reparto, terzisti) e `mov_scarica_lotto` rifiuta se non
+// basta. Questa funzione dice PRIMA cosa manca: per ogni riga che il lotto scarica (non MAC,
+// non lavorazione `_K`; `opz.scarica(riga)` restringe come la funzione del database),
+// serve = qta_pz × pezzi, nei posti = quanto la commessa ha nei suoi posti
+// (`pressoTerzisti`). Ritorna [{ codice, descrizione, serve, neiPosti, manca }]
+// (`dallaSede` = `manca`, nome di prima).
+function codiciFuoriRepartoAlLotto(materiali, pezzi, movimenti, operazioneId, opz) {
+  const scarica = (opz && typeof opz.scarica === 'function') ? opz.scarica : null;
+  const qtaOrdine = Number(opz && opz.quantita) || 0;
   const posti = new Map();
   pressoTerzisti(movimenti || []).forEach((voci, cod) => voci.forEach(v => {
     if (v.operazione_id !== operazioneId) return;
@@ -536,9 +539,12 @@ function codiciFuoriRepartoAlLotto(materiali, pezzi, movimenti, operazioneId) {
   const per = new Map();
   (materiali || []).forEach(r => {
     if (!r || String(r.tipo || '').toUpperCase() === 'MAC' || eLavorazione(r.codice)) return;
+    if (scarica && !scarica(r)) return;
     const c = String(r.codice || '').trim().toUpperCase();
     if (!c) return;
-    const q = (Number(r.qta_pz) || 0) * (Number(pezzi) || 0);
+    // Come il database: qta_pz, altrimenti qta / pezzi della commessa.
+    const qpz = Number(r.qta_pz) || (qtaOrdine > 0 ? (Number(r.qta) || 0) / qtaOrdine : 0);
+    const q = qpz * (Number(pezzi) || 0);
     if (!(q > 0)) return;
     const x = per.get(c) || { codice: String(r.codice).trim(), descrizione: r.descrizione || '', serve: 0 };
     x.serve = +(x.serve + q).toFixed(6);
@@ -547,7 +553,10 @@ function codiciFuoriRepartoAlLotto(materiali, pezzi, movimenti, operazioneId) {
   const out = [];
   per.forEach((x, c) => {
     const nei = posti.get(c) || 0;
-    if (x.serve - nei > 0.0005) out.push(Object.assign(x, { neiPosti: nei, dallaSede: +(x.serve - Math.max(0, nei)).toFixed(6) }));
+    if (x.serve - nei > 0.0005) {
+      const manca = +(x.serve - Math.max(0, nei)).toFixed(6);
+      out.push(Object.assign(x, { neiPosti: nei, manca, dallaSede: manca }));
+    }
   });
   return out.sort((a, b) => a.codice.localeCompare(b.codice, 'it', { numeric: true }));
 }

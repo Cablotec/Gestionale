@@ -337,6 +337,12 @@ console.log('\nAvviso al lotto: codici della lista non in reparto (27 nov, 00527
   t('D: fuori giacenza non vale', di('D') && di('D').dallaSede === 1);
   t('MAC e lavorazioni _K non si avvisano', !di('VITI') && !di('P_K'));
   t('2 pezzi: A serve 6, in reparto 3', M.codiciFuoriRepartoAlLotto(lista, 2, mov, op).find(x => x.codice === 'A').dallaSede === 3);
+  // Blocco del 30 nov: `manca`, filtro come il database, qta senza qta_pz.
+  t('manca = serve − in WIP', di('B').manca === 2);
+  const g = M.codiciFuoriRepartoAlLotto(lista, 1, mov, op, { scarica: r => r.codice !== 'C' });
+  t('opz.scarica: un codice che il lotto non scarica non blocca', !g.find(x => x.codice === 'C') && !!g.find(x => x.codice === 'D'));
+  const h = M.codiciFuoriRepartoAlLotto([{ codice: 'E', qta: 20 }], 1, [], op, { quantita: 10 });
+  t('senza qta_pz: qta / pezzi della commessa (come il database)', h.length === 1 && h[0].serve === 2);
 }
 
 console.log('\n' + ok + ' ok, ' + ko + ' ko');

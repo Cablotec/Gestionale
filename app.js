@@ -9626,16 +9626,16 @@ function apriResoCliente(poi, causaleIniziale) {
       const b = bloccoProduzioneDaRientri(z.x.r.op, z.e.lotto);
       if (b) { toast(eti(z.x.r.op) + ': ' + b, 'err', 10000); return; }
     }
-    const avvisi = conLotto.map(z => {
-      const a = avvisoLottoFuoriReparto(z.x.r.op, z.e.lotto);
-      return a ? eti(z.x.r.op) + ' — ' + a.split('\n\nSe qualcuno')[0] : null;
-    }).filter(Boolean);
+    for (const z of conLotto) {
+      const bw = bloccoLottoFuoriReparto(z.x.r.op, z.e.lotto);
+      if (bw) { alert(eti(z.x.r.op) + ' — ' + bw); return; }
+    }
     const pezzi = usate.reduce((s, z) => s + z.e.pezzi, 0);
     if (!confirm('DDT ' + inNum.value.trim() + ' (' + selCau.value + ') a ' + nomeAziendaDi(selCli.value) + ': '
       + usate.length + (usate.length === 1 ? ' riga d’ordine' : ' righe d’ordine') + ', ' + nfIT(pezzi) + ' pz'
       + (codici.length ? ' e ' + codici.length + (codici.length === 1 ? ' riga di codici' : ' righe di codici') : '') + '.'
       + (conLotto.length ? '\nGli OD registrano anche la produzione: ' + conLotto.map(z => eti(z.x.r.op) + ' ' + z.e.lotto + ' pz').join(', ') + '.' : '')
-      + (avvisi.length ? '\n\n' + avvisi.join('\n\n') : '') + '\n\nRegistrare?')) return;
+      + '\n\nRegistrare?')) return;
     ok.disabled = true; ok.textContent = 'Registrazione…';
     const ids = [...new Set(usate.map(z => z.x.r.op.id))];
     try {
@@ -10271,20 +10271,25 @@ function bloccoProduzioneDaRientri(o, qta) {
     + ', prodotti ' + nfIT(prodotti) + '. '
     + (ancora > 0 ? 'Si possono registrare ancora ' + nfIT(ancora) + ' pz.' : 'Prima registra il rientro («↩ Registra rientro» nella scheda del terzista).');
 }
-// Il testo della domanda prima del lotto (`codiciFuoriRepartoAlLotto`, domain). null se
-// tutto e' in reparto, se la commessa non scarica al lotto o se i movimenti non sono letti.
-function avvisoLottoFuoriReparto(o, qta) {
+// BLOCCO AL LOTTO (30 nov, Nico: "deve prendere solo dai materiali preparati e allocati per
+// quell'ordine in WIP"; se manca: blocca). Il testo del blocco (`codiciFuoriRepartoAlLotto`,
+// domain). null se in WIP c'e' tutto, se la commessa non scarica al lotto o se i movimenti
+// non sono letti: allora decide `mov_scarica_lotto`, che rifiuta lo stesso. Stessi codici del
+// database: C/L che Alnus non conosce + codici di Alnus (MAC e _K li toglie il domain).
+function lottoScaricaRiga(r) {
+  return !!r && (codiceDiAlnus(r.codice) || clNostro(r));
+}
+function bloccoLottoFuoriReparto(o, qta) {
   if (!o || !Array.isArray(state.movimenti) || !scaricaAlLotto(o)) return null;
-  const fuori = codiciFuoriRepartoAlLotto(o.materiali, qta, state.movimenti, o.id);
+  const fuori = codiciFuoriRepartoAlLotto(o.materiali, qta, state.movimenti, o.id,
+    { scarica: lottoScaricaRiga, quantita: o.quantita });
   if (!fuori.length) return null;
-  const tutti = fuori.length === (o.materiali || []).filter(r => r && String(r.tipo || '').toUpperCase() !== 'MAC' && !eLavorazione(r.codice)).length
-    && fuori.every(x => !(x.neiPosti > 0));
-  const righe = fuori.slice(0, 10).map(x => '• ' + x.codice + (x.descrizione && String(x.descrizione).trim().toUpperCase() !== x.codice.toUpperCase() ? ' ' + String(x.descrizione).slice(0, 34) : '')
-    + ': ' + nfIT(x.dallaSede) + (x.neiPosti > 0 ? ' (in reparto ' + nfIT(x.neiPosti) + ' su ' + nfIT(x.serve) + ')' : ''));
-  return (tutti ? 'Nessun materiale di questa commessa è in reparto: il lotto scarica tutta la lista (' + plAlnus(fuori.length, 'codice', 'codici') + ') dalla sede.'
-      : plAlnus(fuori.length, 'codice della lista non è', 'codici della lista non sono') + ' in reparto: il lotto li scarica dalla sede.')
-    + '\n\n' + righe.join('\n') + (fuori.length > 10 ? '\n… e altri ' + (fuori.length - 10) : '')
-    + '\n\nSe qualcuno non serve più, annulla e toglilo dalla lista («✎ Modifica lista»). Registrare il lotto così?';
+  const righe = fuori.slice(0, 12).map(x => '• ' + x.codice + (x.descrizione && String(x.descrizione).trim().toUpperCase() !== x.codice.toUpperCase() ? ' ' + String(x.descrizione).slice(0, 34) : '')
+    + ': serve ' + nfIT(x.serve) + ', in WIP ' + nfIT(Math.max(0, x.neiPosti)));
+  return 'Lotto non registrato: si scarica solo il materiale preparato in WIP per questa commessa, e '
+    + plAlnus(fuori.length, 'codice non basta', 'codici non bastano') + ':\n\n'
+    + righe.join('\n') + (fuori.length > 12 ? '\n… e altri ' + (fuori.length - 12) : '')
+    + '\n\nPrima prepara la lista reparto e conferma il passaggio in WIP; se un codice non serve più, toglilo dalla lista («✎ Modifica lista»).';
 }
 function rientriInsufficienti(o, prodottiDopo) {
   if (!Array.isArray(state.rientriTerzista) || !Array.isArray(state.ordiniFornitore)) return [];
@@ -20058,11 +20063,10 @@ function openOperazioneModal(o, opts) {
           // emesso) non si produce piu' di quanto e' tornato da lui. Blocco, non conferma.
           const bloccoR = bloccoProduzioneDaRientri(o, qta);
           if (bloccoR) return toast(bloccoR, 'err', 10000);
-          // AVVISO (27 nov, Nico su 00527/0010): i codici della lista che il lotto
-          // prenderebbe dalla SEDE perche' non sono in reparto. Si chiede prima: una
-          // minuteria dallo scaffale va bene, un codice che non serve piu' si toglie dalla lista.
-          const avvisoR = avvisoLottoFuoriReparto(o, qta);
-          if (avvisoR && !confirm(avvisoR)) return;
+          // BLOCCO (30 nov, Nico): il lotto scarica solo dal WIP della commessa. Se
+          // manca qualcosa non si registra: prima la lista reparto.
+          const bloccoW = bloccoLottoFuoriReparto(o, qta);
+          if (bloccoW) { alert(bloccoW); return; }
 
           btnAdd.disabled = true; btnAdd.textContent = 'Salvataggio…';
           // Una porta sola per il lotto (anche il rientro dal terzista ci passa).
@@ -20156,9 +20160,9 @@ function openOperazioneModal(o, opts) {
     const lottoOdPrimaDiSpedire = async (qtaLotto, dataLotto, ddtSped) => {
       const blocco = bloccoProduzioneDaRientri(o, qtaLotto);
       if (blocco) { toast(blocco, 'err', 10000); return false; }
-      const avviso = avvisoLottoFuoriReparto(o, qtaLotto);
-      if (!confirm('Ordine OD: spedendo si registra anche la produzione di ' + nfIT(qtaLotto) + ' pz.'
-        + (avviso ? '\n\n' + avviso : '\n\nProcedere?'))) return false;
+      const bloccoW = bloccoLottoFuoriReparto(o, qtaLotto);
+      if (bloccoW) { alert('Ordine OD: spedendo si registrerebbe anche la produzione di ' + nfIT(qtaLotto) + ' pz.\n\n' + bloccoW); return false; }
+      if (!confirm('Ordine OD: spedendo si registra anche la produzione di ' + nfIT(qtaLotto) + ' pz.\n\nProcedere?')) return false;
       let esito;
       try {
         esito = await registraLottoProduzione(o, { data: dataLotto, quantita: qtaLotto,
