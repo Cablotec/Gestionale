@@ -8543,7 +8543,8 @@ function documentiRegistro() {
       rif: (d.s.causale ? d.s.causale + ' · ' : '') + d.ops.map(o => (o.numero_ordine || '') + '/' + (o.pos || '')).join(', '),
       contenuto: d.ops.length + (d.ops.length === 1 ? ' commessa' : ' commesse') + ' · ' + nfIT(d.pezzi) + ' pz',
       azioni: [{ t: '🖨 DDT', title: 'Apri e stampa il DDT', fn: () => apriStampaDdtCliente(d.sped) },
-        { t: 'Righe', title: 'Il contenuto di questo DDT: commesse, pezzi e note di riga', fn: () => apriDdtCliente(d.sped) }] }));
+        { t: 'Righe', title: 'Il contenuto di questo DDT: commesse, pezzi e note di riga', fn: () => apriDdtCliente(d.sped) }]
+        .concat(eAdminOra() ? [{ t: '✎ Modifica', title: 'Correggi i pezzi, togli o aggiungi righe d\'ordine a questo DDT', fn: () => apriModificaDdtCliente(d.sped) }] : []) }));
   } else nonLetti.push('DDT al cliente');
   // 2. DDT di rientro: il documento e' del terzista, qui c'e' la traccia.
   if (Array.isArray(state.rientriTerzista)) {
@@ -8685,7 +8686,92 @@ function apriDdtCliente(speds) {
       el('span', { class:'mono', style:'text-align:right;font-weight:700;' }, nfIT(s.quantita))));
   });
   v.piede.append(el('button', { class:'btng', onclick: v.chiudi }, 'Chiudi'),
+    eAdminOra() ? el('button', { class:'btng', onclick: () => { v.chiudi(); apriModificaDdtCliente(speds); } }, '✎ Modifica') : '',
     el('button', { class:'btnp', onclick: () => { v.chiudi(); apriStampaDdtCliente(speds); } }, '🖨 DDT'));
+}
+// ✎ MODIFICA DI UN DDT AL CLIENTE (30 nov, Nico: la spedizione non si fa piu' dalla commessa,
+// quindi le correzioni di una bolla si fanno dalla bolla). Una riga per commessa del cliente:
+// quelle della bolla coi loro pezzi, sotto le altre spedibili vuote. Pezzi cambiati = riga
+// corretta, vuota o 0 = riga tolta, scritti su una commessa nuova = riga aggiunta. Stesse regole
+// della creazione (`righeOrdiniDaSpedire` / `controllaRigaDdtOrdine`) contando i pezzi di QUESTA
+// bolla come non ancora spediti. Scrive SOLO `ddt_cliente_modifica` (tutto o niente).
+function apriModificaDdtCliente(speds) {
+  if (!speds || !speds.length) return;
+  const s0 = speds[0];
+  const op0 = (state.operazioni || []).find(o => o.id === s0.operazione_id) || {};
+  const cli = op0.cliente_id;
+  const numero = String(s0.ddt || '').trim();
+  const qui = new Map();   // commessa -> pezzi su questa bolla
+  speds.forEach(s => qui.set(s.operazione_id, (qui.get(s.operazione_id) || 0) + (Number(s.quantita) || 0)));
+  const ops = (state.operazioni || []).map(o => qui.has(o.id) && o.stato === 'spedita' ? Object.assign({}, o, { stato: 'completata' }) : o);
+  const righe = righeOrdiniDaSpedire(ops, cli, quantitaConsegnata, (id) => quantitaSpedita(id) - (qui.get(id) || 0))
+    .sort((a, b) => (qui.has(b.op.id) ? 1 : 0) - (qui.has(a.op.id) ? 1 : 0));
+  const v = veloTerzista('✎ Modifica DDT ' + numero + ' · ' + (nomeAziendaDi(cli) || ''), 900);
+  v.corpo.append(el('div', { class:'sub', style:'font-size:12px;margin-bottom:10px;' },
+    'Data ' + fmtIT(s0.data) + (s0.causale ? ' · ' + s0.causale : '') + '. Correggi i pezzi, svuota una riga per toglierla, '
+    + 'scrivi i pezzi su un\'altra commessa per aggiungerla. Data, causale e note di riga restano quelle del DDT.'));
+  const COL = 'display:grid;grid-template-columns:150px 130px minmax(0,1fr) 120px 80px;gap:10px;align-items:center;';
+  const et = (t, dx) => el('span', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' + (dx ? 'text-align:right;' : '') }, t);
+  v.corpo.append(el('div', { style: COL + 'padding-bottom:4px;border-bottom:1px solid var(--brd);' },
+    et('Ordine / pos'), et('Rif. cliente'), et('Articolo'), et('Ordinati / su altri DDT', 1), et('Pezzi', 1)));
+  const xs = righe.map(r => {
+    const a = (state.articoli || []).find(x => x.id === r.op.articolo_id) || {};
+    const prima = qui.get(r.op.id) || 0;
+    const inp = el('input', { type:'text', inputmode:'numeric', value: prima ? String(prima) : '', style:'width:70px;text-align:right;' });
+    const nota = el('div', { class:'sub', style:'font-size:11px;grid-column:3 / 6;' });
+    const riga = el('div', { style: COL + 'padding:6px 0;border-bottom:1px solid var(--brd);font-size:12px;' + (prima ? 'background:var(--sur2);' : '') },
+      el('span', { class:'mono' }, (r.op.numero_ordine || '') + '/' + (r.op.pos || '')),
+      el('span', { class:'mono' }, r.op.riferimento_cliente || '—'),
+      el('div', {}, el('span', { class:'mono', style:'font-weight:700;' }, a.codice || '—'), a.descrizione ? ' ' + a.descrizione : ''),
+      el('span', { class:'mono', style:'text-align:right;' }, nfIT(r.ordinati) + ' / ' + nfIT(r.spediti) + (r.od ? ' · OD' : '')),
+      el('div', { style:'text-align:right;' }, inp), nota);
+    const x = { r, inp, prima, nota, esito: () => controllaRigaDdtOrdine(r, inp.value) };
+    const aggiorna = () => {
+      const e = x.esito();
+      nota.style.color = e.errore ? 'var(--red)' : 'var(--mut)';
+      nota.textContent = e.errore ? e.errore
+        : (prima && !e.pezzi ? 'riga tolta dal DDT' : prima && e.pezzi !== prima ? 'da ' + prima + ' a ' + e.pezzi + ' pz'
+          : !prima && e.pezzi ? 'riga aggiunta' + (e.lotto ? ', produce ' + e.lotto + ' pz' : '') : '');
+    };
+    inp.addEventListener('input', aggiorna); aggiorna();
+    v.corpo.append(riga);
+    return x;
+  });
+  if (!xs.length) v.corpo.append(el('div', { class:'sub' }, 'Nessuna riga.'));
+  const ok = el('button', { class:'btnp' }, '✓ Salva modifiche');
+  ok.onclick = async () => {
+    const es = xs.map(x => Object.assign({ x }, x.esito()));
+    const err = es.find(e => e.errore);
+    if (err) return toast((err.x.r.op.numero_ordine || '') + '/' + (err.x.r.op.pos || '') + ': ' + err.errore, 'err');
+    const cambi = es.filter(e => e.pezzi !== e.x.prima);
+    if (!cambi.length) return toast('Nessuna modifica', 'err');
+    const finali = es.filter(e => e.pezzi > 0);
+    if (!finali.length) return toast('Il DDT resterebbe senza righe', 'err');
+    const eti = (e) => (e.x.r.op.numero_ordine || '') + '/' + (e.x.r.op.pos || '');
+    if (!confirm('DDT ' + numero + ', modifiche:\n' + cambi.map(e => '· ' + eti(e) + ': '
+      + (!e.x.prima ? 'aggiunta, ' + e.pezzi + ' pz' + (e.lotto ? ' (produce ' + e.lotto + ' pz)' : '')
+        : !e.pezzi ? 'tolta (' + e.x.prima + ' pz tornano in magazzino)' : 'da ' + e.x.prima + ' a ' + e.pezzi + ' pz')).join('\n')
+      + '\n\nSalvare?')) return;
+    ok.disabled = true; ok.textContent = 'Salvataggio…';
+    const { data: esito, error } = await sb.rpc('ddt_cliente_modifica', { p_azienda: cli, p_numero: numero, p_data: s0.data,
+      p_righe: finali.map(e => ({ operazione_id: e.x.r.op.id, pezzi: e.pezzi })) });
+    ok.disabled = false; ok.textContent = '✓ Salva modifiche';
+    if (error) {
+      const manca = /ddt_cliente_modifica/.test(error.message || '') && /function|schema cache/i.test(error.message || '');
+      return toast(manca ? 'Manca la funzione nel database (SQL da eseguire): non è stato scritto niente.'
+        : 'DDT non modificato, non è stato scritto niente: ' + error.message, 'err', 10000);
+    }
+    const ids = [...new Set(es.map(e => e.x.r.op.id).filter(id => qui.has(id) || cambi.some(c => c.x.r.op.id === id)))];
+    await Promise.all([rileggiCommesseSpedite(ids), caricaMovimenti()]);
+    toast('DDT ' + numero + ' modificato' + (esito ? ': ' + [esito.modificate ? esito.modificate + ' corrette' : '',
+      esito.nuove ? esito.nuove + ' aggiunte' : '', esito.tolte ? esito.tolte + ' tolte' : '', esito.lotti ? esito.lotti + ' lotti OD' : ''].filter(Boolean).join(', ') : ''), 'ok', 8000);
+    v.chiudi();
+    if (state.currentTab === 'documenti') renderTab('documenti');
+    const nuove = (state.spedizioni || []).filter(s => String(s.ddt || '').trim() === numero && String(s.data || '').slice(0, 4) === String(s0.data).slice(0, 4)
+      && Number(s.quantita) > 0 && ((state.operazioni || []).find(o => o.id === s.operazione_id) || {}).cliente_id === cli);
+    if (nuove.length) apriDdtCliente(nuove);
+  };
+  v.piede.append(el('button', { class:'btng', onclick: v.chiudi }, 'Annulla'), ok);
 }
 // ＋ DDT IN ENTRATA A MANO (19 nov, Nico: "DDT in entrata da inserire
 // manualmente"). Le righe diventano carichi come quelli dell'automazione,
