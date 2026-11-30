@@ -6197,19 +6197,22 @@ async function finestraTestataDdt(titolo, chiaveLoc, def, avviso, stampa) {
   // Il destinatario: quello fissato nella testata salvata, altrimenti l'anagrafica di adesso.
   const azAnag = def.aziendaId ? (state.aziende || []).find(a => a.id === def.aziendaId) : null;
   let destinatario = salvata.destinatario || destinatarioDaAnagrafica(azAnag);
-  const boxDest = el('div', { style:'font-size:12px;margin-bottom:10px;display:flex;gap:10px;align-items:flex-start;justify-content:space-between;' });
+  // CAMPO COME GLI ALTRI (30 nov, Nico: "il campo destinatario mettilo come gli altri"):
+  // etichetta sopra, casella in sola lettura, accanto al Luogo di destinazione.
   const testoDest = (d) => d ? [d.nome, cartaIndirizzo(d).join(', '), d.p_iva ? 'P.IVA ' + d.p_iva : ''].filter(Boolean).join(' · ') : '—';
+  const inDest = el('input', { type:'text', readonly:'readonly', style:'width:100%;' });
+  const notaDest = el('div', { class:'sub', style:'font-size:11px;margin-top:3px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;' });
+  const boxDest = el('div', {}, inDest, notaDest);
   const disegnaDest = () => {
-    boxDest.innerHTML = '';
     const anag = destinatarioDaAnagrafica(azAnag);
     const diverso = anag && JSON.stringify(anag) !== JSON.stringify(destinatario);
-    boxDest.append(el('div', {}, el('b', {}, 'Destinatario: '), testoDest(destinatario),
-      el('div', { class:'sub', style:'font-size:11px;' }, salvata.destinatario && JSON.stringify(salvata.destinatario) !== JSON.stringify(destinatario)
-        ? 'ripreso dall\'anagrafica: si fissa al «💾 Salva»'
-        : salvata.destinatario
-        ? (diverso ? '⚠ fissato al salvataggio: in anagrafica ora è «' + testoDest(anag) + '»' : 'fissato al salvataggio della testata')
-        : 'dall\'anagrafica: si fissa al «💾 Salva»')));
-    if (diverso) boxDest.append(el('button', { type:'button', class:'btnsm', style:'white-space:nowrap;',
+    inDest.value = testoDest(destinatario); inDest.title = inDest.value;
+    notaDest.innerHTML = '';
+    notaDest.append(el('span', { style: diverso ? 'color:var(--or);' : '' },
+      salvata.destinatario && JSON.stringify(salvata.destinatario) !== JSON.stringify(destinatario) ? 'ripreso dall\'anagrafica: si fissa al «💾 Salva»'
+      : salvata.destinatario ? (diverso ? '⚠ in anagrafica ora è «' + testoDest(anag) + '»' : 'fissato sulla bolla')
+      : 'dall\'anagrafica: si fissa al «💾 Salva»'));
+    if (diverso) notaDest.append(el('button', { type:'button', class:'btnsm', style:'padding:0 6px;font-size:11px;',
       onclick: () => { destinatario = anag; disegnaDest(); if (typeof segna === 'function') segna(); } }, '⟳ Riprendi dall\'anagrafica'));
   };
   disegnaDest();
@@ -6226,11 +6229,10 @@ async function finestraTestataDdt(titolo, chiaveLoc, def, avviso, stampa) {
     el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:8px;' },
       'Documento di prova: esce con la scritta FAC SIMILE e non vale come DDT. ' + (avviso || '')),
     infoSalv,
-    boxDest,
+    el('div', { class:'frow' }, campo('Destinatario', boxDest), luoghi.length ? campo('Luogo di destinazione', selLuogo) : ''),
     el('div', { class:'frow' }, campo('Causale del trasporto', inCaus), campo('Aspetto dei beni', inAsp)),
     el('div', { class:'frow' }, campo('N. colli', inColli), campo('Peso netto kg', inPesoN), campo('Peso lordo kg', inPeso), campo('Resa (porto)', inPorto)),
     el('div', { class:'frow' }, campo('Trasporto a cura del', selCura), campo('Vettore', inVett), campo('Inizio trasporto', inInizio)),
-    luoghi.length ? campo('Luogo di destinazione', selLuogo) : '',
     campo('Annotazioni', inAnn));
   const leggi = () => ({ causale: inCaus.value.trim(), aspetto: inAsp.value.trim(), colli: inColli.value.trim(),
     pesoNetto: inPesoN.value.trim(), peso: inPeso.value.trim(), porto: inPorto.value.trim(), cura: selCura.value, vettore: inVett.value.trim(),
@@ -6241,10 +6243,12 @@ async function finestraTestataDdt(titolo, chiaveLoc, def, avviso, stampa) {
   // chiudere se apporti una modifica e non salvi"). La stampa usa i valori a schermo e
   // non salva; `base` = cio' che e' salvato (o proposto, se mai salvato).
   let base = JSON.stringify(leggi());
+  if (db.testata && !db.testata.destinatario) base = JSON.stringify(Object.assign(JSON.parse(base), { destinatario: null }));
   const modificata = () => JSON.stringify(leggi()) !== base;
   const btnSalva = el('button', { class:'btng' }, '💾 Salva');
   const segna = () => { btnSalva.textContent = modificata() ? '💾 Salva *' : '💾 Salva'; btnSalva.className = modificata() ? 'btnp' : 'btng'; };
   v.corpo.querySelectorAll('input, select, textarea').forEach(x => { x.addEventListener('input', segna); x.addEventListener('change', segna); });
+  segna();
   btnSalva.onclick = async () => {
     const t = leggi();
     try { localStorage.setItem(chiaveLoc, JSON.stringify(t)); } catch (e) { /* ripiego */ }
