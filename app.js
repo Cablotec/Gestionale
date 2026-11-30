@@ -9945,12 +9945,11 @@ function rigaRichiestaTerzista(x, poi, conCommessa, opQui) {
 }
 
 // TITOLI DELLE FASI EVIDENZIATI (30 nov, Claudio: "cosi' sono dispersivi"):
-// ogni riquadro del ciclo ha in testa una fascia con il numero in un tondino.
-// Una forma sola per Materiali, fasi, Produzione e Spedizione (classe in app.css).
+// ogni riquadro del ciclo ha in testa una fascia col nome. Una forma sola per
+// Materiali, fasi, Produzione e Spedizione (classe in app.css). Il numero NON si
+// mostra (30 nov, Claudio: "senza tondino e numero"): `num` resta per chi chiama.
 function titoloCiclo(num, nome) {
-  const n = el('span', { class:'ciclo-num' }, num == null ? '' : String(num));
-  if (num == null) n.style.display = 'none';
-  return el('span', { class:'ciclo-nome' }, n, el('span', {}, nome));
+  return el('span', { class:'ciclo-nome' }, nome);
 }
 function aggiornaTitoloCiclo(box, num, nome) {
   box.replaceChildren(titoloCiclo(num, nome));
