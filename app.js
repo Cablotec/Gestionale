@@ -16920,6 +16920,13 @@ async function scioglieGruppoCommessa(o) {
   await salvaGruppoCommesse(membri.map(x => x.id), null);
 }
 
+// «2025/OC/00497/0110»: ordine e posizione scritti insieme, come li citiamo
+// in chat (30 nov, Nico: "cosi' comunichiamo in maniera piu' rapida"). Prima
+// l'ordine e la posizione si cercavano solo uno alla volta.
+function ordineConPos(o) {
+  return o ? ((o.numero_ordine || '') + '/' + (o.pos || '')).toLowerCase() : '';
+}
+
 // Le commesse che la scheda Ordini cliente sta MOSTRANDO, coi filtri attivi.
 // Come per lo Storico: una strada sola per tabella ed export (7 ago).
 // `includiSpedite` serve solo all'export: la scheda le nasconde sempre perché
@@ -16955,6 +16962,7 @@ function pianificazioneFiltrate(includiStorico) {
       const cli = state.aziende.find(c => c.id === o.cliente_id);
       const art = state.articoli.find(a => a.id === o.articolo_id);
       return (o.numero_ordine||'').toLowerCase().includes(search)
+          || ordineConPos(o).includes(search)
           || (o.numero_op||'').toLowerCase().includes(search)
           || (o.riferimento_cliente||'').toLowerCase().includes(search)
           || (o.pos||'').toLowerCase().includes(search)
@@ -21505,6 +21513,7 @@ function storicoFiltrate() {
           || (s.destinatario || '').toLowerCase().includes(search)
           || (s.note || '').toLowerCase().includes(search)
           || (op?.numero_ordine || '').toLowerCase().includes(search)
+          || ordineConPos(op).includes(search)
           || (op?.numero_op || '').toLowerCase().includes(search)
           || (op?.riferimento_cliente || '').toLowerCase().includes(search)
           || (op?.pos || '').toLowerCase().includes(search)
@@ -24755,6 +24764,7 @@ function kioskRenderOpList() {
       if (qOp && o.numero_op === qOp) return true;
       if ((o.numero_op||'').toLowerCase().includes(q)) return true;
       return (o.numero_ordine||'').toLowerCase().includes(q)
+          || ordineConPos(o).includes(q)
           || (o.pos||'').toLowerCase().includes(q)
           || (o.riferimento_cliente||'').toLowerCase().includes(q)
           || (cli?.nome||'').toLowerCase().includes(q)
