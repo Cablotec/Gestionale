@@ -6194,6 +6194,25 @@ async function finestraTestataDdt(titolo, chiaveLoc, def, avviso, stampa) {
   const iRic = salvata.luogo ? luoghi.findIndex(d => chiaveLuogo(d) === chiaveLuogo(salvata.luogo)) : -1;
   const iPred = luoghi.findIndex(d => d.predefinita);
   selLuogo.value = salvata.luogo === null ? '' : String(iRic >= 0 ? iRic : (salvata.luogo === undefined && iPred >= 0 ? iPred : ''));
+  // Il destinatario: quello fissato nella testata salvata, altrimenti l'anagrafica di adesso.
+  const azAnag = def.aziendaId ? (state.aziende || []).find(a => a.id === def.aziendaId) : null;
+  let destinatario = salvata.destinatario || destinatarioDaAnagrafica(azAnag);
+  const boxDest = el('div', { style:'font-size:12px;margin-bottom:10px;display:flex;gap:10px;align-items:flex-start;justify-content:space-between;' });
+  const testoDest = (d) => d ? [d.nome, cartaIndirizzo(d).join(', '), d.p_iva ? 'P.IVA ' + d.p_iva : ''].filter(Boolean).join(' · ') : '—';
+  const disegnaDest = () => {
+    boxDest.innerHTML = '';
+    const anag = destinatarioDaAnagrafica(azAnag);
+    const diverso = anag && JSON.stringify(anag) !== JSON.stringify(destinatario);
+    boxDest.append(el('div', {}, el('b', {}, 'Destinatario: '), testoDest(destinatario),
+      el('div', { class:'sub', style:'font-size:11px;' }, salvata.destinatario && JSON.stringify(salvata.destinatario) !== JSON.stringify(destinatario)
+        ? 'ripreso dall'anagrafica: si fissa al «💾 Salva»'
+        : salvata.destinatario
+        ? (diverso ? '⚠ fissato al salvataggio: in anagrafica ora è «' + testoDest(anag) + '»' : 'fissato al salvataggio della testata')
+        : 'dall\'anagrafica: si fissa al «💾 Salva»')));
+    if (diverso) boxDest.append(el('button', { type:'button', class:'btnsm', style:'white-space:nowrap;',
+      onclick: () => { destinatario = anag; disegnaDest(); if (typeof segna === 'function') segna(); } }, '⟳ Riprendi dall\'anagrafica'));
+  };
+  disegnaDest();
   // ULTIMO SALVATAGGIO in vista (30 nov, Nico: "dove mostra chi l'ha salvata per ultima?").
   const infoSalv = el('div', { style:'font-size:12px;margin-bottom:10px;padding:6px 10px;border-radius:4px;background:var(--sur2);' });
   const disegnaInfo = () => {
@@ -6207,6 +6226,7 @@ async function finestraTestataDdt(titolo, chiaveLoc, def, avviso, stampa) {
     el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:8px;' },
       'Documento di prova: esce con la scritta FAC SIMILE e non vale come DDT. ' + (avviso || '')),
     infoSalv,
+    boxDest,
     el('div', { class:'frow' }, campo('Causale del trasporto', inCaus), campo('Aspetto dei beni', inAsp)),
     el('div', { class:'frow' }, campo('N. colli', inColli), campo('Peso netto kg', inPesoN), campo('Peso lordo kg', inPeso), campo('Resa (porto)', inPorto)),
     el('div', { class:'frow' }, campo('Trasporto a cura del', selCura), campo('Vettore', inVett), campo('Inizio trasporto', inInizio)),
@@ -6214,7 +6234,7 @@ async function finestraTestataDdt(titolo, chiaveLoc, def, avviso, stampa) {
     campo('Annotazioni', inAnn));
   const leggi = () => ({ causale: inCaus.value.trim(), aspetto: inAsp.value.trim(), colli: inColli.value.trim(),
     pesoNetto: inPesoN.value.trim(), peso: inPeso.value.trim(), porto: inPorto.value.trim(), cura: selCura.value, vettore: inVett.value.trim(),
-    inizio: inInizio.value, annotazioni: inAnn.value.trim(),
+    inizio: inInizio.value, annotazioni: inAnn.value.trim(), destinatario,
     ...(luoghi.length ? { luogo: selLuogo.value === '' ? null : luoghi[Number(selLuogo.value)] } : {}) });
   // SALVA A PARTE e NIENTE CHIUSURA CON MODIFICHE NON SALVATE (30 nov, Nico: "invece del
   // stampa come salvataggio si può mettere un salva, con anche il fatto di non poter
@@ -6234,6 +6254,7 @@ async function finestraTestataDdt(titolo, chiaveLoc, def, avviso, stampa) {
     btnSalva.disabled = false;
     if (!okDb) return toast('Testata NON salvata nel database (serve un amministratore).', 'err', 8000);
     base = JSON.stringify(t);
+    salvata.destinatario = t.destinatario; disegnaDest();
     db.il = new Date().toISOString(); db.da = (state.profile && (state.profile.nome || state.profile.email)) || null;
     disegnaInfo(); segna();
     toast('Testata salvata');
@@ -6290,8 +6311,7 @@ function stampaDdtReso(doc, t) {
   return stampaCartaCablotec({
     titolo: 'Documento di trasporto', sottotitolo: 'D.P.R. 472/1996', titoloFinestra: 'DDT ' + doc.numero,
     numero: doc.numero, data: fmtIT(doc.data),
-    schede: [{ lab: 'Destinatario', nome: nomeDest, righe: ind, nota: az.p_iva ? 'P.IVA ' + az.p_iva : '' },
-      luogoDestinazioneDdt(t, nomeDest, ind)],
+    schede: schedeDestinatarioDdt(t, az, nomeDest),
     striscia: [['Causale', t.causale], ['Resa', t.porto], ['Trasporto a cura del', t.cura],
       ['Operatore', state.profile && state.profile.nome ? state.profile.nome : '']],
     colonne: [{ t: 'Codice', w: '24%' }, { t: 'Descrizione' }, { t: 'Quantità', w: '14%', cls: 'q' }, { t: 'U.M.', w: '8%' }],
@@ -6449,6 +6469,22 @@ function cartaEsc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c =>
 function cartaCella(l, v, cls) {
   return '<div' + (cls ? ' class="' + cls + '"' : '') + '><div class="lab">' + cartaEsc(l) + '</div><div class="v">' + (cartaEsc(v) || '&nbsp;') + '</div></div>';
 }
+// DESTINATARIO FISSATO NELLA TESTATA (30 nov, Nico: "fissa il destinatario nella testata
+// altrimenti non è legale"). Al «💾 Salva» la testata copia nome, indirizzo e P.IVA del
+// destinatario (`t.destinatario`): la ristampa di una bolla emessa resta quella, anche se poi
+// l'anagrafica cambia. Senza copia (testata mai salvata) vale l'anagrafica di adesso.
+function destinatarioDaAnagrafica(az) {
+  if (!az) return null;
+  return { nome: az.nome || null, via: az.via || null, cap: az.cap || null, citta: az.citta || null,
+    provincia: az.provincia || null, p_iva: az.p_iva || null };
+}
+function schedeDestinatarioDdt(t, az, nomeDest) {
+  const d = (t && t.destinatario) || null;
+  const nome = (d && d.nome) || nomeDest;
+  const ind = cartaIndirizzo(d || az || {});
+  const piva = d ? d.p_iva : (az && az.p_iva);
+  return [{ lab: 'Destinatario', nome, righe: ind, nota: piva ? 'P.IVA ' + piva : '' }, luogoDestinazioneDdt(t, nome, ind)];
+}
 // La scheda «Luogo di destinazione» di un DDT: il luogo scelto nella testata (`t.luogo`)
 // o, senza, la sede del destinatario.
 function luogoDestinazioneDdt(t, nomeDest, ind) {
@@ -6500,8 +6536,7 @@ function stampaDdtTerzista(x, num, mittente, t) {
   return stampaCartaCablotec({
     titolo: 'Documento di trasporto', sottotitolo: 'D.P.R. 472/1996', titoloFinestra: 'DDT fac simile ' + num,
     numero: num, data: fmtIT(String(x.inviato_il).slice(0, 10)),
-    schede: [{ lab: 'Destinatario', nome: nomeDest, righe: ind, nota: az.p_iva ? 'P.IVA ' + az.p_iva : '' },
-      luogoDestinazioneDdt(t, nomeDest, ind)],
+    schede: schedeDestinatarioDdt(t, az, nomeDest),
     striscia: [['Causale', t.causale], ['Resa', t.porto], ['Trasporto a cura del', t.cura],
       ['Operatore', state.profile && state.profile.nome ? state.profile.nome : '']],
     colonne: [{ t: 'Codice', w: '24%' }, { t: 'Descrizione' }, { t: 'Quantità', w: '14%', cls: 'q' }, { t: 'U.M.', w: '8%' }],
@@ -8743,8 +8778,7 @@ function stampaDdtCliente(speds, t) {
   return stampaCartaCablotec({
     titolo: 'Documento di trasporto', sottotitolo: 'D.P.R. 472/1996', titoloFinestra: 'DDT ' + String(s0.ddt).trim(),
     numero: String(s0.ddt).trim(), data: fmtIT(s0.data),
-    schede: [{ lab: 'Destinatario', nome: nomeDest, righe: ind, nota: az.p_iva ? 'P.IVA ' + az.p_iva : '' },
-      luogoDestinazioneDdt(t, nomeDest, ind)],
+    schede: schedeDestinatarioDdt(t, az, nomeDest),
     striscia: [['Causale', t.causale], ['Resa', t.porto], ['Trasporto a cura del', t.cura],
       ['Operatore', state.profile && state.profile.nome ? state.profile.nome : '']],
     colonne: [{ t: 'Codice', w: '24%' }, { t: 'Descrizione' }, { t: 'Quantità', w: '14%', cls: 'q' }, { t: 'U.M.', w: '8%' }],
