@@ -9626,6 +9626,7 @@ function apriResoCliente(poi, causaleIniziale) {
       const b = bloccoProduzioneDaRientri(z.x.r.op, z.e.lotto);
       if (b) { toast(eti(z.x.r.op) + ': ' + b, 'err', 10000); return; }
     }
+    if (conLotto.length && !alnusTipi) { try { await caricaTipiMateriali(); } catch (e) {} }
     for (const z of conLotto) {
       const bw = bloccoLottoFuoriReparto(z.x.r.op, z.e.lotto);
       if (bw) { alert(eti(z.x.r.op) + ' — ' + bw); return; }
@@ -10276,11 +10277,18 @@ function bloccoProduzioneDaRientri(o, qta) {
 // domain). null se in WIP c'e' tutto, se la commessa non scarica al lotto o se i movimenti
 // non sono letti: allora decide `mov_scarica_lotto`, che rifiuta lo stesso. Stessi codici del
 // database: C/L che Alnus non conosce + codici di Alnus (MAC e _K li toglie il domain).
+// Il tipo come la lista reparto (`tipoMaterialeTerzista`: riga, poi Fabbisogno, poi
+// anagrafica), non solo quello della riga: le liste vecchie non lo hanno (30 nov, due
+// CEMBRE MAC sulla 00497/0110 portati in reparto fuori giacenza e voluti dal lotto).
 function lottoScaricaRiga(r) {
-  return !!r && (codiceDiAlnus(r.codice) || clNostro(r));
+  if (!r) return false;
+  const tp = tipoMaterialeTerzista(r);
+  if (tp === 'MAC') return false;
+  return codiceDiAlnus(r.codice) || (tp === 'C/L' && !codiceDiAlnus(r.codice));
 }
 function bloccoLottoFuoriReparto(o, qta) {
-  if (!o || !Array.isArray(state.movimenti) || !scaricaAlLotto(o)) return null;
+  // Tipi dall'anagrafica non letti: non si indovina, decide il database.
+  if (!o || !Array.isArray(state.movimenti) || !scaricaAlLotto(o) || !alnusTipi) return null;
   const fuori = codiciFuoriRepartoAlLotto(o.materiali, qta, state.movimenti, o.id,
     { scarica: lottoScaricaRiga, quantita: o.quantita });
   if (!fuori.length) return null;
@@ -20065,6 +20073,7 @@ function openOperazioneModal(o, opts) {
           if (bloccoR) return toast(bloccoR, 'err', 10000);
           // BLOCCO (30 nov, Nico): il lotto scarica solo dal WIP della commessa. Se
           // manca qualcosa non si registra: prima la lista reparto.
+          if (!alnusTipi) { try { await caricaTipiMateriali(); } catch (e) {} }
           const bloccoW = bloccoLottoFuoriReparto(o, qta);
           if (bloccoW) { alert(bloccoW); return; }
 
@@ -20160,6 +20169,7 @@ function openOperazioneModal(o, opts) {
     const lottoOdPrimaDiSpedire = async (qtaLotto, dataLotto, ddtSped) => {
       const blocco = bloccoProduzioneDaRientri(o, qtaLotto);
       if (blocco) { toast(blocco, 'err', 10000); return false; }
+      if (!alnusTipi) { try { await caricaTipiMateriali(); } catch (e) {} }
       const bloccoW = bloccoLottoFuoriReparto(o, qtaLotto);
       if (bloccoW) { alert('Ordine OD: spedendo si registrerebbe anche la produzione di ' + nfIT(qtaLotto) + ' pz.\n\n' + bloccoW); return false; }
       if (!confirm('Ordine OD: spedendo si registra anche la produzione di ' + nfIT(qtaLotto) + ' pz.\n\nProcedere?')) return false;

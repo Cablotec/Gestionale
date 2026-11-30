@@ -8,6 +8,13 @@
 -- e il messaggio dice codice, quanto serve e quanto c'e' in WIP.
 -- Stessi codici di prima: C/L che Alnus non conosce + codici di Alnus tranne MAC e _K.
 -- Nessun dato toccato: cambia solo la funzione.
+--
+-- 30 nov sera (Nico su 00497/0110: "mi blocca, perche' ci sono due liste?"): il TIPO
+-- di una riga e' quello della lista e, se manca (liste vecchie), quello del Fabbisogno
+-- (`mancanti.tipo_parte`) o dell'anagrafica (`materiali.tipo_parte`): la stessa regola
+-- della lista reparto (`tipoMaterialeTerzista` in app.js). Prima il lotto guardava solo la
+-- riga: due CEMBRE MAC in anagrafica, portati in reparto fuori giacenza come MAC, il lotto
+-- li voleva in WIP e bloccava. Al 30 nov: 38 righe senza tipo ma MAC, in 13 commesse aperte.
 
 create or replace function public.mov_scarica_lotto(p_lotto uuid, p_operazione uuid,
   p_data date, p_pezzi numeric, p_tipo text, p_nota text)
@@ -51,7 +58,10 @@ begin
                     (r->>'qta')::numeric / nullif(v_op.quantita, 0)) as qpz,
            case when jsonb_typeof(r->'fasi_esterne') = 'object' then r->'fasi_esterne' else '{}'::jsonb end as fe
     from jsonb_array_elements(v_op.materiali) r
-    where upper(trim(coalesce(r->>'tipo', ''))) = 'C/L'
+    cross join lateral (select upper(trim(coalesce(nullif(trim(r->>'tipo'), ''),
+        (select z.tipo_parte from mancanti z where upper(trim(z.codice)) = upper(trim(r->>'codice')) and z.tipo_parte is not null limit 1),
+        (select m.tipo_parte from materiali m where trim(m.codice) = trim(r->>'codice') limit 1), ''))) as tp) x
+    where x.tp = 'C/L'
       and coalesce(trim(r->>'codice'), '') <> ''
       and not codice_di_alnus(r->>'codice')
       and coalesce(nullif(r->>'qta_pz', '')::numeric, (r->>'qta')::numeric) > 0
@@ -123,7 +133,10 @@ begin
                     (r->>'qta')::numeric / nullif(v_op.quantita, 0)) as qpz,
            case when jsonb_typeof(r->'fasi_esterne') = 'object' then r->'fasi_esterne' else '{}'::jsonb end as fe
     from jsonb_array_elements(v_op.materiali) r
-    where upper(trim(coalesce(r->>'tipo', ''))) <> 'MAC'
+    cross join lateral (select upper(trim(coalesce(nullif(trim(r->>'tipo'), ''),
+        (select z.tipo_parte from mancanti z where upper(trim(z.codice)) = upper(trim(r->>'codice')) and z.tipo_parte is not null limit 1),
+        (select m.tipo_parte from materiali m where trim(m.codice) = trim(r->>'codice') limit 1), ''))) as tp) x
+    where x.tp <> 'MAC'
       and coalesce(trim(r->>'codice'), '') <> ''
       and trim(r->>'codice') !~* '_K[A-Z]?$'
       and codice_di_alnus(r->>'codice')
