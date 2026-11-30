@@ -8642,6 +8642,15 @@ function stampaDdtCliente(speds, t) {
 // alcuni DDT in uscita, come questo di JMA"): le spedizioni di quella bolla, una riga per
 // commessa con riferimento, articolo, pezzi e matricole; clic sulla commessa = la apre.
 // Solo vista: la stampa del DDT al cliente non c'e' ancora.
+// Le spedizioni della stessa bolla di `s` (stessa chiave del registro Documenti: numero,
+// anno, cliente). Serve al riquadro Spedizione della commessa per aprire il DDT intero.
+function spedizioniStessoDdt(s) {
+  if (!s || !s.ddt || !Array.isArray(state.spedizioni)) return s ? [s] : [];
+  const cli = (x) => ((state.operazioni || []).find(o => o.id === x.operazione_id) || {}).cliente_id || '';
+  const k = (x) => String(x.ddt || '').trim() + '|' + String(x.data || '').slice(0, 4) + '|' + cli(x);
+  const ks = k(s);
+  return state.spedizioni.filter(x => x && x.ddt && Number(x.quantita) > 0 && k(x) === ks);
+}
 function apriDdtCliente(speds) {
   speds = (speds || []).slice().sort((a, b) => {
     const oa = (state.operazioni || []).find(o => o.id === a.operazione_id) || {}, ob = (state.operazioni || []).find(o => o.id === b.operazione_id) || {};
@@ -20162,34 +20171,6 @@ function openOperazioneModal(o, opts) {
       }
     };
 
-    // OD (27 nov): il lotto dei pezzi che la spedizione porta via senza che siano
-    // stati prodotti. Stessi controlli del form della produzione (blocco dei rientri,
-    // domanda sui codici non in reparto), stessa porta (`registraLottoProduzione`).
-    // true = lotto fatto, si puo' spedire; false = fermato o fallito (gia' detto).
-    const lottoOdPrimaDiSpedire = async (qtaLotto, dataLotto, ddtSped) => {
-      const blocco = bloccoProduzioneDaRientri(o, qtaLotto);
-      if (blocco) { toast(blocco, 'err', 10000); return false; }
-      if (!alnusTipi) { try { await caricaTipiMateriali(); } catch (e) {} }
-      const bloccoW = bloccoLottoFuoriReparto(o, qtaLotto);
-      if (bloccoW) { alert('Ordine OD: spedendo si registrerebbe anche la produzione di ' + nfIT(qtaLotto) + ' pz.\n\n' + bloccoW); return false; }
-      if (!confirm('Ordine OD: spedendo si registra anche la produzione di ' + nfIT(qtaLotto) + ' pz.\n\nProcedere?')) return false;
-      let esito;
-      try {
-        esito = await registraLottoProduzione(o, { data: dataLotto, quantita: qtaLotto,
-          ddt: ddtSped ? 'DDT ' + ddtSped : null, nota: 'Prodotto alla spedizione (OD)' },
-          { statoForm: form.querySelector('[name="stato"]')?.value });
-      } catch (e) {
-        toast('Lotto non registrato, spedizione non fatta: ' + (e.message || e), 'err');
-        return false;
-      }
-      if (esito.erroreStato) toast('Lotto salvato, ma lo stato non si è aggiornato: ' + esito.erroreStato, 'err');
-      if (esito.completata) {
-        const sel = form.querySelector('[name="stato"]');
-        if (sel) sel.value = 'completata';
-      }
-      if (rifaiConsegne) rifaiConsegne();
-      return true;
-    };
 
     const renderSpedizioni = () => {
       spedBox.innerHTML = '';
@@ -20205,7 +20186,7 @@ function openOperazioneModal(o, opts) {
       // KPI riga
       spedBox.append(rigaRiepilogo(totSped, qtaOrd, 'spediti',
         completo ? '' : (pronti > 0 ? 'pronti da spedire ' + nfIT(pronti)
-          : (od ? 'ordine OD: la spedizione registra anche la produzione' : 'niente di pronto: prima la produzione')),
+          : (od ? 'ordine OD: il DDT registra anche la produzione' : 'niente di pronto: prima la produzione')),
         completo ? null : (pronti > 0 ? 'var(--blu)' : null)));
 
       const lista = spedizioniDiOperazione(o.id);
@@ -20226,184 +20207,24 @@ function openOperazioneModal(o, opts) {
             // Causale e note di riga (28-29 nov): il testo al passaggio del mouse.
             [s.ddt ? 'DDT ' + s.ddt : '', s.causale, Array.isArray(s.matricole) && s.matricole.length ? 'note (' + s.matricole.length + (s.matricole.length === 1 ? ' riga)' : ' righe)') : '',
               s.destinatario, s.note].filter(Boolean).join(' · '),
-            isAdmin ? el('button', { type:'button', class:'btnsm', style:'padding:0 6px;font-size:11px;',
-              title:'Elimina questa spedizione',
-              onclick: async () => {
-                if (!confirm(prep
-                  ? `Eliminare la spedizione preparata del ${fmtIT(s.data)}`
-                    + `${s.ddt ? ' (DDT ' + s.ddt + ')' : ''}?`
-                  : `Eliminare la spedizione del ${fmtIT(s.data)} (${s.quantita} pz)?`)) return;
-                const { error } = await sb.from('spedizioni').delete().eq('id', s.id);
-                if (error) return toast('Errore eliminazione: '+error.message, 'err');
-                state.spedizioni = state.spedizioni.filter(x => x.id !== s.id);
-                // Il database ha rimesso il prodotto in giacenza (trigger del 27 nov): si rilegge.
-                if (s.quantita != null) caricaMovimenti();
-                // Se la commessa era 'spedita' e ora non è più 100%, resync
-                const nuovoTot = quantitaSpedita(o.id);
-                if (o.stato === 'spedita' && nuovoTot < qtaOrd) {
-                  const sel = form.querySelector('[name="stato"]');
-                  if (sel) {
-                    sel.value = 'completata';
-                    sel.dispatchEvent(new Event('change', { bubbles:true }));
-                    toast('Spedizione eliminata · stato riportato a "completata" (ricordati di salvare)');
-                  } else {
-                    toast('Spedizione eliminata');
-                  }
-                } else {
-                  toast('Spedizione eliminata');
-                }
-                renderSpedizioni();
-              },
-            }, '✕') : null,
+            // SOLA LETTURA (30 nov, Nico: "quel campo deve solo mostrare le dirette conseguenze
+            // dei DDT fatti in documenti in uscita"): niente ✕, il DDT si apre col clic.
+            s.ddt && Number(s.quantita) > 0 ? el('button', { type:'button', class:'btnsm', style:'padding:0 6px;font-size:11px;',
+              title:'Apri il DDT ' + s.ddt + ' (tutte le righe)', onclick: () => apriDdtCliente(spedizioniStessoDdt(s)) }, 'DDT ' + s.ddt) : null,
             scaduta ? 'Preparata il ' + fmtIT(s.data) + ' e mai confermata.'
               : (Array.isArray(s.matricole) && s.matricole.length ? 'Note:\n' + s.matricole.join('\n') : ''));
           listWrap.append(row);
 
-          // CONFERMA: la merce parte, si scrive quanta. Da qui in poi la riga
-          // e una spedizione come le altre e comincia a contare.
-          if (prep && isAdmin) {
-            const qtaConf = el('input', { type:'number', min:'1', placeholder:'quantità',
-              style:'width:90px;' });
-            const btnConf = el('button', { type:'button', class:'btnsm',
-              style:'padding:2px 8px;font-size:11px;' }, '✓ Conferma spedizione');
-            btnConf.onclick = async () => {
-              const q = parseInt(qtaConf.value, 10);
-              if (!Number.isFinite(q) || q <= 0) return toast('Quantità deve essere > 0', 'err');
-              // Gli stessi due paletti di una spedizione normale, ricontati
-              // ADESSO: fra il giorno in cui il foglio e stato preparato e
-              // oggi puo essere cambiato tutto.
-              const totOra = quantitaSpedita(o.id);
-              const restaOra = Number(o.quantita || 0) - totOra;
-              if (q > restaOra) return toast(`Da spedire: ${restaOra} pz. Non puoi spedirne ${q}.`, 'err');
-              const prontiOra = Math.max(0, quantitaConsegnata(o.id) - totOra);
-              if (q > prontiOra && !od) return toast(`In magazzino: ${prontiOra} pz pronti. Prima registra la produzione mancante.`, 'err');
-              btnConf.disabled = true; btnConf.textContent = 'Salvataggio…';
-              if (q > prontiOra && !(await lottoOdPrimaDiSpedire(q - prontiOra, s.data || toLocalISO(new Date()), s.ddt))) {
-                btnConf.disabled = false; btnConf.textContent = '✓ Conferma spedizione';
-                return;
-              }
-              const { data: agg, error } = await sb.from('spedizioni')
-                .update({ quantita: q }).eq('id', s.id).select().single();
-              btnConf.disabled = false; btnConf.textContent = '✓ Conferma spedizione';
-              if (error) return toast('Errore: ' + error.message, 'err');
-              state.spedizioni = state.spedizioni.map(x => x.id === agg.id ? agg : x);
-              caricaMovimenti();   // il prodotto e' uscito dalla giacenza (trigger del 27 nov)
-              toast('Spedizione confermata: ' + q + ' pz');
-              await sincronizzaSpedita(agg.data || toLocalISO(new Date()));
-              renderSpedizioni();
-            };
-            listWrap.append(el('div', {
-              style:'display:flex;gap:8px;align-items:center;padding:2px 8px 8px 8px;font-size:11px;'
-                + 'color:var(--mut);' },
-              el('span', {}, scaduta
-                ? '⚠ preparata il ' + fmtIT(s.data) + ' e non ancora partita — quando parte:'
-                : 'Quando la merce parte, scrivi quanta:'),
-              qtaConf, btnConf));
-          }
         });
         spedBox.append(listWrap);
       }
 
-      // Form per aggiungere nuova spedizione (solo admin, se c'è qualcosa da spedire)
-      if (isAdmin && daSpedire > 0) {
-        const dataInputS = el('input', { type:'date', value: toLocalISO(new Date()) });
-        const proponi = od ? daSpedire : pronti;
-        const qtaInputS = el('input', { type:'number', min:'1',
-          max: proponi > 0 ? String(proponi) : '',
-          value: proponi > 0 ? String(proponi) : '',
-          placeholder: 'vuota = prepara DDT' });
-        const ddtInputS = el('input', { type:'text', placeholder:'n. DDT (facoltativo)' });
-        const destInputS = { value: '' };
-        const noteInputS = el('input', { type:'text', placeholder:'destinatario, note (facoltative)' });
-
-        const btnAddS = el('button', {
-          type:'button', class:'btnp',
-          style:'padding:6px 12px;font-size:11px;height:fit-content;',
-        }, '+ Registra spedizione');
-        // Il bottone dice quale dei due gesti sta per fare: registrare una
-        // spedizione e preparare un foglio non sono la stessa cosa, e il
-        // bottone e l'ultimo posto in cui chiarirlo prima che sia fatta.
-        const etichettaBtn = () => {
-          btnAddS.textContent = (qtaInputS.value || '').trim()
-            ? '+ Registra spedizione' : '+ Prepara DDT';
-        };
-        qtaInputS.addEventListener('input', etichettaBtn);
-        etichettaBtn();
-
-        btnAddS.onclick = async () => {
-          const data = dataInputS.value;
-          const qta = parseInt(qtaInputS.value, 10);
-          const ddt = (ddtInputS.value || '').trim();
-          const dest = (destInputS.value || '').trim();
-          const note = (noteInputS.value || '').trim();
-
-          if (!data) return toast('Data obbligatoria', 'err');
-          // Quantita vuota = si PREPARA. Il DDT allora e obbligatorio: una riga
-          // senza quantita e senza DDT non direbbe niente a nessuno, e
-          // resterebbe li a sporcare la lista delle spedizioni.
-          const soloDDT = (qtaInputS.value || '').trim() === '';
-          if (soloDDT && !ddt) {
-            return toast('Per preparare una spedizione serve il numero di DDT', 'err');
-          }
-          if (!soloDDT && (!Number.isFinite(qta) || qta <= 0)) {
-            return toast('Quantità deve essere > 0 — lasciala vuota per preparare solo il DDT', 'err');
-          }
-
-          // I due paletti valgono su quello che ESCE: se non esce niente non
-          // c'e niente da controllare. Preparare il DDT di merce ancora da
-          // produrre e esattamente il caso per cui questa strada esiste.
-          if (!soloDDT) {
-            const totSpedOra = quantitaSpedita(o.id);
-            const daSpedireOra = qtaOrd - totSpedOra;
-            if (qta > daSpedireOra) {
-              return toast(`Da spedire: ${daSpedireOra} pz. Non puoi spedire ${qta} pz.`, 'err');
-            }
-            const prontiOra = Math.max(0, quantitaConsegnata(o.id) - totSpedOra);
-            if (qta > prontiOra && !od) {
-              return toast(`In magazzino: ${prontiOra} pz pronti. Prima registra la produzione mancante.`, 'err');
-            }
-            // OD: prima il lotto dei pezzi che mancano, poi la spedizione.
-            if (qta > prontiOra) {
-              btnAddS.disabled = true; btnAddS.textContent = 'Salvataggio…';
-              const ok = await lottoOdPrimaDiSpedire(qta - prontiOra, data, ddt);
-              btnAddS.disabled = false; etichettaBtn();
-              if (!ok) return;
-            }
-          }
-
-          btnAddS.disabled = true; btnAddS.textContent = 'Salvataggio…';
-          const payload = {
-            operazione_id: o.id,
-            data,
-            quantita: soloDDT ? null : qta,
-            ddt: ddt || null,
-            destinatario: dest || null,
-            note: note || null,
-            creato_da: state.profile?.id || null,
-          };
-          const { data: nuova, error } = await sb.from('spedizioni')
-            .insert(payload).select().single();
-          btnAddS.disabled = false; btnAddS.textContent = '+ Registra spedizione';
-          if (error) return toast('Errore registrazione: '+error.message, 'err');
-
-          // Aggiorno cache locale
-          if (!state.spedizioni.find(x => x.id === nuova.id)) state.spedizioni.push(nuova);
-          if (!soloDDT) caricaMovimenti();   // il prodotto e' uscito dalla giacenza (trigger del 27 nov)
-          toast(soloDDT ? 'DDT preparato · conferma la quantità quando la merce parte'
-                        : 'Spedizione registrata');
-
-          // Una PREPARATA non chiude niente: conta zero, quindi la chiamata
-          // sarebbe innocua lo stesso. Si salta comunque, perche leggere
-          // 'sincronizza spedita' dopo aver solo preparato un foglio farebbe
-          // dubitare di cosa e appena successo.
-          if (!soloDDT) await sincronizzaSpedita(data);
-
-          renderSpedizioni();
-        };
-
-        spedBox.append(el('div', { style:'display:grid;grid-template-columns:140px 90px 150px minmax(0,1fr) auto;gap:8px;align-items:end;' },
-          campoP('Data', dataInputS), campoP('Pezzi', qtaInputS), campoP('DDT', ddtInputS), campoP('Note', noteInputS), btnAddS));
-      }
+      // Le spedizioni nascono SOLO dai DDT (30 nov, Nico: "per ora toglierei la possibilita'
+      // di spedire dall'ordine, ci torneremo piu' avanti"): niente form, niente conferma
+      // delle preparate. Si spedisce da Documenti → «＋ DDT in uscita» (dagli ordini).
+      if (daSpedire > 0) spedBox.append(el('div', { class:'sub', style:'font-size:12px;' },
+        'Si spedisce da ', el('a', { href:'#', style:'color:var(--acc);', onclick: (e) => { e.preventDefault(); closeModal(); selectTab('documenti'); } },
+          'Documenti → ＋ DDT in uscita'), ' (dagli ordini del cliente): qui compare il risultato.'));
     };
 
     renderSpedizioni();
@@ -21844,28 +21665,14 @@ function fattiPerStato(op, nuovoStato) {
       nota: 'Chiusura automatica commessa', creato_da: chiOra } };
   }
 
+  // SPEDIZIONI SOLO DAI DDT (30 nov, Nico: "per ora toglierei la possibilita' di spedire
+  // dall'ordine"). Prima qui «spedita» creava una spedizione senza DDT (e il lotto che
+  // mancava): ora lo stato «spedita» e' solo conseguenza del DDT in Documenti.
   if (nuovoStato === 'spedita' && daSpedire > 0) {
-    // Per spedire bisogna aver prodotto: se manca anche quello si registrano
-    // tutti e due, e si dicono tutti e due nello stesso avviso — o uno dei
-    // due succederebbe senza che nessuno l'abbia letto.
-    const ok = confirm(
-      `Di questa commessa risultano spediti ${spedito}/${qtaOrd} pz: ne mancano ${daSpedire}.\n\n`
-      + (residuo > 0
-          ? `Marcandola spedita verranno registrati in automatico, con data odierna:\n`
-            + `· un lotto di produzione di ${residuo} pz\n`
-            + `· una spedizione di ${daSpedire} pz (senza DDT)\n\n`
-          : `Marcandola spedita verrà registrata in automatico una spedizione di `
-            + `${daSpedire} pz in data odierna, senza DDT.\n\n`)
-      + `Vuoi procedere?`);
-    if (!ok) return { ok: false };
-    return { ok: true,
-      lotto: residuo > 0 ? {
-        operazione_id: op.id, data: oggi, quantita: residuo, ddt: null,
-        nota: 'Chiusura automatica commessa', creato_da: chiOra } : null,
-      spedizione: {
-        operazione_id: op.id, data: oggi, quantita: daSpedire, ddt: null,
-        destinatario: null, note: 'Spedizione registrata alla chiusura della commessa',
-        creato_da: chiOra } };
+    alert('Lo stato non cambia: di questa commessa risultano spediti ' + spedito + '/' + qtaOrd + ' pz.\n\n'
+      + 'Le spedizioni nascono dal DDT: Documenti → «＋ DDT in uscita» (dagli ordini del cliente). '
+      + 'Quando il DDT copre tutti i pezzi, la commessa diventa «spedita» da sola.');
+    return { ok: false };
   }
   return vuoto;
 }
@@ -22015,129 +21822,9 @@ function quickRegistraSpedizione(o) {
     return;
   }
 
-  const modal = el('div', { class:'modal' });
-  modal.append(el('div', { class:'mhd' },
-    el('h2', {}, 'Registra spedizione'),
-    el('button', { class:'mclose', onclick:closeModal }, '✕'),
-  ));
-  const body = el('div', { class:'mbody' });
-
-  // Box info commessa
-  body.append(el('div', { class:'sub', style:'margin-bottom:14px;padding:10px;background:var(--sur2);border-radius:4px;font-family:monospace;font-size:11px;line-height:1.6;' },
-    el('div', {}, 'Ordine: ', el('span', { style:'color:var(--or)' }, o.numero_ordine || '—'),
-      o.numero_op ? ' · OP: ' + o.numero_op : ''),
-    el('div', {}, (cli?.nome || '—') + ' · ' + (art?.codice || '—')),
-    el('div', {},
-      'Ordinati: ' + qtaOrd + ' pz · ',
-      el('span', { style:'color:'+(pronti>0?'var(--blu)':'var(--mut)') }, 'pronti in magazzino: ' + pronti + ' pz'),
-      ' · ',
-      'già spediti: ' + totSped + ' pz',
-    ),
-    el('div', {}, 'Scadenza: ', el('span', { style:'color:'+(ritardo?'var(--red)':'var(--txt)') }, o.scadenza ? fmtIT(o.scadenza) : '—')),
-  ));
-
-  // Form
-  const form = el('form');
-  const inData = el('input', { type:'date', name:'data', value:oggi, required:'true' });
-  // Quantità precompilata al massimo possibile (pronti in magazzino)
-  const inQta = el('input', {
-    type:'number', name:'quantita',
-    min:'1', max:String(pronti), value:String(pronti), required:'true',
-  });
-  const inDDT = el('input', { type:'text', name:'ddt', placeholder:'numero DDT al cliente (opzionale)' });
-  const inDest = el('input', { type:'text', name:'destinatario', placeholder:'destinatario / luogo (opzionale)' });
-  const inNote = el('textarea', { name:'note', rows:'2', placeholder:'note (opzionale)' });
-
-  form.append(
-    el('div', { class:'frow' },
-      el('div', { class:'field' }, el('label', {}, 'Data *'), inData),
-      el('div', { class:'field' }, el('label', {}, 'Quantità * (max ' + pronti + ')'), inQta),
-    ),
-    el('div', { class:'field' }, el('label', {}, 'DDT'), inDDT),
-    el('div', { class:'field' }, el('label', {}, 'Destinatario'), inDest),
-    el('div', { class:'field' }, el('label', {}, 'Note'), inNote),
-  );
-
-  // Avviso se questa spedizione NON completerà la commessa
-  const previewSpedTot = totSped + pronti;
-  if (previewSpedTot < qtaOrd) {
-    body.append(el('div', { style:'color:var(--yel);font-size:11px;padding:6px 0 10px;font-style:italic;' },
-      'Dopo questa spedizione resteranno ' + (qtaOrd - previewSpedTot) + ' pz ancora da produrre/spedire.'));
-  }
-
-  body.append(form);
-  modal.append(body);
-
-  const foot = el('div', { class:'mfoot' });
-  foot.append(el('button', { class:'btng', onclick:closeModal }, 'Annulla'));
-  const btnOk = el('button', { class:'btnp' }, '✓ Registra spedizione');
-  btnOk.onclick = async () => {
-    const fd = new FormData(form);
-    const data = fd.get('data');
-    const qta = parseInt(fd.get('quantita'), 10);
-    if (!data) return toast('Data obbligatoria', 'err');
-    if (!Number.isFinite(qta) || qta <= 0) return toast('Quantità deve essere > 0', 'err');
-
-    // Validazione doppia ricalcolata al submit (sicurezza vs race condition)
-    const totSpedNow = quantitaSpedita(o.id);
-    const daSpedireNow = qtaOrd - totSpedNow;
-    if (qta > daSpedireNow) {
-      return toast(`Da spedire: ${daSpedireNow} pz. Non puoi spedire ${qta} pz.`, 'err');
-    }
-    const prontiNow = Math.max(0, quantitaConsegnata(o.id) - totSpedNow);
-    if (qta > prontiNow) {
-      return toast(`In magazzino: ${prontiNow} pz pronti. Prima registra la produzione mancante.`, 'err');
-    }
-
-    btnOk.disabled = true; btnOk.textContent = 'Salvataggio…';
-    try {
-      // 1) Inserisco la spedizione
-      const { data: nuovaSped, error: errSped } = await sb.from('spedizioni').insert({
-        operazione_id: o.id,
-        data,
-        quantita: qta,
-        ddt: (fd.get('ddt')||'').trim() || null,
-        destinatario: (fd.get('destinatario')||'').trim() || null,
-        note: (fd.get('note')||'').trim() || null,
-        creato_da: state.profile?.id || null,
-      }).select().single();
-      if (errSped) {
-        btnOk.disabled = false; btnOk.textContent = '✓ Registra spedizione';
-        return toast(errSped.message, 'err');
-      }
-      // Aggiorno cache locale (oltre al realtime)
-      if (!state.spedizioni.find(x => x.id === nuovaSped.id)) state.spedizioni.push(nuovaSped);
-      caricaMovimenti();   // il prodotto e' uscito dalla giacenza (trigger del 27 nov)
-
-      // 2) Sincronizzazione automatica stato commessa.
-      // Se la nuova somma spedita raggiunge o supera il totale ordinato,
-      // marca la commessa come 'spedita' e popola consegnato_il = data
-      // (per compatibilità con lo Storico esistente).
-      const sommaTotSped = quantitaSpedita(o.id);
-      if (sommaTotSped >= qtaOrd && o.stato !== 'spedita') {
-        const { data: opAgg, error: errOp } = await sb.from('operazioni').update({
-          stato: 'spedita',
-          consegnato_il: data,
-        }).eq('id', o.id).select().single();
-        if (errOp) {
-          // La spedizione è stata salvata, ma lo stato no — segnalo ma non blocco
-          toast('Spedizione salvata, ma errore aggiornamento stato: '+errOp.message, 'err');
-        } else {
-          state.operazioni = state.operazioni.map(x => x.id === o.id ? opAgg : x);
-        }
-        toast('Spedizione registrata · commessa marcata SPEDITA');
-      } else {
-        toast('Spedizione registrata');
-      }
-      closeModal(); renderTab(state.currentTab);
-    } catch (e) {
-      btnOk.disabled = false; btnOk.textContent = '✓ Registra spedizione';
-      toast('Errore: '+(e.message||e), 'err');
-    }
-  };
-  foot.append(btnOk);
-  modal.append(foot);
-  openModal(modal);
+  // SPEDIZIONI SOLO DAI DDT (30 nov): la spedizione rapida dalla lista non scrive piu'.
+  alert('Le spedizioni nascono dal DDT: Documenti → «＋ DDT in uscita» (dagli ordini del cliente).\n\n'
+    + 'Pronti da spedire: ' + pronti + ' pz. Quando il DDT copre tutti i pezzi, la commessa diventa «spedita» da sola.');
 }
 
 // Alias compatibilità: tutti i call site esistenti continuano a funzionare.
