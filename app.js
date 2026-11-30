@@ -6194,29 +6194,60 @@ async function finestraTestataDdt(titolo, chiaveLoc, def, avviso, stampa) {
   const iRic = salvata.luogo ? luoghi.findIndex(d => chiaveLuogo(d) === chiaveLuogo(salvata.luogo)) : -1;
   const iPred = luoghi.findIndex(d => d.predefinita);
   selLuogo.value = salvata.luogo === null ? '' : String(iRic >= 0 ? iRic : (salvata.luogo === undefined && iPred >= 0 ? iPred : ''));
+  // ULTIMO SALVATAGGIO in vista (30 nov, Nico: "dove mostra chi l'ha salvata per ultima?").
+  const infoSalv = el('div', { style:'font-size:12px;margin-bottom:10px;padding:6px 10px;border-radius:4px;background:var(--sur2);' });
+  const disegnaInfo = () => {
+    infoSalv.textContent = db.assente ? '⚠ Testata solo in questo browser: manca la tabella ddt_testate.'
+      : db.il ? '💾 Ultimo salvataggio: ' + (db.da || '—') + ' · ' + fmtQuando(db.il)
+      : 'Testata non ancora salvata: per ora valgono i valori proposti.';
+    infoSalv.style.color = db.assente ? 'var(--or)' : '';
+  };
+  disegnaInfo();
   v.corpo.append(
-    el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
-      'Documento di prova: esce con la scritta FAC SIMILE e non vale come DDT. ' + (avviso || '')
-      + (db.il ? ' Testata salvata' + (db.da ? ' da ' + db.da : '') + ' il ' + fmtQuando(db.il) + '.'
-        : db.assente ? ' ⚠ Testata solo in questo browser: manca la tabella ddt_testate.' : '')),
+    el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:8px;' },
+      'Documento di prova: esce con la scritta FAC SIMILE e non vale come DDT. ' + (avviso || '')),
+    infoSalv,
     el('div', { class:'frow' }, campo('Causale del trasporto', inCaus), campo('Aspetto dei beni', inAsp)),
     el('div', { class:'frow' }, campo('N. colli', inColli), campo('Peso netto kg', inPesoN), campo('Peso lordo kg', inPeso), campo('Resa (porto)', inPorto)),
     el('div', { class:'frow' }, campo('Trasporto a cura del', selCura), campo('Vettore', inVett), campo('Inizio trasporto', inInizio)),
     luoghi.length ? campo('Luogo di destinazione', selLuogo) : '',
     campo('Annotazioni', inAnn));
-  const ok = el('button', { class:'btnp' }, '🖨 Stampa DDT');
-  ok.onclick = async () => {
-    const t = { causale: inCaus.value.trim(), aspetto: inAsp.value.trim(), colli: inColli.value.trim(),
-      pesoNetto: inPesoN.value.trim(), peso: inPeso.value.trim(), porto: inPorto.value.trim(), cura: selCura.value, vettore: inVett.value.trim(),
-      inizio: inInizio.value, annotazioni: inAnn.value.trim(),
-      ...(luoghi.length ? { luogo: selLuogo.value === '' ? null : luoghi[Number(selLuogo.value)] } : {}) };
+  const leggi = () => ({ causale: inCaus.value.trim(), aspetto: inAsp.value.trim(), colli: inColli.value.trim(),
+    pesoNetto: inPesoN.value.trim(), peso: inPeso.value.trim(), porto: inPorto.value.trim(), cura: selCura.value, vettore: inVett.value.trim(),
+    inizio: inInizio.value, annotazioni: inAnn.value.trim(),
+    ...(luoghi.length ? { luogo: selLuogo.value === '' ? null : luoghi[Number(selLuogo.value)] } : {}) });
+  // SALVA A PARTE e NIENTE CHIUSURA CON MODIFICHE NON SALVATE (30 nov, Nico: "invece del
+  // stampa come salvataggio si può mettere un salva, con anche il fatto di non poter
+  // chiudere se apporti una modifica e non salvi"). La stampa usa i valori a schermo e
+  // non salva; `base` = cio' che e' salvato (o proposto, se mai salvato).
+  let base = JSON.stringify(leggi());
+  const modificata = () => JSON.stringify(leggi()) !== base;
+  const btnSalva = el('button', { class:'btng' }, '💾 Salva');
+  const segna = () => { btnSalva.textContent = modificata() ? '💾 Salva *' : '💾 Salva'; btnSalva.className = modificata() ? 'btnp' : 'btng'; };
+  v.corpo.querySelectorAll('input, select, textarea').forEach(x => { x.addEventListener('input', segna); x.addEventListener('change', segna); });
+  btnSalva.onclick = async () => {
+    const t = leggi();
     try { localStorage.setItem(chiaveLoc, JSON.stringify(t)); } catch (e) { /* ripiego */ }
-    stampa(t);
-    if (!db.assente) scriviTestataDdt(chiaveLoc, t).then(ok => {
-      if (!ok) toast('DDT stampato, ma la testata non si è salvata nel database (solo in questo browser).', 'err', 8000);
-    });
+    if (db.assente) { base = JSON.stringify(t); segna(); return toast('Testata salvata solo in questo browser (manca la tabella ddt_testate).', 'err', 8000); }
+    btnSalva.disabled = true;
+    const okDb = await scriviTestataDdt(chiaveLoc, t);
+    btnSalva.disabled = false;
+    if (!okDb) return toast('Testata NON salvata nel database (serve un amministratore).', 'err', 8000);
+    base = JSON.stringify(t);
+    db.il = new Date().toISOString(); db.da = (state.profile && (state.profile.nome || state.profile.email)) || null;
+    disegnaInfo(); segna();
+    toast('Testata salvata');
   };
-  v.piede.append(el('button', { class:'btng', onclick: v.chiudi }, 'Chiudi'), ok);
+  const chiudiSeSalvata = () => {
+    if (modificata() && !confirm('Hai modificato la testata senza salvarla.\n\nChiudere e perdere le modifiche?')) return;
+    v.chiudi();
+  };
+  window.__confermaChiudi = chiudiSeSalvata;   // Esc
+  const x = v.corpo.parentElement && v.corpo.parentElement.querySelector('.mclose');
+  if (x) x.onclick = chiudiSeSalvata;
+  const ok = el('button', { class:'btng' }, '🖨 Stampa DDT');
+  ok.onclick = () => stampa(leggi());
+  v.piede.append(el('button', { class:'btng', onclick: chiudiSeSalvata }, 'Chiudi'), ok, btnSalva);
 }
 
 // DDT DI RESO AL CLIENTE (24 nov, Nico: "la stampa?"). Il documento e' quello
