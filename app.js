@@ -8869,7 +8869,14 @@ function apriModificaDdtCliente(speds) {
   const v = veloTerzista('✎ Modifica DDT ' + numero + ' · ' + (nomeAziendaDi(cli) || ''), 900);
   v.corpo.append(el('div', { class:'sub', style:'font-size:12px;margin-bottom:10px;' },
     'Data ' + fmtIT(s0.data) + (s0.causale ? ' · ' + s0.causale : '') + '. Correggi i pezzi, svuota una riga per toglierla, '
-    + 'scrivi i pezzi su un\'altra commessa per aggiungerla. Data, causale e note di riga restano quelle del DDT.'));
+    + 'scrivi i pezzi su un\'altra commessa per aggiungerla. «＋ note» / «✎ note» per scrivere o correggere le note di riga (matricole). Data e causale restano quelle del DDT.'));
+  // NOTE DI RIGA ANCHE DOPO (1 dic, Nico: BO 911 registrata senza matricole, "vorrei poter
+  // rimediare anche per altre volte"). Le note che la riga ha sulla bolla, precompilate;
+  // si mandano a `ddt_cliente_modifica` SOLO se cambiate (la funzione le scrive anche a
+  // pezzi invariati, altrimenti tiene quelle che c'erano).
+  const notePrima = new Map();
+  speds.forEach(s => { if (Array.isArray(s.matricole) && s.matricole.length && !notePrima.has(s.operazione_id)) notePrima.set(s.operazione_id, s.matricole.slice()); });
+  const stessaNota = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
   const COL = 'display:grid;grid-template-columns:150px 130px minmax(0,1fr) 120px 80px;gap:10px;align-items:center;';
   const et = (t, dx) => el('span', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' + (dx ? 'text-align:right;' : '') }, t);
   v.corpo.append(el('div', { style: COL + 'padding-bottom:4px;border-bottom:1px solid var(--brd);' },
@@ -8878,22 +8885,34 @@ function apriModificaDdtCliente(speds) {
     const a = (state.articoli || []).find(x => x.id === r.op.articolo_id) || {};
     const prima = qui.get(r.op.id) || 0;
     const inp = el('input', { type:'text', inputmode:'numeric', value: prima ? String(prima) : '', style:'width:70px;text-align:right;' });
-    const nota = el('div', { class:'sub', style:'font-size:11px;grid-column:3 / 6;' });
+    const nota = el('div', { class:'sub', style:'font-size:11px;grid-column:3 / 5;' });
+    const mPrima = notePrima.get(r.op.id) || [];
+    const taMat = el('textarea', { rows: 4, placeholder:'Note di questa riga: stampate sotto la riga del DDT (es. matricole incollate da Excel, una per riga)',
+      style:'width:100%;box-sizing:border-box;font-size:12px;' });
+    taMat.value = mPrima.join('\n');
+    const boxMat = el('div', { style:'grid-column:1/-1;display:none;padding:2px 0 6px;' }, taMat);
+    const btnMat = el('button', { type:'button', class:'btnsm', style:'padding:0 6px;font-size:11px;justify-self:end;',
+      onclick: () => { const ap = boxMat.style.display === 'none'; boxMat.style.display = ap ? 'block' : 'none'; if (ap) taMat.focus(); } }, '＋ note');
     const riga = el('div', { style: COL + 'padding:6px 0;border-bottom:1px solid var(--brd);font-size:12px;' + (prima ? 'background:var(--sur2);' : '') },
       el('span', { class:'mono' }, (r.op.numero_ordine || '') + '/' + (r.op.pos || '')),
       el('span', { class:'mono' }, r.op.riferimento_cliente || '—'),
       el('div', {}, el('span', { class:'mono', style:'font-weight:700;' }, a.codice || '—'), a.descrizione ? ' ' + a.descrizione : ''),
       el('span', { class:'mono', style:'text-align:right;' }, nfIT(r.ordinati) + ' / ' + nfIT(r.spediti) + (r.od ? ' · OD' : '')),
-      el('div', { style:'text-align:right;' }, inp), nota);
-    const x = { r, inp, prima, nota, esito: () => controllaRigaDdtOrdine(r, inp.value) };
+      el('div', { style:'text-align:right;' }, inp), nota, btnMat, boxMat);
+    const matr = () => righeNotaDaTesto(taMat.value);
+    const x = { r, inp, prima, nota, matr, noteCambiate: () => !stessaNota(matr(), mPrima), esito: () => controllaRigaDdtOrdine(r, inp.value) };
     const aggiorna = () => {
       const e = x.esito();
+      const nm = matr().length;
+      btnMat.textContent = nm ? '✎ note (' + nm + (nm === 1 ? ' riga)' : ' righe)') : '＋ note';
+      const nc = x.noteCambiate() && e.pezzi > 0;
       nota.style.color = e.errore ? 'var(--red)' : 'var(--mut)';
       nota.textContent = e.errore ? e.errore
-        : (prima && !e.pezzi ? 'riga tolta dal DDT' : prima && e.pezzi !== prima ? 'da ' + prima + ' a ' + e.pezzi + ' pz'
-          : !prima && e.pezzi ? 'riga aggiunta' + (e.lotto ? ', produce ' + e.lotto + ' pz' : '') : '');
+        : [prima && !e.pezzi ? 'riga tolta dal DDT' : prima && e.pezzi !== prima ? 'da ' + prima + ' a ' + e.pezzi + ' pz'
+          : !prima && e.pezzi ? 'riga aggiunta' + (e.lotto ? ', produce ' + e.lotto + ' pz' : '') : '',
+          nc ? 'note ' + (mPrima.length ? 'cambiate' : 'aggiunte') : ''].filter(Boolean).join(' · ');
     };
-    inp.addEventListener('input', aggiorna); aggiorna();
+    inp.addEventListener('input', aggiorna); taMat.addEventListener('input', aggiorna); aggiorna();
     v.corpo.append(riga);
     return x;
   });
@@ -8903,18 +8922,21 @@ function apriModificaDdtCliente(speds) {
     const es = xs.map(x => Object.assign({ x }, x.esito()));
     const err = es.find(e => e.errore);
     if (err) return toast((err.x.r.op.numero_ordine || '') + '/' + (err.x.r.op.pos || '') + ': ' + err.errore, 'err');
-    const cambi = es.filter(e => e.pezzi !== e.x.prima);
+    const cambi = es.filter(e => e.pezzi !== e.x.prima || (e.pezzi > 0 && e.x.noteCambiate()));
     if (!cambi.length) return toast('Nessuna modifica', 'err');
     const finali = es.filter(e => e.pezzi > 0);
     if (!finali.length) return toast('Il DDT resterebbe senza righe', 'err');
     const eti = (e) => (e.x.r.op.numero_ordine || '') + '/' + (e.x.r.op.pos || '');
     if (!confirm('DDT ' + numero + ', modifiche:\n' + cambi.map(e => '· ' + eti(e) + ': '
       + (!e.x.prima ? 'aggiunta, ' + e.pezzi + ' pz' + (e.lotto ? ' (produce ' + e.lotto + ' pz)' : '')
-        : !e.pezzi ? 'tolta (' + e.x.prima + ' pz tornano in magazzino)' : 'da ' + e.x.prima + ' a ' + e.pezzi + ' pz')).join('\n')
+        : !e.pezzi ? 'tolta (' + e.x.prima + ' pz tornano in magazzino)'
+        : (e.pezzi !== e.x.prima ? 'da ' + e.x.prima + ' a ' + e.pezzi + ' pz' + (e.x.noteCambiate() ? ', ' : '') : '')
+          + (e.x.noteCambiate() ? 'note: ' + e.x.matr().length + (e.x.matr().length === 1 ? ' riga' : ' righe') : ''))).join('\n')
       + '\n\nSalvare?')) return;
     ok.disabled = true; ok.textContent = 'Salvataggio…';
     const { data: esito, error } = await sb.rpc('ddt_cliente_modifica', { p_azienda: cli, p_numero: numero, p_data: s0.data,
-      p_righe: finali.map(e => ({ operazione_id: e.x.r.op.id, pezzi: e.pezzi })) });
+      p_righe: finali.map(e => Object.assign({ operazione_id: e.x.r.op.id, pezzi: e.pezzi },
+        e.x.noteCambiate() ? { matricole: e.x.matr() } : {})) });
     ok.disabled = false; ok.textContent = '✓ Salva modifiche';
     if (error) {
       const manca = /ddt_cliente_modifica/.test(error.message || '') && /function|schema cache/i.test(error.message || '');
