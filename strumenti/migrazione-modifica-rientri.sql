@@ -26,3 +26,10 @@ select 'RIENTRI MODIFICABILI · colonne: '
       where table_schema = 'public' and table_name = 'rientri_terzista' and column_name in ('modificato_il', 'modificato_da'))
   || ' · policy update: '
   || (select count(*) from pg_policies where tablename = 'rientri_terzista' and cmd = 'UPDATE') as esito;
+
+-- ⚠ AGGIUNTA DEL 1 DIC (eseguita): la tabella aveva i privilegi predefiniti dello schema
+-- (UPDATE su tutta la tabella ad authenticated, tutto ad anon fermato solo dall'RLS).
+-- Il grant per colonne da solo non restringeva niente.
+revoke update on public.rientri_terzista from anon, authenticated;
+grant update (data, ddt_numero, pezzi, nota, modificato_il, modificato_da) on public.rientri_terzista to authenticated;
+revoke all on public.rientri_terzista from anon;
