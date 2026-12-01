@@ -9970,6 +9970,9 @@ function renderDocumenti(root) {
     (eAdminOra() && Array.isArray(state.movimenti)) ? el('button', { class:'btnp', style:'margin-left:auto;',
       title:'Registra a mano un DDT ricevuto: le sue righe diventano carichi di magazzino',
       onclick: () => apriDdtEntrataDaOrdini(ridisegna) }, '＋ DDT in entrata') : '',
+    (eAdminOra() && Array.isArray(state.rientriTerzista)) ? el('button', { class:'btnp',
+      title:'Registra il DDT con cui un terzista riconsegna i semilavorati: i pezzi rientrati su più commesse in una volta',
+      onclick: () => apriDdtRientroTerzista(ridisegna) }, '＋ DDT di rientro') : '',
     (eAdminOra() && Array.isArray(state.movimenti)) ? el('button', { class:'btnp',
       title:'Registra un DDT in uscita (vendita, reso, conto visione, riparazione…): le righe escono dal magazzino del gestionale',
       onclick: () => apriDdtUscita(ridisegna) }, '＋ DDT in uscita') : ''));
@@ -10652,6 +10655,145 @@ function apriRientroTerzista(o, terzistaId, poi, rientro) {
     }
   };
   v.piede.append(msg, el('button', { class:'btng', onclick: v.chiudi }, 'Annulla'), ok);
+}
+// ＋ DDT DI RIENTRO DAL TERZISTA (1 dic, Nico: DDT Botturi 76 = 4 commesse da registrare
+// una per una, e prima bisognava capire su quale commessa andava ogni riga). UNA finestra:
+// terzista, numero e data del suo DDT, poi le commesse vive che hanno quel terzista con
+// il loro ordine (OFS nostro o OF di Alnus), ordinati / gia' rientrati / da rientrare e la
+// casella Pezzi (doppio clic = tutto il residuo). Scrive in UNA insert tutte le righe di
+// `rientri_terzista` (tutto o niente), come la finestra della singola commessa: la giacenza
+// non si muove. Lo stesso DDT gia' registrato su una commessa la blocca (doppione).
+function commesseRientroTerzista(terzistaId) {
+  const ids = new Set((state.opFornitori || []).filter(r => r.azienda_id === terzistaId).map(r => r.operazione_id));
+  return (state.operazioni || []).filter(o => ids.has(o.id) && !['spedita', 'annullata'].includes(o.stato))
+    .map(o => {
+      const rientrati = rientriDiFase(o, terzistaId).reduce((a, r) => a + (Number(r.pezzi) || 0), 0);
+      const of = ordineTerzistaDi(o.id, terzistaId);
+      const rigaF = (state.opFornitori || []).find(r => r.operazione_id === o.id && r.azienda_id === terzistaId) || {};
+      return { o, rientrati, ordinati: Number(o.quantita) || 0, residuo: Math.max(0, (Number(o.quantita) || 0) - rientrati),
+        ordine: of ? numeroOrdineFornitore(of) : (rigaF.numero_ordine || '') };
+    })
+    .sort((a, b) => String(a.ordine).localeCompare(String(b.ordine), 'it', { numeric: true })
+      || String(a.o.numero_ordine).localeCompare(String(b.o.numero_ordine)) || String(a.o.pos).localeCompare(String(b.o.pos)));
+}
+function apriDdtRientroTerzista(poi) {
+  if (!Array.isArray(state.rientriTerzista)) return toast('Rientri dai terzisti non letti: premi ⟳ Aggiorna.', 'err');
+  const v = veloTerzista('＋ DDT di rientro dal terzista', 980);
+  const conCommesse = new Set((state.opFornitori || []).map(r => r.azienda_id));
+  const terzisti = (state.aziende || []).filter(a => a.attivo !== false && conCommesse.has(a.id) && !eReparto(a.id))
+    .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'it'));
+  const campo = (et, inp) => el('div', { class:'field' }, el('label', {}, et), inp);
+  let righe = [];
+  const corpo = el('div', { style:'max-height:46vh;overflow-y:auto;' });
+  const msg = el('span', { class:'sub', style:'font-size:12px;margin-right:auto;' });
+  const inData = el('input', { type:'date', value: toLocalISO(new Date()) });
+  const inDdt = el('input', { type:'text', placeholder:'Numero sul DDT del terzista' });
+  const inNota = el('input', { type:'text', placeholder:'Nota (facoltativa, su ogni riga)' });
+  const inCerca = el('input', { type:'text', class:'search', placeholder:'Cerca ordine, commessa o articolo…', style:'width:100%;box-sizing:border-box;' });
+  const chkTutte = el('input', { type:'checkbox' });
+  const COL = 'display:grid;grid-template-columns:110px 150px minmax(0,1fr) 150px 80px;gap:10px;align-items:center;';
+  const et = (t, dx) => el('span', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' + (dx ? 'text-align:right;' : '') }, t);
+  const ok = el('button', { class:'btnp', disabled: true }, 'Registra rientro');
+  const num = (t) => { const s = String(t || '').trim().replace(',', '.'); return s === '' ? null : Number(s); };
+  const ddtGia = (x) => { const d = inDdt.value.trim().toUpperCase(); return !!d && rientriDiFase(x.o, selT.value)
+    .some(r => String(r.ddt_numero || '').trim().toUpperCase() === d); };
+  const esito = (x) => {
+    const p = num(x.inp.value);
+    if (p == null || p === 0) return { pezzi: 0 };
+    if (!(p > 0)) return { errore: 'pezzi non validi' };
+    if (p > x.residuo) return { errore: 'oltre il residuo: al massimo ' + nfIT(x.residuo) + ' pz' };
+    if (ddtGia(x)) return { errore: 'DDT ' + inDdt.value.trim() + ' già registrato su questa commessa' };
+    return { pezzi: p };
+  };
+  const aggiorna = () => {
+    let n = 0, pz = 0, err = 0;
+    const q = inCerca.value.trim().toLowerCase();
+    righe.forEach(x => {
+      const e = esito(x);
+      x.nota.textContent = e.errore || '';
+      x.nota.style.display = e.errore ? '' : 'none';
+      x.inp.style.borderColor = e.errore ? 'var(--red)' : '';
+      const scritta = !!String(x.inp.value).trim();
+      const vedi = (chkTutte.checked || x.residuo > 0 || scritta) && (!q || x.testo.includes(q) || scritta);
+      x.riga.style.display = vedi ? 'grid' : 'none';
+      if (e.errore) err++; else if (e.pezzi) { n++; pz += e.pezzi; }
+    });
+    msg.style.color = err ? 'var(--red)' : '';
+    msg.textContent = err ? err + (err === 1 ? ' riga da correggere' : ' righe da correggere')
+      : n ? n + (n === 1 ? ' commessa' : ' commesse') + ' · ' + nfIT(pz) + ' pz' : '';
+    ok.disabled = !!err || !n || !inDdt.value.trim() || !inData.value;
+  };
+  const disegna = () => {
+    corpo.innerHTML = '';
+    righe = [];
+    if (!selT.value) { corpo.append(el('div', { class:'sub', style:'padding:8px 0;' }, 'Scegli il terzista: compaiono le sue commesse con l’ordine.')); aggiorna(); return; }
+    const lista = commesseRientroTerzista(selT.value);
+    corpo.append(el('div', { style: COL + 'padding-bottom:4px;border-bottom:1px solid var(--brd);position:sticky;top:0;background:var(--sur);' },
+      et('Ordine'), et('Commessa'), et('Articolo'), et('Ordinati · rientrati', 1), et('Pezzi', 1)));
+    if (!lista.length) corpo.append(el('div', { class:'sub', style:'padding:8px 0;' }, 'Nessuna commessa viva con questo terzista.'));
+    lista.forEach(c => {
+      const a = (state.articoli || []).find(z => z.id === c.o.articolo_id) || {};
+      const inp = el('input', { type:'text', inputmode:'numeric', style:'width:70px;text-align:right;', placeholder: c.residuo ? String(c.residuo) : '—',
+        title: c.residuo ? 'Doppio clic: tutto il residuo (' + c.residuo + ' pz)' : 'Già tutto rientrato' });
+      const nota = el('div', { class:'sub', style:'font-size:11px;color:var(--red);grid-column:3 / 6;text-align:right;' });
+      const riga = el('div', { style: COL + 'padding:5px 0;border-bottom:1px solid var(--brd);font-size:12px;' + (c.residuo ? '' : 'opacity:.6;') },
+        el('span', { class:'mono', style:'white-space:nowrap;' }, c.ordine || '—'),
+        el('span', { class:'mono', style:'white-space:nowrap;' }, etiOpTerzista(c.o)),
+        el('span', { style:'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', title: (a.codice || '') + ' ' + (a.descrizione || '') + (c.o.riferimento_cliente ? ' · rif. ' + c.o.riferimento_cliente : '') },
+          el('span', { class:'mono', style:'font-weight:700;' }, a.codice || '—'), a.descrizione ? ' ' + a.descrizione : ''),
+        el('span', { class:'mono', style:'text-align:right;' }, nfIT(c.ordinati) + ' · ' + nfIT(c.rientrati)),
+        el('div', { style:'text-align:right;' }, inp), nota);
+      const x = Object.assign({ inp, nota, riga, testo: [c.ordine, c.o.numero_ordine + '/' + c.o.pos, a.codice, a.descrizione, c.o.riferimento_cliente].join(' ').toLowerCase() }, c);
+      inp.addEventListener('input', aggiorna);
+      inp.addEventListener('dblclick', () => { if (c.residuo) { inp.value = String(c.residuo); aggiorna(); } });
+      righe.push(x);
+      corpo.append(riga);
+    });
+    aggiorna();
+  };
+  const selT = campoCercaAzienda(terzisti, { placeholder:'Scrivi il terzista…',
+    nota: (a) => { const n = commesseRientroTerzista(a.id).filter(c => c.residuo > 0).length; return n ? n + ' da rientrare' : ''; },
+    onchange: disegna });
+  [inDdt, inData].forEach(i => i.addEventListener('input', aggiorna));
+  inCerca.addEventListener('input', aggiorna);
+  chkTutte.addEventListener('change', aggiorna);
+  v.corpo.append(
+    el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
+      'Un DDT del terzista, più commesse: scrivi i pezzi rientrati su ogni riga. La giacenza non si muove (il materiale lo scarica il lotto). '
+      + 'La produzione si registra a parte, fino a quanto è rientrato. Per gli OF di Alnus il DDT con i codici _K si carica ancora da «＋ DDT in entrata».'),
+    el('div', { class:'frow' }, campo('Terzista', selT), campo('DDT del terzista', inDdt), campo('Data', inData)),
+    campo('Nota', inNota),
+    el('div', { style:'display:flex;gap:12px;align-items:center;margin:6px 0;' }, el('div', { style:'flex:1;' }, inCerca),
+      el('label', { class:'sub', style:'font-size:12px;display:flex;gap:6px;align-items:center;white-space:nowrap;' }, chkTutte, 'Mostra anche le già rientrate')),
+    corpo);
+  ok.onclick = async () => {
+    const usate = righe.map(x => ({ x, e: esito(x) })).filter(z => z.e.pezzi > 0);
+    const err = righe.map(esito).find(e => e.errore);
+    if (err || !usate.length) return aggiorna();
+    const ddt = inDdt.value.trim();
+    if (!confirm('DDT ' + ddt + ' di ' + nomeAziendaDi(selT.value) + ' del ' + fmtIT(inData.value) + ':\n'
+      + usate.map(z => '· ' + etiOpTerzista(z.x.o) + (z.x.ordine ? ' (' + z.x.ordine + ')' : '') + ': ' + nfIT(z.e.pezzi) + ' pz').join('\n')
+      + '\n\nRegistrare il rientro?')) return;
+    ok.disabled = true; ok.textContent = 'Registrazione…';
+    try {
+      const nota = inNota.value.trim() || null;
+      const { data, error } = await sb.from('rientri_terzista').insert(usate.map(z => ({ operazione_id: z.x.o.id, terzista_id: selT.value,
+        data: inData.value, ddt_numero: ddt, pezzi: z.e.pezzi, nota }))).select();
+      if (error) throw new Error(error.message);
+      if (!data || data.length !== usate.length) throw new Error('il database non l’ha registrato (non sei admin?)');
+      (state.rientriTerzista = state.rientriTerzista || []).push(...data);
+      v.chiudi();
+      toast('Rientro DDT ' + ddt + ' da ' + nomeAziendaDi(selT.value) + ': ' + plAlnus(data.length, 'commessa', 'commesse') + ', '
+        + nfIT(data.reduce((s, r) => s + (Number(r.pezzi) || 0), 0)) + ' pz', 'ok', 8000);
+      if (typeof poi === 'function') poi();
+    } catch (e) {
+      ok.disabled = false; ok.textContent = 'Registra rientro';
+      toast('Rientro non registrato, non è stato scritto niente: ' + (e.message || e), 'err', 10000);
+    }
+  };
+  v.piede.append(msg, el('button', { class:'btng', onclick: v.chiudi }, 'Annulla'), ok);
+  disegna();
+  setTimeout(() => selT.focus(), 0);
 }
 async function eliminaRientroTerzista(r, poi) {
   const sc = await chiediConferma({ titolo:'Eliminare il rientro?',
