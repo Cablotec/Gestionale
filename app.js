@@ -8711,7 +8711,9 @@ function documentiRegistro() {
       const o = opDi(r.operazione_id);
       out.push({ tipo: 'ddt_rientro', data: giorno(r.data), numero: r.ddt_numero ? 'DDT ' + r.ddt_numero : 'DDT senza numero',
         azienda: nomeAziendaDi(r.terzista_id), rif: o ? etiOpTerzista(o) : '', contenuto: nfIT(r.pezzi) + ' pz' + (r.nota ? ' · ' + r.nota : ''),
-        azioni: o ? [{ t: 'Commessa', title: 'Apri la commessa (Ciclo produttivo)', fn: () => openOperazioneModal(o, { scheda: 'mat' }) }] : [] });
+        azioni: o ? [{ t: 'Commessa', title: 'Apri la commessa (Ciclo produttivo)', fn: () => openOperazioneModal(o, { scheda: 'mat' }) }]
+          .concat(eAdminOra() ? [{ t: '✎ Modifica', title: 'Correggi data, DDT del terzista, pezzi o nota di questo rientro',
+            fn: () => apriRientroTerzista(o, r.terzista_id, () => renderTab(state.currentTab), r) }] : []) : [] });
     });
   } else if (state.rientriTerzista === null) nonLetti.push('DDT di rientro');
   // 3. DDT fac simile ai terzisti (il reparto no: non e' un documento che esce).
@@ -10559,48 +10561,72 @@ function rientriInsufficienti(o, prodottiDopo) {
     .map(id => ({ id, rientrati: rientriDiFase(o, id).reduce((a, r) => a + (Number(r.pezzi) || 0), 0) }))
     .filter(x => x.rientrati < prodottiDopo);
 }
-function apriRientroTerzista(o, terzistaId, poi) {
-  const gia = rientriDiFase(o, terzistaId).reduce((a, r) => a + (Number(r.pezzi) || 0), 0);
+// ✎ MODIFICA DEL RIENTRO (1 dic, Nico: "sistemare/correggere i DDT in entrata anche dei
+// terzisti"): `rientro` = la riga di `rientri_terzista` da correggere. Stessa finestra,
+// precompilata; si cambiano data, DDT del terzista, pezzi e nota (commessa e terzista no:
+// sarebbe un altro rientro). Con un OF gestito qui i rientrati non scendono sotto i pezzi
+// gia' prodotti (la regola di `bloccoProduzioneDaRientri`, vista dall'altra parte).
+// Scrive `modificato_il`/`modificato_da` (strumenti/migrazione-modifica-rientri.sql).
+function apriRientroTerzista(o, terzistaId, poi, rientro) {
+  const gia = rientriDiFase(o, terzistaId).filter(r => !rientro || r.id !== rientro.id)
+    .reduce((a, r) => a + (Number(r.pezzi) || 0), 0);
   const tot = Number(o.quantita) || 0;
-  const v = veloTerzista('Rientro da ' + nomeAziendaDi(terzistaId) + ' · ' + etiOpTerzista(o), 560);
+  const v = veloTerzista((rientro ? '✎ Modifica rientro da ' : 'Rientro da ') + nomeAziendaDi(terzistaId) + ' · ' + etiOpTerzista(o), 560);
   const campo = (et, inp) => el('div', { class:'field' }, el('label', {}, et), inp);
-  const inData = el('input', { type:'date', value: toLocalISO(new Date()) });
-  const inDdt = el('input', { type:'text', placeholder:'Numero sul DDT del terzista' });
+  const inData = el('input', { type:'date', value: rientro ? String(rientro.data || '').slice(0, 10) : toLocalISO(new Date()) });
+  const inDdt = el('input', { type:'text', placeholder:'Numero sul DDT del terzista', value: rientro ? (rientro.ddt_numero || '') : '' });
   const resto = Math.max(0, tot - gia);
-  const inPz = el('input', { type:'text', inputmode:'decimal', value: resto > 0 ? String(resto) : '' });
-  const inNota = el('input', { type:'text', placeholder:'Nota (facoltativa)' });
+  const inPz = el('input', { type:'text', inputmode:'decimal', value: rientro ? String(rientro.pezzi) : (resto > 0 ? String(resto) : '') });
+  const inNota = el('input', { type:'text', placeholder:'Nota (facoltativa)', value: rientro ? (rientro.nota || '') : '' });
   const msg = el('span', { class:'sub', style:'font-size:12px;margin-right:auto;' });
   // ⚠ NIENTE PRODUZIONE INSIEME AL RIENTRO (20 nov, Nico: "un terzista potrebbe
   // consegnarmi una lavorazione, ma il pezzo potrebbe non essere completato se
   // mancano fasi o il reparto"). La casella «Registra anche la produzione» del 19
   // nov e' TOLTA: il rientro dice solo cosa e' tornato. Il legame resta dall'altra
   // parte: non si registra produzione oltre i pezzi rientrati (`bloccoProduzioneDaRientri`).
+  const prodotti = rientro ? quantitaConsegnata(o.id) : 0;
+  const vincolato = rientro && !!ordineTerzistaDi(o.id, terzistaId);
   v.corpo.append(
     el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
-      'Il semilavorato è tornato. Ordinati ' + nfIT(tot) + ' pz' + (gia > 0 ? ', già rientrati ' + nfIT(gia) : '')
+      (rientro ? 'Correggi il rientro registrato il ' + fmtIT(String(rientro.creato_il || '').slice(0, 10)) + '. ' : 'Il semilavorato è tornato. ')
+      + 'Ordinati ' + nfIT(tot) + ' pz' + (gia > 0 ? ', ' + (rientro ? 'negli altri rientri ' : 'già rientrati ') + nfIT(gia) : '')
+      + (vincolato && prodotti > 0 ? ', già prodotti ' + nfIT(prodotti) : '')
       + '. La giacenza non si muove: il materiale lo scarica il lotto, gli avanzi tornano con «↩ Avanzi in sede».'),
+    rientro && rientro.modificato_il ? el('div', { class:'sub', style:'font-size:11px;margin-bottom:8px;' },
+      'Ultima correzione: ' + (rientro.modificato_da || '—') + ' · ' + fmtIT(String(rientro.modificato_il).slice(0, 10))) : '',
     el('div', { class:'frow' }, campo('Data', inData), campo('DDT del terzista', inDdt), campo('Pezzi rientrati', inPz)),
     campo('Nota', inNota),
     el('div', { class:'sub', style:'font-size:12px;margin-top:8px;' },
       'La produzione si registra a parte, nel riquadro Produzione, quando il pezzo è finito: fino a quanto è rientrato.'));
-  const ok = el('button', { class:'btnp' }, 'Registra');
+  const testoOk = rientro ? 'Salva correzione' : 'Registra';
+  const ok = el('button', { class:'btnp' }, testoOk);
   ok.onclick = async () => {
     const pz = Number(String(inPz.value).replace(',', '.'));
     if (!(pz > 0)) { msg.textContent = 'Scrivi quanti pezzi sono rientrati'; msg.style.color = 'var(--red)'; return; }
     if (!inData.value) { msg.textContent = 'Manca la data'; msg.style.color = 'var(--red)'; return; }
+    if (vincolato && gia + pz < prodotti) {
+      msg.textContent = 'Sono già prodotti ' + nfIT(prodotti) + ' pz: i rientrati non possono scendere a ' + nfIT(gia + pz)
+        + '. Prima correggi la produzione.';
+      msg.style.color = 'var(--red)'; return;
+    }
     ok.disabled = true; ok.textContent = 'Registrazione…';
     try {
-      const { data, error } = await sb.from('rientri_terzista').insert({ operazione_id: o.id, terzista_id: terzistaId,
-        data: inData.value, ddt_numero: inDdt.value.trim() || null, pezzi: pz, nota: inNota.value.trim() || null }).select();
-      if (error) throw new Error(error.message);
-      if (!data || !data.length) throw new Error('il database non l’ha registrato (non sei admin?)');
-      (state.rientriTerzista = state.rientriTerzista || []).push(data[0]);
+      const campi = { data: inData.value, ddt_numero: inDdt.value.trim() || null, pezzi: pz, nota: inNota.value.trim() || null };
+      const { data, error } = rientro
+        ? await sb.from('rientri_terzista').update(Object.assign(campi, { modificato_il: new Date().toISOString(),
+            modificato_da: (state.profile && state.profile.nome) || null })).eq('id', rientro.id).select()
+        : await sb.from('rientri_terzista').insert(Object.assign({ operazione_id: o.id, terzista_id: terzistaId }, campi)).select();
+      if (error) throw new Error(rientro && /modificato_/i.test(error.message || '')
+        ? 'non ancora attiva: manca lo SQL migrazione-modifica-rientri.sql' : error.message);
+      if (!data || !data.length) throw new Error('il database non l’ha ' + (rientro ? 'corretto' : 'registrato') + ' (non sei admin?)');
+      if (rientro) state.rientriTerzista = (state.rientriTerzista || []).map(z => z.id === rientro.id ? data[0] : z);
+      else (state.rientriTerzista = state.rientriTerzista || []).push(data[0]);
       v.chiudi();
-      toast('Rientro da ' + nomeAziendaDi(terzistaId) + ' registrato: ' + nfIT(pz) + ' pz', 'ok');
+      toast('Rientro da ' + nomeAziendaDi(terzistaId) + (rientro ? ' corretto: ' : ' registrato: ') + nfIT(pz) + ' pz', 'ok');
       if (typeof poi === 'function') poi();
     } catch (e) {
-      ok.disabled = false; ok.textContent = 'Registra';
-      toast('Rientro non registrato: ' + (e.message || e), 'err', 9000);
+      ok.disabled = false; ok.textContent = testoOk;
+      toast((rientro ? 'Rientro non corretto: ' : 'Rientro non registrato: ') + (e.message || e), 'err', 9000);
     }
   };
   v.piede.append(msg, el('button', { class:'btng', onclick: v.chiudi }, 'Annulla'), ok);
@@ -10812,6 +10838,7 @@ function sezioneCicloProduttivo(o, art, poi, opts) {
       docRientri.forEach(r => docs.append(rigaDoc('📥',
         'DDT di rientro' + (r.ddt_numero ? ' n. ' + r.ddt_numero : '') + ' del ' + fmtIT(String(r.data || '').slice(0, 10)),
         nfIT(r.pezzi) + ' pz' + (r.nota ? ' · ' + r.nota : ''),
+        eAdminOra() ? bt('✎', () => apriRientroTerzista(o, r.terzista_id, poi, r), 'Correggi data, DDT, pezzi o nota di questo rientro') : null,
         eAdminOra() ? bt('🗑', () => eliminaRientroTerzista(r, poi), 'Elimina questo rientro (registrato per errore)') : null)));
       card.append(docs);
     }
