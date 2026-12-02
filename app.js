@@ -6020,7 +6020,17 @@ function veloTerzista(titolo, larghezza) {
     el('button', { class:'mclose', onclick: chiudi }, '✕')), corpo, piede);
   bg.append(finestra);
   $('#modal-root').append(bg);
-  return { corpo, piede, chiudi };
+  const h2 = finestra.querySelector('.mhd h2');
+  return { corpo, piede, chiudi, finestra, titolo: (t) => { h2.textContent = t; } };
+}
+// La STESSA finestra riusata (2 dic, documento intero: «🔓 Sblocca» trasforma la vista in
+// modifica senza aprirne un'altra). Senza `v0` ne apre una nuova come prima.
+function veloRiusa(v0, titolo, larghezza) {
+  if (!v0) return veloTerzista(titolo, larghezza);
+  v0.corpo.replaceChildren(); v0.piede.replaceChildren();
+  v0.titolo(titolo);
+  if (larghezza) v0.finestra.style.maxWidth = larghezza + 'px';
+  return v0;
 }
 
 // ── 1. LA RICHIESTA ──────────────────────────────────────────────────
@@ -8979,11 +8989,7 @@ function documentiRegistro() {
       out.push({ tipo: 'ddt_ricevuto', data: giorno(d.m.documento_data || d.m.data),
         numero: (d.m.documento_tipo || 'DDT') + ' ' + d.m.documento_numero, azienda: d.m.mittente || '—',
         rif: commesse.join(', '), contenuto: d.righe + (d.righe === 1 ? ' riga' : ' righe'),
-        azioni: [{ t: 'Righe', title: 'Apri le righe di questo DDT in Movimenti', fn: () => {
-          movFiltroTipo = ''; movFiltroMitt = ''; movFiltroOrd = ''; movCerca = '';
-          movFiltroDoc = d.k; movVista = 'righe'; movQuante = 400; selectTab('movimenti'); } }]
-          .concat(eAdminOra() && d.m.documento_tipo === 'DDT' && d.m.azienda_id
-            ? [{ t: '✎ Modifica', title: 'Correggi numero, data o quantità di questo DDT', fn: () => apriModificaDdt(d.k) }] : []) });
+        apri: () => apriDocumento(() => docDdtRicevuto(d.k)) });
     });
   } else nonLetti.push('DDT ricevuti');
   // 1b. DDT in uscita (25 nov; i resi del 24 nov sono la causale «Reso»): le uscite
@@ -8999,10 +9005,7 @@ function documentiRegistro() {
       numero: 'DDT ' + d.m.documento_numero, azienda: d.m.mittente || nomeAziendaDi(d.m.azienda_id) || '—',
       rif: causaleUscita(d.m) + (notaUscita(d.m) ? ' · ' + notaUscita(d.m) : ''),
       contenuto: d.righe + (d.righe === 1 ? ' riga' : ' righe') + ' · ' + nfIT(d.pezzi) + ' pz',
-      azioni: [{ t: '🖨 DDT', title: 'Apri e stampa il DDT (fac simile)', fn: () => apriDdtReso(resoDaMovimenti(d.k)) },
-        { t: 'Righe', title: 'Apri le righe di questo DDT in Movimenti', fn: () => {
-        movFiltroTipo = ''; movFiltroMitt = ''; movFiltroOrd = ''; movCerca = '';
-        movFiltroDoc = d.k; movVista = 'righe'; movQuante = 400; selectTab('movimenti'); } }] }));
+      apri: () => apriDocumento(() => docDdtUscita(d.k)) }));
   }
   // 1c. DDT al cliente (28 nov): le SPEDIZIONI delle commesse raggruppate per numero di
   // bolla, anno e cliente. Una bolla porta piu' commesse (dal «＋ DDT in uscita» dagli
@@ -9021,9 +9024,7 @@ function documentiRegistro() {
       azienda: d.o ? (nomeAziendaDi(d.o.cliente_id) || '—') : '—',
       rif: (d.s.causale ? d.s.causale + ' · ' : '') + d.ops.map(o => (o.numero_ordine || '') + '/' + (o.pos || '')).join(', '),
       contenuto: d.ops.length + (d.ops.length === 1 ? ' commessa' : ' commesse') + ' · ' + nfIT(d.pezzi) + ' pz',
-      azioni: [{ t: '🖨 DDT', title: 'Apri e stampa il DDT', fn: () => apriStampaDdtCliente(d.sped) },
-        { t: 'Righe', title: 'Il contenuto di questo DDT: commesse, pezzi e note di riga', fn: () => apriDdtCliente(d.sped) }]
-        .concat(eAdminOra() ? [{ t: '✎ Modifica', title: 'Correggi i pezzi, togli o aggiungi righe d\'ordine a questo DDT', fn: () => apriModificaDdtCliente(d.sped) }] : []) }));
+      apri: () => apriDdtCliente(d.sped) }));
   } else nonLetti.push('DDT al cliente');
   // 2. DDT di rientro: il documento e' del terzista, qui c'e' la traccia.
   if (Array.isArray(state.rientriTerzista)) {
@@ -9031,9 +9032,7 @@ function documentiRegistro() {
       const o = opDi(r.operazione_id);
       out.push({ tipo: 'ddt_rientro', data: giorno(r.data), numero: r.ddt_numero ? 'DDT ' + r.ddt_numero : 'DDT senza numero',
         azienda: nomeAziendaDi(r.terzista_id), rif: o ? etiOpTerzista(o) : '', contenuto: nfIT(r.pezzi) + ' pz' + (r.nota ? ' · ' + r.nota : ''),
-        azioni: o ? [{ t: 'Commessa', title: 'Apri la commessa (Ciclo produttivo)', fn: () => openOperazioneModal(o, { scheda: 'mat' }) }]
-          .concat(eAdminOra() ? [{ t: '✎ Modifica', title: 'Correggi data, DDT del terzista, pezzi o nota di questo rientro',
-            fn: () => apriRientroTerzista(o, r.terzista_id, () => renderTab(state.currentTab), r) }] : []) : [] });
+        apri: () => apriDocumento(() => docRientro(r.id)) });
     });
   } else if (state.rientriTerzista === null) nonLetti.push('DDT di rientro');
   // 3. DDT fac simile ai terzisti (il reparto no: non e' un documento che esce).
@@ -9043,11 +9042,208 @@ function documentiRegistro() {
       out.push({ tipo: 'ddt_fs', data: giorno(x.inviato_il), numero: 'DDT ' + (numeroDdtFacSimile(x) || '—'),
         azienda: nomeAziendaDi(x.terzista_id), rif: commesseDiRichiesta(x).map(etiOpTerzista).join(', '),
         contenuto: n + (n === 1 ? ' riga' : ' righe'), facSimile: true,
-        azioni: [{ t: '🖨 DDT', title: 'Apri e stampa il DDT fac simile', fn: () => apriDdtTerzista(x) }] });
+        apri: () => apriDocumento(() => docDdtTerzista(x.id)) });
     });
   } else nonLetti.push('DDT ai terzisti');
   out.sort((a, b) => String(b.data).localeCompare(String(a.data)) || String(b.numero).localeCompare(String(a.numero), 'it', { numeric: true }));
   return { lista: out, nonLetti };
+}
+// ═══ IL DOCUMENTO INTERO (2 dic, Nico: "stessa cosa fatta per la testata ordini la vorrei
+// fare per i documenti entrata e uscita [...] un tasto unico per aprirli che mi porti ad una
+// schermata con l'intera testata e informazioni, dove magari sbloccandola possa andare a fare
+// le varie modifiche, senza avere fino a 3 pulsanti (DDT, righe e modifica)"). ═══
+// Una finestra per ogni tipo di documento: testata (come l'ordine intero), testata del
+// trasporto salvata (`ddt_testate`, per i DDT che escono), righe in sola lettura. Piede:
+// Chiudi · altri collegamenti · 🖨 Stampa DDT · 🔒 Sblocca per modificare (admin, dove la
+// modifica esiste). Sbloccare trasforma la STESSA finestra nella modifica di sempre
+// (`apriModificaDdt`, `apriModificaDdtCliente`, `apriRientroTerzista` con `v0`); «🔒 Annulla»
+// torna alla vista bloccata. `crea()` rilegge lo stato a ogni disegno: dopo il salvataggio
+// la vista mostra i dati nuovi. Ogni `docXxx` ritorna la descrizione o null se non c'e' piu'.
+function apriDocumento(crea, v0) {
+  const cfg = crea();
+  if (!cfg) { if (v0) v0.chiudi(); return toast('Documento non trovato: premi ⟳ Aggiorna', 'err'); }
+  const v = veloRiusa(v0, cfg.titolo, 1080);
+  v.annulla = null;
+  const ent = cfg.verso === 'entrata';
+  const voce = (et, val) => el('div', {}, el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' }, et),
+    el('div', { style:'font-size:13px;font-weight:600;margin-top:2px;overflow-wrap:anywhere;' }, val == null || val === '' ? '—' : val));
+  const riquadro = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;padding:10px 12px;'
+    + 'background:var(--sur2);border:1px solid var(--brd);border-radius:6px;margin-bottom:12px;';
+  v.corpo.append(
+    el('div', { style:'display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;' },
+      el('span', { class:'badge ' + (ent ? 'bok' : 'bor') }, ent ? '↓ entrata' : '↑ uscita'),
+      el('span', { style:'font-weight:700;' }, cfg.tipo),
+      cfg.facSimile ? el('span', { class:'sub', style:'font-size:11px;' }, 'fac simile') : '',
+      el('span', { class:'sub', style:'margin-left:auto;font-size:11px;' },
+        cfg.modifica && eAdminOra() ? '🔒 Bloccato: «Sblocca per modificare» per correggerlo' : '🔒 Sola lettura')),
+    el('div', { style: riquadro }, ...cfg.voci.map(([et, val]) => voce(et, val))));
+  if (cfg.nota) v.corpo.append(el('div', { class:'sub', style:'font-size:12px;margin:-4px 0 12px;' }, cfg.nota));
+  // La testata del trasporto (causale, colli, pesi, vettore…), quella salvata per la stampa.
+  if (cfg.chiaveTestata) {
+    const box = el('div', { style:'margin-bottom:12px;' },
+      el('div', { class:'sub', style:'font-size:11px;' }, 'Testata del trasporto: lettura…'));
+    v.corpo.append(box);
+    leggiTestataDdt(cfg.chiaveTestata).then(db => {
+      let t = db.testata;
+      if (!t) { try { t = JSON.parse(localStorage.getItem(cfg.chiaveTestata) || 'null'); } catch (e) { t = null; } }
+      const tit = el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;' },
+        'Testata del trasporto');
+      if (!t || !Object.keys(t).length) {
+        box.replaceChildren(tit, el('div', { class:'sub', style:'font-size:12px;' },
+          'Non ancora compilata: si compila e si salva da «🖨 Stampa DDT».'));
+        return;
+      }
+      const ind = (x) => x ? [x.nome, x.via, [x.cap, x.citta, x.provincia ? '(' + x.provincia + ')' : ''].filter(Boolean).join(' ')].filter(Boolean).join(', ') : '';
+      const ini = t.inizio ? new Date(t.inizio) : null;
+      const kg = (x) => x ? x + ' kg' : '';
+      box.replaceChildren(tit,
+        el('div', { style: riquadro.replace('margin-bottom:12px;', 'margin-bottom:4px;') },
+          voce('Causale', t.causale), voce('Aspetto dei beni', t.aspetto), voce('N. colli', t.colli),
+          voce('Peso netto', kg(t.pesoNetto)), voce('Peso lordo', kg(t.peso)), voce('Resa', t.porto),
+          voce('Trasporto a cura del', t.cura), voce('Vettore', t.vettore),
+          voce('Inizio trasporto', ini && !isNaN(ini) ? ini.toLocaleString('it-IT', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' }) : ''),
+          voce('Destinatario', t.destinatario ? ind(t.destinatario) : 'dall’anagrafica: si fissa al Salva'),
+          t.luogo ? voce('Luogo di destinazione', ind(t.luogo)) : '',
+          t.annotazioni ? voce('Annotazioni', t.annotazioni) : ''),
+        el('div', { class:'sub', style:'font-size:11px;' }, db.da
+          ? '💾 Salvata da ' + db.da + (db.il ? ' · ' + new Date(db.il).toLocaleString('it-IT', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' }) : '')
+          : 'Salvata solo in questo browser'));
+    });
+  }
+  // Le righe, in sola lettura.
+  const tbl = el('table', { class:'rt' });
+  tbl.append(el('thead', {}, el('tr', {}, ...cfg.colonne.map(c => el('th', { class: c.dx ? 'tr' : '' }, c.t)))));
+  const tb = el('tbody');
+  cfg.righe.forEach(r => tb.append(el('tr', { style: r.stile || '' }, ...r.celle.map((x, i) =>
+    el('td', { class: cfg.colonne[i].dx ? 'tr mono' : (cfg.colonne[i].mono ? 'mono' : ''),
+      style:'font-size:12px;vertical-align:top;' + (cfg.colonne[i].dx ? 'white-space:nowrap;font-weight:700;' : '') }, x == null || x === '' ? '—' : x)))));
+  if (!cfg.righe.length) tb.append(el('tr', {}, el('td', { colspan: String(cfg.colonne.length), class:'sub' }, 'Nessuna riga.')));
+  tbl.append(tb);
+  v.corpo.append(el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;' },
+    'Righe · ' + cfg.righe.length), el('div', { style:'overflow-x:auto;' }, tbl));
+  // Piede
+  v.piede.append(el('button', { class:'btng', style:'margin-right:auto;', onclick: v.chiudi }, 'Chiudi'),
+    ...(cfg.extra || []).map(b => el('button', { class:'btng', title: b.title || '', onclick: () => { v.chiudi(); b.fn(); } }, b.t)),
+    cfg.stampa ? el('button', { class:'btng', title:'Testata del trasporto e stampa (fac simile)', onclick: cfg.stampa }, '🖨 Stampa DDT') : '',
+    cfg.modifica && eAdminOra() ? el('button', { class:'btnp', title: cfg.titoloModifica || 'Correggi il documento',
+      onclick: () => { v.annulla = () => apriDocumento(crea, v); cfg.modifica(v); } }, '🔓 Sblocca per modificare') : '');
+}
+// Movimenti filtrati su un documento (la vecchia «Righe»), da un bottone del documento.
+function apriMovimentiDocumento(k) {
+  movFiltroTipo = ''; movFiltroMitt = ''; movFiltroOrd = ''; movCerca = '';
+  movFiltroDoc = k; movVista = 'righe'; movQuante = 400; selectTab('movimenti');
+}
+const docDove = (m) => (m.presso_id ? (eReparto(m.presso_id) ? NOME_REPARTO : nomeAziendaDi(m.presso_id)) : 'sede')
+  + (m.operazione_id ? ' · ' + etiOpTerzista((state.operazioni || []).find(o => o.id === m.operazione_id)) : '');
+function docDdtRicevuto(k) {
+  const mm = (state.movimenti || []).filter(m => m.tipo === 'carico' && m.documento_tipo !== 'PRODUZIONE' && movChiaveDoc(m) === k)
+    .sort((a, b) => String(a.documento_pos || '').localeCompare(String(b.documento_pos || ''), 'it', { numeric: true }));
+  if (!mm.length) return null;
+  const m0 = mm[0];
+  const ordini = [...new Set(mm.map(m => m.ordine_rif).filter(Boolean))];
+  const fuori = mm.filter(m => m.fuori_giacenza).length;
+  const nome = m0.mittente || nomeAziendaDi(m0.azienda_id) || '—';
+  return { titolo: (m0.documento_tipo || 'DDT') + ' ' + m0.documento_numero + ' · ' + nome, verso: 'entrata', tipo: 'DDT ricevuto',
+    voci: [['Mittente', nome], ['Numero', el('span', { class:'mono' }, m0.documento_numero)],
+      ['Data DDT', fmtIT(String(m0.documento_data || m0.data || '').slice(0, 10))],
+      ['Ordini', ordini.join(', ')], ['Righe', String(mm.length)],
+      ['In giacenza', fuori ? (mm.length - fuori) + ' righe · ' + fuori + ' solo registro' : 'tutte']],
+    colonne: [{ t:'Pos' }, { t:'Codice', mono:1 }, { t:'Descrizione' }, { t:'Ordine', mono:1 }, { t:'Q.tà', dx:1 }, { t:'UM' }, { t:'Nota' }],
+    righe: mm.map(m => ({ celle: [m.documento_pos, m.codice, m.descrizione, m.ordine_rif, nfIT(m.qta), m.um,
+      [m.fuori_giacenza ? 'solo registro' : '', m.note].filter(Boolean).join(' · ')] })),
+    extra: [{ t:'Movimenti →', title:'Le righe di questo DDT in Movimenti', fn: () => apriMovimentiDocumento(k) }],
+    modifica: m0.documento_tipo === 'DDT' && m0.azienda_id ? (v) => apriModificaDdt(k, v) : null,
+    titoloModifica: 'Correggi numero, data o quantità' };
+}
+function docDdtUscita(k) {
+  const doc = resoDaMovimenti(k);
+  if (!doc) return null;
+  const mm = (state.movimenti || []).filter(m => (m.documento_tipo === 'RESO' || m.documento_tipo === 'USCITA') && movChiaveDoc(m) === k)
+    .sort((a, b) => String(a.documento_pos || '').localeCompare(String(b.documento_pos || ''), 'it', { numeric: true }));
+  const pezzi = mm.reduce((t, m) => t + Math.abs(Number(m.qta) || 0), 0);
+  return { titolo: 'DDT ' + doc.numero + ' · ' + doc.nome, verso: 'uscita', tipo: mm[0].documento_tipo === 'RESO' ? 'Reso al cliente' : 'DDT in uscita',
+    voci: [['Destinatario', doc.nome], ['Numero', el('span', { class:'mono' }, doc.numero)], ['Data DDT', fmtIT(doc.data)],
+      ['Causale', doc.causale], ['Nota', doc.nota], ['Righe', mm.length + ' · ' + nfIT(pezzi) + ' pz']],
+    chiaveTestata: 'ddt-reso-' + k,
+    colonne: [{ t:'Pos' }, { t:'Codice', mono:1 }, { t:'Descrizione' }, { t:'Da dove' }, { t:'Q.tà', dx:1 }, { t:'UM' }],
+    righe: mm.map(m => ({ celle: [m.documento_pos, m.codice, m.descrizione, docDove(m), nfIT(Math.abs(Number(m.qta) || 0)), m.um] })),
+    extra: [{ t:'Movimenti →', title:'Le righe di questo DDT in Movimenti', fn: () => apriMovimentiDocumento(k) }],
+    stampa: () => apriDdtReso(resoDaMovimenti(k)),
+    nota: 'Le righe non si correggono dal gestionale: un errore si sistema con una rettifica.' };
+}
+function docDdtCliente(chiave) {
+  const speds = (state.spedizioni || []).filter(s => s && s.ddt && Number(s.quantita) > 0 && chiaveDdtCliente(s) === chiave)
+    .sort((a, b) => {
+      const oa = (state.operazioni || []).find(o => o.id === a.operazione_id) || {}, ob = (state.operazioni || []).find(o => o.id === b.operazione_id) || {};
+      return String(oa.numero_ordine || '').localeCompare(String(ob.numero_ordine || ''), 'it', { numeric: true })
+        || String(oa.pos || '').localeCompare(String(ob.pos || ''), 'it', { numeric: true });
+    });
+  if (!speds.length) return null;
+  const s0 = speds[0];
+  const opDi = (id) => (state.operazioni || []).find(o => o.id === id) || {};
+  const op0 = opDi(s0.operazione_id);
+  const numero = String(s0.ddt).trim();
+  const pezzi = speds.reduce((t, s) => t + (Number(s.quantita) || 0), 0);
+  const ordini = [...new Set(speds.map(s => opDi(s.operazione_id).numero_ordine).filter(Boolean))];
+  return { titolo: 'DDT ' + numero + ' · ' + (nomeAziendaDi(op0.cliente_id) || ''), verso: 'uscita', tipo: 'DDT al cliente',
+    voci: [['Cliente', nomeAziendaDi(op0.cliente_id)], ['Numero', el('span', { class:'mono' }, numero)], ['Data DDT', fmtIT(s0.data)],
+      ['Causale', s0.causale || ''], ['Ordini', ordini.join(', ')], ['Righe', speds.length + ' · ' + nfIT(pezzi) + ' pz']],
+    chiaveTestata: 'ddt-cliente-' + String(s0.data || '').slice(0, 4) + '-' + numero + '-' + (op0.cliente_id || ''),
+    colonne: [{ t:'Ordine / pos', mono:1 }, { t:'Rif. cliente', mono:1 }, { t:'Articolo' }, { t:'Note di riga' }, { t:'Pezzi', dx:1 }],
+    righe: speds.map(s => {
+      const o = opDi(s.operazione_id);
+      const a = (state.articoli || []).find(x => x.id === o.articolo_id) || {};
+      const matr = Array.isArray(s.matricole) ? s.matricole : [];
+      return { celle: [
+        o.id ? el('a', { href:'#', title:'Apri la commessa', onclick: (e) => { e.preventDefault(); if (window.__confermaChiudi) window.__confermaChiudi(); openOperazioneModal(o, { scheda: 'mat' }); } },
+          (o.numero_ordine || '') + '/' + (o.pos || '')) : '—',
+        o.riferimento_cliente,
+        el('div', {}, el('span', { class:'mono', style:'font-weight:700;' }, a.codice || '—'), a.descrizione ? ' ' + a.descrizione : ''),
+        matr.length || s.note ? el('div', {},
+          matr.length ? el('div', { style:'font-size:11px;' + (notaInColonne(matr) ? 'column-width:110px;column-gap:12px;' : '') },
+            ...matr.map(m => el('div', { style:'white-space:pre-wrap;' }, m))) : '',
+          s.note ? el('div', { class:'sub', style:'font-size:11px;' }, s.note) : '') : '',
+        nfIT(s.quantita)] };
+    }),
+    stampa: () => apriStampaDdtCliente(speds),
+    modifica: (v) => apriModificaDdtCliente(speds, v),
+    titoloModifica: 'Correggi i pezzi, togli o aggiungi righe d’ordine, note di riga' };
+}
+function docRientro(id) {
+  const r = (state.rientriTerzista || []).find(z => z.id === id);
+  if (!r) return null;
+  const o = (state.operazioni || []).find(x => x.id === r.operazione_id);
+  const a = o ? (state.articoli || []).find(x => x.id === o.articolo_id) || {} : {};
+  const giorno = (t) => t ? fmtIT(String(t).slice(0, 10)) : '';
+  return { titolo: 'Rientro da ' + nomeAziendaDi(r.terzista_id) + (r.ddt_numero ? ' · DDT ' + r.ddt_numero : ''), verso: 'entrata', tipo: 'DDT di rientro',
+    voci: [['Terzista', nomeAziendaDi(r.terzista_id)], ['DDT del terzista', r.ddt_numero ? el('span', { class:'mono' }, r.ddt_numero) : 'senza numero'],
+      ['Data', giorno(r.data)], ['Commessa', o ? etiOpTerzista(o) : ''], ['Pezzi', nfIT(r.pezzi)],
+      ['Registrato il', giorno(r.creato_il)],
+      ...(r.modificato_il ? [['Ultima correzione', (r.modificato_da || '—') + ' · ' + giorno(r.modificato_il)]] : [])],
+    colonne: [{ t:'Commessa', mono:1 }, { t:'Prodotto' }, { t:'Nota' }, { t:'Pezzi', dx:1 }],
+    righe: [{ celle: [o ? etiOpTerzista(o) : '—', a.codice ? el('span', {}, el('span', { class:'mono', style:'font-weight:700;' }, a.codice), a.descrizione ? ' ' + a.descrizione : '') : '',
+      r.nota, nfIT(r.pezzi)] }],
+    extra: o ? [{ t:'Commessa ↗', title:'Apri la commessa (Ciclo produttivo)', fn: () => openOperazioneModal(o, { scheda: 'mat' }) }] : [],
+    modifica: o ? (v) => apriRientroTerzista(o, r.terzista_id, () => {
+      if (state.currentTab) renderTab(state.currentTab);
+      apriDocumento(() => docRientro(id), v);
+    }, r, v) : null,
+    titoloModifica: 'Correggi data, DDT del terzista, pezzi o nota' };
+}
+function docDdtTerzista(id) {
+  const x = (state.inviiTerzista || []).find(z => z.id === id);
+  if (!x) return null;
+  const num = numeroDdtFacSimile(x) || '—';
+  const righe = righeDdtTerzista(x);
+  return { titolo: 'DDT ' + num + ' · ' + nomeAziendaDi(x.terzista_id), verso: 'uscita', tipo: 'DDT al terzista', facSimile: true,
+    voci: [['Terzista', nomeAziendaDi(x.terzista_id)], ['Numero', el('span', { class:'mono' }, num)],
+      ['Data', x.inviato_il ? fmtIT(String(x.inviato_il).slice(0, 10)) : ''],
+      ['Commesse', commesseDiRichiesta(x).map(etiOpTerzista).join(', ')], ['Righe', String(righe.length)], ['Nota', x.nota || '']],
+    chiaveTestata: 'ddt-testata-' + x.id,
+    colonne: [{ t:'Codice', mono:1 }, { t:'Descrizione' }, { t:'Q.tà', dx:1 }, { t:'UM' }],
+    righe: righe.map(r => ({ celle: [r.codice, r.descrizione, nfIT(r.qta), r.um] })),
+    stampa: () => apriDdtTerzista(x),
+    nota: 'Le righe sono quelle confermate alla spedizione («✓ Spedita»): non si correggono.' };
 }
 // STAMPA DEL DDT AL CLIENTE (29 nov, Nico: "anche i PDF sono assolutamente obbligatori").
 // Sulla carta comune (`stampaCartaCablotec`), come il DDT di Alnus (BO 898): righe raggruppate
@@ -9119,55 +9315,23 @@ function stampaDdtCliente(speds, t) {
       + nfIT(speds.reduce((x, s) => x + (Number(s.quantita) || 0), 0)) + ' pz',
   });
 }
-// IL CONTENUTO DI UN DDT AL CLIENTE (29 nov, Nico: "non riesco a vedere il contenuto di
-// alcuni DDT in uscita, come questo di JMA"): le spedizioni di quella bolla, una riga per
-// commessa con riferimento, articolo, pezzi e matricole; clic sulla commessa = la apre.
-// Solo vista: la stampa del DDT al cliente non c'e' ancora.
-// Le spedizioni della stessa bolla di `s` (stessa chiave del registro Documenti: numero,
-// anno, cliente). Serve al riquadro Spedizione della commessa per aprire il DDT intero.
+// IL CONTENUTO DI UN DDT AL CLIENTE (29 nov; dal 2 dic e' il DOCUMENTO INTERO, `docDdtCliente`:
+// testata, testata del trasporto, righe, stampa e «Sblocca per modificare» in una finestra).
+// La chiave della bolla: numero, anno, cliente (la stessa del registro Documenti).
+function chiaveDdtCliente(x) {
+  const cli = ((state.operazioni || []).find(o => o.id === x.operazione_id) || {}).cliente_id || '';
+  return String(x.ddt || '').trim() + '|' + String(x.data || '').slice(0, 4) + '|' + cli;
+}
+// Le spedizioni della stessa bolla di `s`. Serve al riquadro Spedizione della commessa.
 function spedizioniStessoDdt(s) {
   if (!s || !s.ddt || !Array.isArray(state.spedizioni)) return s ? [s] : [];
-  const cli = (x) => ((state.operazioni || []).find(o => o.id === x.operazione_id) || {}).cliente_id || '';
-  const k = (x) => String(x.ddt || '').trim() + '|' + String(x.data || '').slice(0, 4) + '|' + cli(x);
-  const ks = k(s);
-  return state.spedizioni.filter(x => x && x.ddt && Number(x.quantita) > 0 && k(x) === ks);
+  const ks = chiaveDdtCliente(s);
+  return state.spedizioni.filter(x => x && x.ddt && Number(x.quantita) > 0 && chiaveDdtCliente(x) === ks);
 }
 function apriDdtCliente(speds) {
-  speds = (speds || []).slice().sort((a, b) => {
-    const oa = (state.operazioni || []).find(o => o.id === a.operazione_id) || {}, ob = (state.operazioni || []).find(o => o.id === b.operazione_id) || {};
-    return String(oa.numero_ordine || '').localeCompare(String(ob.numero_ordine || ''), 'it', { numeric: true })
-      || String(oa.pos || '').localeCompare(String(ob.pos || ''), 'it', { numeric: true });
-  });
-  if (!speds.length) return;
-  const s0 = speds[0];
-  const op0 = (state.operazioni || []).find(o => o.id === s0.operazione_id) || {};
-  const v = veloTerzista('DDT ' + String(s0.ddt).trim() + ' · ' + (nomeAziendaDi(op0.cliente_id) || ''), 900);
-  const pezzi = speds.reduce((t, s) => t + (Number(s.quantita) || 0), 0);
-  v.corpo.append(el('div', { class:'sub', style:'font-size:12px;margin-bottom:10px;' },
-    'Data ' + fmtIT(s0.data) + (s0.causale ? ' · ' + s0.causale : '') + ' · ' + speds.length + (speds.length === 1 ? ' riga' : ' righe')
-    + ' · ' + nfIT(pezzi) + ' pz'));
-  const COLD = 'display:grid;grid-template-columns:170px 150px minmax(0,1fr) 60px;gap:10px;align-items:start;';
-  const et = (t, dx) => el('span', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' + (dx ? 'text-align:right;' : '') }, t);
-  v.corpo.append(el('div', { style: COLD + 'padding-bottom:4px;border-bottom:1px solid var(--brd);' },
-    et('Ordine / pos'), et('Rif. cliente'), et('Articolo'), et('Pezzi', 1)));
-  speds.forEach(s => {
-    const o = (state.operazioni || []).find(x => x.id === s.operazione_id) || {};
-    const a = (state.articoli || []).find(x => x.id === o.articolo_id) || {};
-    const matr = Array.isArray(s.matricole) ? s.matricole : [];
-    v.corpo.append(el('div', { style: COLD + 'padding:6px 0;border-bottom:1px solid var(--brd);font-size:12px;' },
-      o.id ? el('a', { href:'#', class:'mono', title:'Apri la commessa',
-        onclick: (e) => { e.preventDefault(); v.chiudi(); openOperazioneModal(o, { scheda: 'mat' }); } }, (o.numero_ordine || '') + '/' + (o.pos || ''))
-        : el('span', { class:'mono' }, '—'),
-      el('span', { class:'mono' }, o.riferimento_cliente || '—'),
-      el('div', {}, el('span', { class:'mono', style:'font-weight:700;' }, a.codice || '—'), a.descrizione ? ' ' + a.descrizione : '',
-        matr.length ? el('div', { style:'margin-top:4px;font-size:11px;' + (notaInColonne(matr) ? 'column-width:110px;column-gap:12px;' : '') },
-          ...matr.map(m => el('div', { style:'white-space:pre-wrap;' }, m))) : '',
-        s.note ? el('div', { class:'sub', style:'font-size:11px;margin-top:2px;' }, s.note) : ''),
-      el('span', { class:'mono', style:'text-align:right;font-weight:700;' }, nfIT(s.quantita))));
-  });
-  v.piede.append(el('button', { class:'btng', onclick: v.chiudi }, 'Chiudi'),
-    eAdminOra() ? el('button', { class:'btng', onclick: () => { v.chiudi(); apriModificaDdtCliente(speds); } }, '✎ Modifica') : '',
-    el('button', { class:'btnp', onclick: () => { v.chiudi(); apriStampaDdtCliente(speds); } }, '🖨 DDT'));
+  if (!speds || !speds.length) return;
+  const k = chiaveDdtCliente(speds[0]);
+  apriDocumento(() => docDdtCliente(k));
 }
 // ✎ MODIFICA DI UN DDT AL CLIENTE (30 nov, Nico: la spedizione non si fa piu' dalla commessa,
 // quindi le correzioni di una bolla si fanno dalla bolla). Una riga per commessa del cliente:
@@ -9175,7 +9339,7 @@ function apriDdtCliente(speds) {
 // corretta, vuota o 0 = riga tolta, scritti su una commessa nuova = riga aggiunta. Stesse regole
 // della creazione (`righeOrdiniDaSpedire` / `controllaRigaDdtOrdine`) contando i pezzi di QUESTA
 // bolla come non ancora spediti. Scrive SOLO `ddt_cliente_modifica` (tutto o niente).
-function apriModificaDdtCliente(speds) {
+function apriModificaDdtCliente(speds, v0) {
   if (!speds || !speds.length) return;
   const s0 = speds[0];
   const op0 = (state.operazioni || []).find(o => o.id === s0.operazione_id) || {};
@@ -9187,7 +9351,7 @@ function apriModificaDdtCliente(speds) {
   const righe = righeOrdiniDaSpedire(ops, cli, quantitaConsegnata, (id) => quantitaSpedita(id) - (qui.get(id) || 0),
     disponibiliRivenditaFn((id) => qui.get(id) || 0))
     .sort((a, b) => (qui.has(b.op.id) ? 1 : 0) - (qui.has(a.op.id) ? 1 : 0));
-  const v = veloTerzista('✎ Modifica DDT ' + numero + ' · ' + (nomeAziendaDi(cli) || ''), 900);
+  const v = veloRiusa(v0, '🔓 Modifica DDT ' + numero + ' · ' + (nomeAziendaDi(cli) || ''), 1000);
   v.corpo.append(el('div', { class:'sub', style:'font-size:12px;margin-bottom:10px;' },
     'Data ' + fmtIT(s0.data) + (s0.causale ? ' · ' + s0.causale : '') + '. Correggi i pezzi, svuota una riga per toglierla, '
     + 'scrivi i pezzi su un\'altra commessa per aggiungerla. «＋ note» / «✎ note» per scrivere o correggere le note di riga (matricole). Data e causale restano quelle del DDT.'));
@@ -9274,7 +9438,7 @@ function apriModificaDdtCliente(speds) {
       && Number(s.quantita) > 0 && ((state.operazioni || []).find(o => o.id === s.operazione_id) || {}).cliente_id === cli);
     if (nuove.length) apriDdtCliente(nuove);
   };
-  v.piede.append(el('button', { class:'btng', onclick: v.chiudi }, 'Annulla'), ok);
+  v.piede.append(el('button', { class:'btng', onclick: () => (v.annulla || v.chiudi)() }, v.annulla ? '🔒 Annulla' : 'Annulla'), ok);
 }
 // ＋ DDT IN ENTRATA A MANO (19 nov, Nico: "DDT in entrata da inserire
 // manualmente"). Le righe diventano carichi come quelli dell'automazione,
@@ -9353,12 +9517,12 @@ function segnaObbligatorio(inp) {
 // modificare i DDT in caso di errore"). Numero e data del DDT, quantita' per riga
 // (0 = riga tolta). Scrive solo `mov_modifica_ddt` (strumenti/migrazione-modifica-ddt.sql,
 // admin, tutto o niente, traccia nella nota). Il residuo degli OF si ricalcola da solo.
-function apriModificaDdt(k) {
+function apriModificaDdt(k, v0) {
   const righe = (state.movimenti || []).filter(m => m.tipo === 'carico' && m.documento_tipo === 'DDT' && movChiaveDoc(m) === k)
     .sort((a, b) => String(a.documento_pos || '').localeCompare(String(b.documento_pos || ''), 'it', { numeric: true }));
   if (!righe.length) return toast('DDT non trovato fra i movimenti: premi ⟳ Aggiorna', 'err');
   const m0 = righe[0];
-  const v = veloTerzista('Modifica DDT ' + m0.documento_numero + ' · ' + (m0.mittente || nomeAziendaDi(m0.azienda_id)), 900);
+  const v = veloRiusa(v0, '🔓 Modifica DDT ' + m0.documento_numero + ' · ' + (m0.mittente || nomeAziendaDi(m0.azienda_id)), 1000);
   const dataDi = (m) => String(m.documento_data || m.data || '').slice(0, 10);
   const inNum = segnaObbligatorio(el('input', { type:'text', class:'mono', value: m0.documento_numero || '' }));
   const inData = el('input', { type:'date', value: dataDi(m0) });
@@ -9409,11 +9573,14 @@ function apriModificaDdt(k) {
         ? 'Non ancora attiva: manca lo SQL migrazione-modifica-ddt.sql' : error.message;
       msg.style.color = 'var(--red)'; return;
     }
-    v.chiudi(); toast('DDT ' + inNum.value.trim() + ' modificato', 'ok');
+    toast('DDT ' + inNum.value.trim() + ' modificato', 'ok');
     await caricaMovimenti();
     if (state.currentTab) renderTab(state.currentTab);
+    // Dal documento intero: si torna alla vista bloccata, col numero nuovo nella chiave.
+    if (v.annulla) { const p = k.split('|'); p[2] = inNum.value.trim(); apriDocumento(() => docDdtRicevuto(p.join('|')), v); }
+    else v.chiudi();
   };
-  v.piede.append(msg, el('button', { class:'btng', onclick: v.chiudi }, 'Annulla'), ok);
+  v.piede.append(msg, el('button', { class:'btng', onclick: () => (v.annulla || v.chiudi)() }, v.annulla ? '🔒 Annulla' : 'Annulla'), ok);
 }
 // CAMPO DI RICERCA DI UN CODICE (25 nov, Nico: "quando inserisco a mano i codici, potrei
 // avere anche li un riscontro mentre scrivo, la descrizione una volta selezionato, non
@@ -10459,7 +10626,8 @@ function renderDocumenti(root) {
   const tb = el('tbody');
   lista.forEach(d => {
     const ent = DOC_TIPI[d.tipo].verso === 'entrata';
-    tb.append(el('tr', {},
+    // UN TASTO SOLO (2 dic): la riga intera o «↗ Apri» aprono il documento intero.
+    tb.append(el('tr', { style:'cursor:pointer;', title:'Apri il documento', onclick: () => d.apri() },
       el('td', { class:'mono', style:'font-size:11px;white-space:nowrap;' }, d.data ? fmtIT(d.data) : '—'),
       el('td', {}, el('span', { class:'badge ' + (ent ? 'bok' : 'bor'), title: ent ? 'In entrata' : 'In uscita' }, ent ? '↓ entrata' : '↑ uscita')),
       el('td', { style:'font-size:12px;white-space:nowrap;' }, DOC_TIPI[d.tipo].txt,
@@ -10468,8 +10636,9 @@ function renderDocumenti(root) {
       el('td', { style:'font-size:12px;' }, d.azienda),
       el('td', { style:'max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;', class:'mono', title: d.rif }, d.rif || '—'),
       el('td', { style:'font-size:12px;white-space:nowrap;' }, d.contenuto),
-      el('td', { style:'white-space:nowrap;text-align:right;' }, ...d.azioni.map(a =>
-        el('button', { type:'button', class:'btnsm', style:'margin-left:4px;', title: a.title, onclick: a.fn }, a.t)))));
+      el('td', { style:'white-space:nowrap;text-align:right;' },
+        el('button', { type:'button', class:'btnsm', title:'Testata, righe, stampa e modifica',
+          onclick: (e) => { e.stopPropagation(); d.apri(); } }, '↗ Apri'))));
   });
   tbl.append(tb);
   root.append(el('div', { style:'overflow-x:auto;' }, tbl));
@@ -11112,11 +11281,11 @@ function rientriInsufficienti(o, prodottiDopo) {
 // sarebbe un altro rientro). Con un OF gestito qui i rientrati non scendono sotto i pezzi
 // gia' prodotti (la regola di `bloccoProduzioneDaRientri`, vista dall'altra parte).
 // Scrive `modificato_il`/`modificato_da` (strumenti/migrazione-modifica-rientri.sql).
-function apriRientroTerzista(o, terzistaId, poi, rientro) {
+function apriRientroTerzista(o, terzistaId, poi, rientro, v0) {
   const gia = rientriDiFase(o, terzistaId).filter(r => !rientro || r.id !== rientro.id)
     .reduce((a, r) => a + (Number(r.pezzi) || 0), 0);
   const tot = Number(o.quantita) || 0;
-  const v = veloTerzista((rientro ? '✎ Modifica rientro da ' : 'Rientro da ') + nomeAziendaDi(terzistaId) + ' · ' + etiOpTerzista(o), 560);
+  const v = veloRiusa(v0, (rientro ? '🔓 Modifica rientro da ' : 'Rientro da ') + nomeAziendaDi(terzistaId) + ' · ' + etiOpTerzista(o), v0 ? 1000 : 560);
   const campo = (et, inp) => el('div', { class:'field' }, el('label', {}, et), inp);
   const inData = el('input', { type:'date', value: rientro ? String(rientro.data || '').slice(0, 10) : toLocalISO(new Date()) });
   const inDdt = el('input', { type:'text', placeholder:'Numero sul DDT del terzista', value: rientro ? (rientro.ddt_numero || '') : '' });
@@ -11173,7 +11342,7 @@ function apriRientroTerzista(o, terzistaId, poi, rientro) {
       if (!data || !data.length) throw new Error('il database non l’ha ' + (rientro ? 'corretto' : 'registrato') + ' (non sei admin?)');
       if (rientro) state.rientriTerzista = (state.rientriTerzista || []).map(z => z.id === rientro.id ? data[0] : z);
       else (state.rientriTerzista = state.rientriTerzista || []).push(data[0]);
-      v.chiudi();
+      if (!v.annulla) v.chiudi();
       toast('Rientro da ' + nomeAziendaDi(terzistaId) + (rientro ? ' corretto: ' : ' registrato: ') + nfIT(pz) + ' pz', 'ok');
       // Il database ha appena spostato il materiale del semilavorato in WIP: si rileggono.
       await caricaMovimenti();
@@ -11183,7 +11352,7 @@ function apriRientroTerzista(o, terzistaId, poi, rientro) {
       toast((rientro ? 'Rientro non corretto: ' : 'Rientro non registrato: ') + (e.message || e), 'err', 9000);
     }
   };
-  v.piede.append(msg, el('button', { class:'btng', onclick: v.chiudi }, 'Annulla'), ok);
+  v.piede.append(msg, el('button', { class:'btng', onclick: () => (v.annulla || v.chiudi)() }, v.annulla ? '🔒 Annulla' : 'Annulla'), ok);
 }
 // LE COMMESSE DI UN TERZISTA DA CUI PUO' RIENTRARE QUALCOSA (1 dic): vive (non spedite
 // ne' annullate), con il loro ordine (OFS nostro o OF/OL di Alnus), ordinati, gia' rientrati
