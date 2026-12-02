@@ -4608,6 +4608,8 @@ async function caricaMovimenti() {
   // Dalla lettura piu' ricca alla piu' povera: ogni gradino e' una migrazione
   // (invio a terzista, poi richieste con `fuori_giacenza`).
   const gradini = [
+    // spedizione_id (2 dic): lo scarico di una spedizione porta al suo DDT al cliente.
+    { col: BASE + ',presso_id,operazione_id,invio_id,fuori_giacenza,causale,spedizione_id', presso: true, fuori: true },
     { col: BASE + ',presso_id,operazione_id,invio_id,fuori_giacenza,causale', presso: true, fuori: true },
     { col: BASE + ',presso_id,operazione_id,invio_id,fuori_giacenza', presso: true, fuori: true },
     { col: BASE + ',presso_id,operazione_id,invio_id', presso: true, fuori: false },
@@ -13760,6 +13762,31 @@ function avvisoCodiciSconosciuti(ridisegna) {
   return box;
 }
 
+// LO SCARICO DI UNA SPEDIZIONE PORTA AL SUO DDT (2 dic, Nico: "il movimento di scarico
+// prodotto dal DDT abbia il collegamento al DDT di riferimento"). Il movimento ha gia'
+// `spedizione_id` e il numero del DDT; qui diventa «DDT n» cliccabile (apre la bolla intera,
+// come in Documenti) e la colonna Mittente dice il cliente. Niente scritto a database: la
+// colonna `mittente` sui movimenti SPEDIZIONE farebbe scattare l'indice unico
+// documento+mittente+posizione alla prima correzione della stessa spedizione.
+function movSpedizioneDi(m) {
+  if (!m || m.documento_tipo !== 'SPEDIZIONE' || !m.spedizione_id || !Array.isArray(state.spedizioni)) return null;
+  return state.spedizioni.find(s => s.id === m.spedizione_id) || null;
+}
+function movControparte(m) {
+  if (m && m.mittente) return m.mittente;
+  if (m && m.documento_tipo === 'SPEDIZIONE' && m.operazione_id) {
+    const o = (state.operazioni || []).find(x => x.id === m.operazione_id);
+    return o ? nomeAziendaDi(o.cliente_id) : '';
+  }
+  return '';
+}
+function movLinkDdtCliente(m) {
+  const s = movSpedizioneDi(m);
+  return el('a', { href:'#', class:'mono', style:'font-size:11px;white-space:nowrap;color:var(--blu);',
+    title:'Apri il DDT al cliente ' + (s.ddt || '') + (s.causale ? ' · ' + s.causale : ''),
+    onclick: (e) => { e.preventDefault(); e.stopPropagation(); apriDdtCliente(spedizioniStessoDdt(s)); } },
+    'DDT ' + (s.ddt || m.documento_numero));
+}
 function renderMovimenti(root) {
   root.innerHTML = '';
   const nf = (n) => (n == null || n === '' || !Number.isFinite(Number(n)))
@@ -13901,11 +13928,12 @@ function renderMovimenti(root) {
               el('span', { class:'sub', style:'font-size:10px;', title:'Registrato ma fuori giacenza: '
                 + 'il gestionale non conta questo materiale (MAC, ACQ).' }, 'fuori giacenza'))
           : dove; } },
-    { k:'mittente', t:'Mittente', ord: m => String(m.mittente || '').toUpperCase(),
-      cella: m => el('span', { class:'sub', style:'display:block;font-size:11px;max-width:160px;overflow:hidden;'
-        + 'text-overflow:ellipsis;white-space:nowrap;', title: m.mittente || '' }, m.mittente || '—') },
+    { k:'mittente', t:'Mittente', ord: m => String(movControparte(m) || '').toUpperCase(),
+      cella: m => { const c = movControparte(m);
+        return el('span', { class:'sub', style:'display:block;font-size:11px;max-width:160px;overflow:hidden;'
+          + 'text-overflow:ellipsis;white-space:nowrap;', title: c || '' }, c || '—'); } },
     { k:'documento', t:'Documento', ord: m => String(m.documento_numero || ''),
-      cella: m => el('span', { class:'mono', style:'font-size:11px;white-space:nowrap;' },
+      cella: m => movSpedizioneDi(m) ? movLinkDdtCliente(m) : el('span', { class:'mono', style:'font-size:11px;white-space:nowrap;' },
         m.documento_numero ? (m.documento_tipo || 'DOC') + ' ' + m.documento_numero
           + (m.documento_pos ? ' · ' + m.documento_pos : '') : '—') },
     { k:'ordine', t:'Ordine', ord: m => String(m.ordine_rif || ''),
@@ -13933,7 +13961,7 @@ function renderMovimenti(root) {
     ...(nAper ? [el('option', { value:'apertura' }, 'Solo apertura')] : []));
   selFonte.value = movFonte;
   selFonte.onchange = () => { movFonte = selFonte.value; movQuante = 400; renderMovimenti(root); };
-  const selMitt = el('select', { style:'max-width:220px;' }, ...opzioni(tutti.map(m => m.mittente), 'Tutti i mittenti'));
+  const selMitt = el('select', { style:'max-width:220px;' }, ...opzioni(tutti.map(m => movControparte(m)), 'Tutti i mittenti'));
   selMitt.value = movFiltroMitt;
   const selOrd = el('select', {}, ...opzioni(tutti.map(m => m.ordine_rif), 'Tutti gli ordini'));
   selOrd.value = movFiltroOrd;
@@ -13944,12 +13972,12 @@ function renderMovimenti(root) {
   const filtrate = () => {
     let r = tutti.slice();
     if (movFiltroTipo) r = r.filter(m => m.tipo === movFiltroTipo);
-    if (movFiltroMitt) r = r.filter(m => m.mittente === movFiltroMitt);
+    if (movFiltroMitt) r = r.filter(m => movControparte(m) === movFiltroMitt);
     if (movFiltroOrd)  r = r.filter(m => String(m.ordine_rif || '') === movFiltroOrd);
     if (movFiltroDoc)  r = r.filter(m => movChiaveDoc(m) === movFiltroDoc);
     if (movCerca.trim()) {
       const q = movCerca.trim().toUpperCase();
-      r = r.filter(m => [m.codice, m.descrizione, m.documento_numero, m.mittente, m.ordine_rif, m.note]
+      r = r.filter(m => [m.codice, m.descrizione, m.documento_numero, movControparte(m), m.ordine_rif, m.note]
         .some(v => String(v == null ? '' : v).toUpperCase().includes(q)));
     }
     return r;
