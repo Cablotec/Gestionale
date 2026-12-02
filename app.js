@@ -1629,10 +1629,13 @@ const TAB_STRUCTURE = {
       // Nico). Sta attaccata a Materiali perché è la stessa catena: il
       // prodotto porta la distinta, la distinta genera la lista materiali
       // della commessa. In Gestione era fra le anagrafiche da configurare,
-      // ma la si apre mentre si lavora. ⚠ Resta `adminOnly`: spostare una
-      // scheda non è aprirla a tutti — l'id resta 'articoli' perché è la
+      // ma la si apre mentre si lavora. L'id resta 'articoli' perché è la
       // chiave di dispatch e della tabella.
-      { id: 'articoli',       label: 'Prodotti',       adminOnly: true },
+      // ⚠ Dal 2 dic e' «ARTICOLI», per tutti (Nico: "una scheda unica dove
+      // ricerco tutti i nostri articoli"): tutti i codici, Prodotti assorbita.
+      // La scheda PRODOTTO (distinta, prezzi) resta solo admin, dalla scheda
+      // del codice: vedi `renderArticoli`.
+      { id: 'articoli',      label: 'Articoli',       adminOnly: false },
       { id: 'prelievi',       label: 'Prelievi',       adminOnly: false },
       // Movimenti di magazzino (13 ott, Nico: per tutti). Accanto a Materiali
       // e Prelievi perche' e' la stessa catena: cosa serve, cosa e' entrato,
@@ -4174,120 +4177,179 @@ function pannelloMagazzinoProdotto(a) {
   disegna(); box.append(wrap);
   return box;
 }
-function renderArticoli(root) {
-  const isAdmin = state.profile?.ruolo === 'admin';
-  const search = (state.artSearch || '').toLowerCase();
-  const filter = state.artFilter || 'attivi';
-
-  let list = state.articoli;
-  if (filter === 'attivi')    list = list.filter(a => a.attivo);
-  else if (filter === 'disattivi') list = list.filter(a => !a.attivo);
-  if (search) {
-    list = list.filter(a =>
-      (a.codice||'').toLowerCase().includes(search) ||
-      (a.descrizione||'').toLowerCase().includes(search) ||
-      (a.categoria||'').toLowerCase().includes(search)
-    );
-  }
-  list = list.slice().sort((a,b) => (a.codice||'').localeCompare(b.codice||''));
-
-  const tot = state.articoli.length;
-  const attivi = state.articoli.filter(a => a.attivo).length;
-
-  root.innerHTML = '';
-  root.append(el('div', { class:'kpis' },
-    el('div', { class:'kpi' }, el('div', { class:'kl' }, 'Totale'), el('div', { class:'kv ka' }, String(tot))),
-    el('div', { class:'kpi' }, el('div', { class:'kl' }, 'Attivi'), el('div', { class:'kv kg' }, String(attivi))),
-    el('div', { class:'kpi' }, el('div', { class:'kl' }, 'Disattivati'), el('div', { class:'kv' }, String(tot - attivi))),
-  ));
-
-  const chips = el('div', { class:'chips' });
-  [
-    { id:'all',       label:'Tutti' },
-    { id:'attivi',    label:'Attivi' },
-    { id:'disattivi', label:'Disattivati' },
-  ].forEach(opt => {
-    chips.append(el('div', {
-      class: 'chip' + (filter === opt.id ? ' act' : ''),
-      onclick: () => { state.artFilter = opt.id; ricordaFiltroChip('artFilter', opt.id); renderTab('articoli'); }
-    }, opt.label));
+// ═══ PRODUZIONE → ARTICOLI (2 dic, Nico: "una scheda unica dove ricerco tutti i
+// nostri articoli, come fanno tutti i gestionali") ═══
+// Sostituisce «Prodotti» (assorbita, scelta di Nico). UNA lista di tutti i codici:
+// anagrafica `materiali` (i codici di Alnus: PRD, ACQ, C/L, MAC…), piu' i nostri
+// prodotti (`articoli`) che Alnus non ha, piu' i codici che hanno solo movimenti
+// (i TS- di Tema). Colonne scelte da Nico: base (codice, descrizione, tipo, UM,
+// fornitore abituale) e giacenza (Libero · WIP · Totale, gli stessi numeri di
+// Materiali: `treGiacenzeFn`). Clic sulla riga = scheda del codice; per un nostro
+// prodotto la scheda ha in piu' «⚙ Scheda prodotto» (distinta, lavorazioni, fasi,
+// prezzi), solo admin come prima: spostare una scheda non e' aprirla a tutti.
+// ⚠ L'id resta 'articoli' (chiave di dispatch e della tabella).
+// L'anagrafica `materiali` non e' in tempo reale: si legge all'apertura e col ⟳.
+let artAnag;                     // undefined = da leggere, null = non leggibile, Map chiave → riga
+let artCerca = '', artTipo = '', artSoloGiac = false, artDisattivi = false, artQuante = 400;
+let artSortKey = 'codice', artSortDir = 1;
+async function caricaAnagraficaArticoli() {
+  try {
+    const { data, error } = await fetchTutte(() => sb.from('materiali')
+      .select('codice,descrizione,um,tipo_parte,fornitore,attivo').order('codice'));
+    if (error) throw error;
+    const m = new Map();
+    (data || []).forEach(r => { const k = chiaveCodice(r.codice); if (k && !m.has(k)) m.set(k, r); });
+    artAnag = m;
+  } catch (e) { artAnag = null; }
+}
+// Le righe della lista: un codice una volta sola.
+function righeArticoli() {
+  const per = new Map();
+  (artAnag instanceof Map ? artAnag : new Map()).forEach((r, k) => per.set(k, {
+    codice: String(r.codice).trim(), descrizione: r.descrizione || '', tipo: r.tipo_parte || '',
+    um: r.um || '', fornitore: r.fornitore || '', attivo: r.attivo !== false, prodotto: null }));
+  (state.articoli || []).forEach(a => {
+    const k = chiaveCodice(a.codice); if (!k) return;
+    const x = per.get(k);
+    if (x) { x.prodotto = a; if (!x.descrizione) x.descrizione = a.descrizione || ''; if (a.attivo === false) x.attivo = false; }
+    else per.set(k, { codice: String(a.codice).trim(), descrizione: a.descrizione || '', tipo: '', um: '',
+      fornitore: '', attivo: a.attivo !== false, prodotto: a });
   });
-  root.append(chips);
-
-  const toolbar = el('div', { class:'toolbar' },
-    el('h2', {}, 'Prodotti'),
-    el('input', {
-      type:'text', class:'search', id:'art-search',
-      placeholder:'Cerca per codice, descrizione, categoria…',
-      value: state.artSearch || '',
-      oninput: (e) => { state.artSearch = e.target.value; ridisegnaDopoRicerca('articoli'); }
-    }),
-  );
-  if (isAdmin) {
-    toolbar.append(
-      el('label', { class:'btng', style:'position:relative;cursor:pointer;' },
-        '⬆ Importa Excel',
-        el('input', {
-          type:'file', accept:'.xlsx,.xls',
-          style:'position:absolute;inset:0;opacity:0;cursor:pointer;',
-          onchange: (e) => articoliImportExcel(e.target.files[0]),
-        }),
-      ),
-      el('button', { class:'btng', onclick:articoliExportExcel }, '⬇ Esporta Excel'),
-      el('button', { class:'btnp', onclick:()=>openArticoloModal() }, '+ Nuovo Articolo'),
-    );
-  }
+  // Codici che hanno solo movimenti (TS- dei clienti): descrizione e UM dall'ultimo.
+  (Array.isArray(state.movimenti) ? state.movimenti : []).forEach(m => {
+    const k = chiaveCodice(m.codice); if (!k) return;
+    const x = per.get(k);
+    if (!x) per.set(k, { codice: String(m.codice).trim(), descrizione: m.descrizione || '', tipo: '', um: m.um || '',
+      fornitore: '', attivo: true, prodotto: null, soloMov: true });
+    else if (x.soloMov) { if (m.descrizione) x.descrizione = m.descrizione; if (m.um) x.um = m.um; }
+  });
+  return [...per.values()];
+}
+function renderArticoli(root) {
+  root.innerHTML = '';
+  const isAdmin = eAdminOra();
+  const nf = (n) => (n == null || !Number.isFinite(Number(n))) ? '—' : Number(n).toLocaleString('it-IT', { maximumFractionDigits: 3 });
+  const ricarica = el('button', { class:'btnsm', title:'Rileggi anagrafica e movimenti dal database',
+    onclick: async () => { ricarica.disabled = true; await Promise.all([caricaAnagraficaArticoli(), caricaMovimenti()]); renderArticoli(root); } }, '⟳ Aggiorna');
+  const toolbar = el('div', { class:'toolbar' }, el('h2', {}, 'Articoli'), ricarica);
+  if (isAdmin) toolbar.append(
+    el('label', { class:'btng', style:'position:relative;cursor:pointer;margin-left:auto;', title:'Importa i prodotti da un Excel' },
+      '⬆ Importa prodotti',
+      el('input', { type:'file', accept:'.xlsx,.xls', style:'position:absolute;inset:0;opacity:0;cursor:pointer;',
+        onchange: (e) => articoliImportExcel(e.target.files[0]) })),
+    el('button', { class:'btng', onclick: articoliExportExcel, title:'Esporta i prodotti in Excel' }, '⬇ Esporta prodotti'),
+    el('button', { class:'btnp', onclick: () => openArticoloModal() }, '+ Nuovo prodotto'));
   root.append(toolbar);
 
-  if (list.length === 0) {
-    root.append(el('div', { class:'empty' },
-      state.articoli.length === 0
-        ? 'Nessun articolo. Importa un Excel o creane uno nuovo.'
-        : 'Nessun articolo corrisponde ai filtri.'
-    ));
+  if (artAnag === undefined) {
+    root.append(el('div', { class:'empty' }, 'Leggo l’anagrafica…'));
+    caricaAnagraficaArticoli().then(() => { if (state.currentTab === 'articoli' && root.isConnected) renderArticoli(root); });
     return;
   }
+  if (artAnag === null) root.append(el('div', { class:'empty', style:'color:var(--or);' },
+    '⚠ L’anagrafica dei materiali non si legge: in elenco solo i prodotti e i codici con movimenti.'));
 
-  const tw = el('div', { class:'tw' });
-  const tbl = el('table', { class:'rt' });
-  tbl.append(el('thead', {}, el('tr', {},
-    el('th', {}, 'Codice'),
-    el('th', {}, 'Descrizione'),
-    el('th', {}, 'Categoria'),
-    el('th', { class:'tr' }, 'Min/pz'),
-    el('th', { class:'tr', title:'Giacenza del prodotto finito: carichi dei lotti meno spedizioni (dal punto zero del 23/11)' }, 'In magazzino'),
-    el('th', {}, 'Note'),
-    el('th', { class:'tc' }, 'Stato'),
-  )));
-  const tb = el('tbody');
-  const giacProd = giacenzeProdottiFinitiMappa();
-  // Niente colonna Azioni: click sulla riga apre la scheda (modifica per
-  // l'admin, sola lettura per gli altri). L'eliminazione vive nella scheda.
-  list.forEach(a => {
-    const minutiVal = (a.minuti_unitari != null && a.minuti_unitari !== '')
-      ? Number(a.minuti_unitari) : null;
-    tb.append(el('tr', { style:'cursor:pointer;', onclick:()=>openArticoloModal(a) },
-      el('td', { class:'cod-cell' }, a.codice || '—'),
-      el('td', {}, a.descrizione || ''),
-      el('td', { style:'color:var(--mut);font-size:11px;' }, a.categoria || ''),
-      // Minuti unitari: vuoto in rosso pallido (da compilare), altrimenti verde
-      minutiVal != null
-        ? el('td', { class:'tr mono', style:'font-size:11px;color:var(--grn);font-weight:600;' },
-            minutiVal + " min")
-        : el('td', { class:'tr mono', style:'font-size:11px;color:var(--mut);font-style:italic;' },
-            '— da definire'),
-      (() => { const g = giacProd ? giacProd.get(String(a.codice || '').trim().toUpperCase()) : null;
-        return el('td', { class:'tr mono', style:'font-size:12px;' + (g < 0 ? 'color:var(--red);font-weight:700;' : g > 0 ? 'color:var(--blu);font-weight:700;' : 'color:var(--mut);') },
-          giacProd == null ? '…' : g ? nfIT(g) : '—'); })(),
-      el('td', { style:'max-width:280px;font-size:11px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, a.note || ''),
-      el('td', { class:'tc' }, a.attivo
-        ? el('span', { class:'badge bok' }, 'attivo')
-        : el('span', { class:'badge bgry' }, 'disatt.')),
-    ));
+  const tutte = righeArticoli();
+  const treFn = treGiacenzeFn(), treMemo = new Map();
+  const tre = (r) => { const k = chiaveCodice(r.codice); if (!treMemo.has(k)) treMemo.set(k, treFn({ codice: r.codice })); return treMemo.get(k); };
+  const codForn = new Map();
+  (Array.isArray(state.codiciFornitore) ? state.codiciFornitore : []).forEach(x => {
+    const k = chiaveCodice(x.codice); if (!codForn.has(k)) codForn.set(k, []);
+    codForn.get(k).push(String(x.codice_fornitore || '').toUpperCase());
   });
-  tbl.append(tb);
-  tw.append(tbl);
-  root.append(tw);
+  const etTipo = (r) => r.tipo || (r.prodotto ? 'prodotto' : '');
+
+  const numCella = (v, forte) => el('span', { class:'mono', style:'font-size:12px;'
+    + (v < 0 ? 'color:var(--red);font-weight:700;' : v > 0 ? (forte ? 'font-weight:700;' : '') : 'color:var(--mut);') },
+    v == null ? '…' : v ? nf(v) : '—');
+  const colonne = [
+    { k:'codice', t:'Codice', ord: r => r.codice, cella: r => el('span', { class:'mono', style:'font-weight:600;white-space:nowrap;' }, r.codice) },
+    { k:'descrizione', t:'Descrizione', ord: r => String(r.descrizione).toUpperCase(),
+      cella: r => el('span', { style:'display:block;max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'
+        + (r.attivo ? '' : 'color:var(--mut);'), title: r.descrizione }, r.descrizione || '—') },
+    { k:'tipo', t:'Tipo', ord: r => etTipo(r),
+      cella: r => el('span', { style:'display:inline-flex;gap:4px;white-space:nowrap;' },
+        r.tipo ? el('span', { class:'mono', style:'font-size:11px;' }, r.tipo) : '',
+        r.prodotto ? el('span', { class:'badge bok', title:'Nostro prodotto: ha la scheda prodotto (distinta, lavorazioni, prezzi)' }, 'prodotto') : '',
+        r.attivo ? '' : el('span', { class:'badge bgry' }, 'disatt.')) },
+    { k:'um', t:'UM', ord: r => r.um, cella: r => el('span', { class:'sub', style:'font-size:11px;' }, r.um || '') },
+    { k:'fornitore', t:'Fornitore abituale', ord: r => String(r.fornitore).toUpperCase(),
+      cella: r => el('span', { class:'sub', style:'display:block;font-size:11px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;',
+        title: r.fornitore }, r.fornitore || '') },
+    { k:'libero', t:'Libero', tr:true, num:true, giuInizio:true, ord: r => tre(r).libero,
+      tit:'Quello che lo scaffale ha per tutti', cella: r => numCella(tre(r).libero) },
+    { k:'wip', t:'WIP', tr:true, num:true, giuInizio:true, ord: r => tre(r).wip,
+      tit:'Gia’ di una commessa: in reparto o presso i terzisti', cella: r => numCella(tre(r).wip) },
+    { k:'totale', t:'Totale', tr:true, num:true, giuInizio:true, ord: r => tre(r).totale,
+      tit:'Libero + WIP', cella: r => numCella(tre(r).totale, true) },
+  ];
+
+  const tipi = [...new Set(tutte.map(r => r.tipo).filter(Boolean))].sort();
+  const selTipo = el('select', {}, el('option', { value:'' }, 'Tutti i tipi'),
+    el('option', { value:'§prodotti' }, 'Solo i nostri prodotti'),
+    ...tipi.map(t => el('option', { value: t }, t)));
+  selTipo.value = artTipo;
+  const spunta = (testo, val, cambia) => { const c = el('input', { type:'checkbox' }); c.checked = val;
+    c.onchange = () => { cambia(c.checked); artQuante = 400; disegna(); };
+    return el('label', { class:'sub', style:'display:inline-flex;gap:5px;align-items:center;cursor:pointer;' }, c, testo); };
+  const inCerca = el('input', { class:'search', type:'search', id:'art-search', value: artCerca, style:'min-width:300px;',
+    placeholder:'Cerca codice, descrizione, fornitore, codice fornitore…' });
+  const tabWrap = el('div');
+
+  const filtrate = () => {
+    let r = tutte;
+    if (!artDisattivi) r = r.filter(x => x.attivo);
+    if (artTipo === '§prodotti') r = r.filter(x => x.prodotto);
+    else if (artTipo) r = r.filter(x => x.tipo === artTipo);
+    if (artSoloGiac) r = r.filter(x => { const t = tre(x).totale; return t != null && Math.abs(t) > 1e-9; });
+    if (artCerca.trim()) {
+      const q = artCerca.trim().toUpperCase();
+      const compatto = (v) => String(v || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+      const qc = compatto(q);
+      r = r.filter(x => [x.codice, x.descrizione, x.fornitore, x.prodotto && x.prodotto.categoria]
+        .some(v => String(v || '').toUpperCase().includes(q))
+        || (qc.length >= 3 && compatto(x.codice).includes(qc))
+        || (codForn.get(chiaveCodice(x.codice)) || []).some(cf => cf.includes(q) || (qc.length >= 3 && compatto(cf).includes(qc))));
+    }
+    return r;
+  };
+  const disegna = () => {
+    tabWrap.innerHTML = '';
+    const righe = filtrate().slice();
+    if (!righe.length) { tabWrap.append(el('div', { class:'empty' }, 'Nessun articolo con questi filtri.')); return; }
+    const col = colonne.find(c => c.k === artSortKey) || colonne[0];
+    const vuoto = (v) => v == null || v === '' || (typeof v === 'number' && !Number.isFinite(v));
+    righe.sort((a, b) => {
+      const va = col.ord(a), vb = col.ord(b), ea = vuoto(va), eb = vuoto(vb);
+      if (ea !== eb) return ea ? 1 : -1;
+      const d = ea ? 0 : (col.num ? va - vb : String(va).localeCompare(String(vb), 'it', { numeric:true })) * artSortDir;
+      return d || a.codice.localeCompare(b.codice, 'it', { numeric:true });
+    });
+    const intest = (c) => el('th', { class: c.tr ? 'tr' : '', style:'cursor:pointer;user-select:none;', title: c.tit || ('Ordina per ' + c.t),
+      onclick: () => { if (artSortKey === c.k) artSortDir = -artSortDir; else { artSortKey = c.k; artSortDir = c.giuInizio ? -1 : 1; } disegna(); } },
+      c.t + (artSortKey === c.k ? (artSortDir === 1 ? ' ↑' : ' ↓') : ''));
+    const tb = el('tbody');
+    righe.slice(0, artQuante).forEach(r => {
+      const tr = el('tr', { style:'cursor:pointer;', title:'Clic: scheda del codice ' + r.codice, onclick: () => apriSchedaCodice(r.codice) });
+      colonne.forEach(c => tr.append(el('td', { class: c.tr ? 'tr' : '' }, c.cella(r))));
+      tb.append(tr);
+    });
+    const tw = el('div', { class:'tw' });
+    tw.append(el('table', { class:'rt op-table' }, el('thead', {}, el('tr', {}, ...colonne.map(intest))), tb));
+    tabWrap.append(el('div', { class:'sub', style:'margin-bottom:6px;' },
+      righe.length.toLocaleString('it-IT') + (righe.length === 1 ? ' articolo' : ' articoli')
+      + (righe.length > artQuante ? ' · ne vedi ' + artQuante.toLocaleString('it-IT') : '')), tw);
+    if (righe.length > artQuante) tabWrap.append(el('button', { class:'btnsm', style:'margin-top:10px;',
+      onclick: () => { artQuante += 400; disegna(); } }, 'Mostra altri ' + Math.min(400, righe.length - artQuante)));
+  };
+  let attesa = null;
+  inCerca.oninput = () => { artCerca = inCerca.value; artQuante = 400; clearTimeout(attesa); attesa = setTimeout(disegna, 200); };
+  selTipo.onchange = () => { artTipo = selTipo.value; artQuante = 400; disegna(); };
+  root.append(el('div', { style:'display:flex;gap:10px;align-items:center;margin:0 0 8px;flex-wrap:wrap;' },
+    inCerca, selTipo,
+    spunta('Solo con giacenza', artSoloGiac, v => { artSoloGiac = v; }),
+    spunta('Anche i disattivati', artDisattivi, v => { artDisattivi = v; })), tabWrap);
+  disegna();
 }
 
 // ═══ GESTIONE → CODIFICA ARTICOLI (20 caratteri) ═══
@@ -11672,10 +11734,15 @@ async function apriSchedaCodice(codice) {
   } catch (e) { abOk = false; }
   const movCod = (state.movimenti || []).filter(x => chiaveCodice(x.codice) === cod);
   const movD = movCod.slice().reverse().find(x => x.descrizione);
+  // Un nostro PRODOTTO (2 dic, scheda Articoli): la sua scheda prodotto (distinta,
+  // lavorazioni, fasi, prezzi) si apre da qui, solo admin come la vecchia «Prodotti».
+  const prodotto = (state.articoli || []).find(a => chiaveCodice(a.codice) === cod) || null;
   info.replaceChildren(
-    el('div', { style:'font-size:14px;color:var(--txt);font-weight:600;' }, (m && m.descrizione) || (movD && movD.descrizione) || 'Descrizione non nota'),
+    el('div', { style:'font-size:14px;color:var(--txt);font-weight:600;' }, (m && m.descrizione) || (prodotto && prodotto.descrizione) || (movD && movD.descrizione) || 'Descrizione non nota'),
     el('div', {}, [m && m.um ? 'UM ' + m.um : '', m && m.tipo_parte ? 'tipo ' + m.tipo_parte : '',
-      m ? '' : 'non in anagrafica materiali'].filter(Boolean).join(' · ') || ' '));
+      prodotto ? 'nostro prodotto' : '', m || prodotto ? '' : 'non in anagrafica materiali'].filter(Boolean).join(' · ') || ' '),
+    prodotto && admin ? el('button', { type:'button', class:'btnp', style:'margin-top:8px;',
+      onclick: () => { v.chiudi(); openArticoloModal(prodotto); } }, '⚙ Scheda prodotto (distinta, lavorazioni, prezzi)') : '');
 
   // ── FORNITORE ABITUALE (19 nov, Nico: si imposta QUI, non piu' dal menu sullo stato) ──
   // `materiali.fornitore` (nome come lo scrive Alnus), scritto da `materiali_imposta_fornitore`.
@@ -14085,7 +14152,7 @@ function openArticoloModal(a, opts) {
   const modal = el('div', { class:'modal', style:'max-width:900px;' });
   ['input', 'change'].forEach(ev => modal.addEventListener(ev, () => { artModificato = true; }, true));
   modal.append(el('div', { class:'mhd' },
-    el('h2', {}, isNew ? 'Nuovo Articolo' : (readonly ? 'Articolo' : 'Modifica Articolo')),
+    el('h2', {}, isNew ? 'Nuovo prodotto' : (readonly ? 'Prodotto' : 'Modifica prodotto')),
     el('button', { class:'mclose', onclick:chiudiArticolo }, '✕'),
   ));
 
@@ -17784,7 +17851,7 @@ function renderPianificazione(root) {
   if (state.aziende.length === 0 || state.articoli.length === 0) {
     root.append(el('div', { class:'empty' },
       el('div', { style:'margin-bottom:8px;' }, '⚠ Per creare operazioni servono prima clienti e articoli.'),
-      el('div', { class:'sub' }, 'Vai in Gestione → Aziende e in Produzione → Prodotti per aggiungerne.')));
+      el('div', { class:'sub' }, 'Vai in Gestione → Aziende e in Produzione → Articoli per aggiungerne.')));
     return;
   }
   if (list.length === 0) {
