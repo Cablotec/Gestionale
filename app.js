@@ -4393,9 +4393,10 @@ async function scriviTipoArticolo(codice, tipo, dati) {
   const { data, error } = dati && dati.nuovo
     ? await sb.from('materiali').insert({ codice: cod, descrizione: dati.descrizione || null, um: dati.um || null,
         tipo_parte: tipo, attivo: true }).select().single()
-    : await sb.from('materiali').update({ tipo_parte: tipo }).eq('codice', cod).select().single();
-  if (error) throw new Error(/row-level|permission|0 rows|JSON object requested/i.test(error.message || '')
-    ? 'non autorizzato: serve un admin' : error.message);
+    : await sb.from('materiali').update({ tipo_parte: tipo }).eq('codice', cod).is('tipo_parte', null).select().single();
+  if (error) throw new Error(/tipo.*non si cambia/i.test(error.message || '') ? error.message
+    : /0 rows|JSON object requested/i.test(error.message || '') ? 'il codice ha già un tipo: si cambia solo con SQL'
+    : /row-level|permission/i.test(error.message || '') ? 'non autorizzato: serve un admin' : error.message);
   ricordaArticoloAnagrafica(data);
   return data;
 }
@@ -11865,12 +11866,21 @@ async function apriSchedaCodice(codice) {
     prodotto && admin ? el('button', { type:'button', class:'btnp', style:'margin-top:8px;',
       onclick: () => { v.chiudi(); openArticoloModal(prodotto); } }, '⚙ Scheda prodotto (distinta, lavorazioni, prezzi)') : '');
 
-  // ── TIPO (2 dic, Nico): solo admin. Un codice fuori anagrafica entra in anagrafica col tipo. ──
+  // ── TIPO (2 dic, Nico): si BATTEZZA UNA VOLTA. «eviterei di poterlo cambiare cosi' in
+  // liberta' una volta creato: si battezza all'inizio, poi eventualmente interveniamo con SQL».
+  // Solo un codice SENZA tipo (fuori anagrafica, o in anagrafica col tipo vuoto) lo riceve
+  // qui, da admin; dato il tipo, la scheda lo mostra e basta. Seconda serratura nel database:
+  // trigger `materiali_tipo_fisso` (strumenti/migrazione-tipo-fisso.sql).
   const tipoPrima = (m && m.tipo_parte) || '';
   const selTipoArt = selectTipoArticolo(tipoPrima);
-  if (admin && abOk) v.corpo.append(titoloSez('Tipo'), el('div', { style:'display:flex;gap:10px;align-items:center;flex-wrap:wrap;' }, selTipoArt,
-    el('span', { class:'sub', style:'font-size:11px;' }, m ? 'Decide come il codice si comporta in liste, lotti e giacenza.'
-      : 'Il codice non è in anagrafica: scegliendo il tipo ce lo aggiungo.')));
+  const tipoDaDare = admin && abOk && !tipoPrima;
+  if (tipoPrima) v.corpo.append(titoloSez('Tipo'), el('div', { style:'display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;font-size:12px;' },
+    el('span', { class:'mono', style:'font-weight:700;' }, tipoPrima),
+    el('span', { class:'sub' }, ((TIPI_ARTICOLO.find(t => t.v === tipoPrima) || {}).d || '')),
+    el('span', { class:'sub', style:'font-size:11px;' }, '· dato alla creazione, non si cambia da qui')));
+  else if (tipoDaDare) v.corpo.append(titoloSez('Tipo'), el('div', { style:'display:flex;gap:10px;align-items:center;flex-wrap:wrap;' }, selTipoArt,
+    el('span', { class:'sub', style:'font-size:11px;' }, (m ? 'Il codice non ha ancora un tipo.' : 'Il codice non è in anagrafica: col tipo ce lo aggiungo.')
+      + ' Si sceglie una volta: dopo non si cambia più da qui.')));
 
   // ── FORNITORE ABITUALE (19 nov, Nico: si imposta QUI, non piu' dal menu sullo stato) ──
   // `materiali.fornitore` (nome come lo scrive Alnus), scritto da `materiali_imposta_fornitore`.
@@ -11972,19 +11982,18 @@ async function apriSchedaCodice(codice) {
   if (!admin && !puoAb) return;
   const ok = el('button', { class:'btnp' }, '💾 Salva');
   ok.onclick = async () => {
-    // Il TIPO prima di tutto: cambiarlo su un codice gia' usato si conferma.
-    const tipoNuovo = admin && abOk ? selTipoArt.value : tipoPrima;
+    // Il TIPO prima di tutto: si da' una volta sola, quindi si conferma sempre.
+    const tipoNuovo = tipoDaDare ? selTipoArt.value : tipoPrima;
     if (tipoNuovo !== tipoPrima) {
-      if (!tipoNuovo) { msg.textContent = 'Il tipo non si può togliere: scegline uno'; msg.style.color = 'var(--red)'; return; }
       const u = usiArticolo(cod);
-      if (u.commesse.length || u.movimenti) {
-        const scelta = await chiediConferma({ titolo: 'Cambiare il tipo di ' + cod + '?',
-          testo: (tipoPrima || 'nessun tipo') + ' → ' + tipoNuovo + '\n\n'
+      {
+        const scelta = await chiediConferma({ titolo: 'Dare il tipo ' + tipoNuovo + ' a ' + cod + '?',
+          testo: 'Dopo non si cambia più da qui.\n'
             + (u.commesse.length ? 'È nella lista di ' + u.commesse.length + (u.commesse.length === 1 ? ' commessa aperta' : ' commesse aperte') + ': '
               + u.commesse.slice(0, 6).map(o => (o.numero_ordine || '') + '/' + (o.pos || '')).join(', ') + (u.commesse.length > 6 ? '…' : '') + '.\n' : '')
             + (u.movimenti ? 'Ha ' + u.movimenti + (u.movimenti === 1 ? ' movimento' : ' movimenti') + ' di magazzino.\n' : '')
             + '\nListe, lotti e giacenza lo tratteranno da ' + tipoNuovo + ' da adesso (per esempio un MAC non va in giacenza).',
-          conferma: 'Cambia tipo' });
+          conferma: 'Dai il tipo' });
         if (scelta !== 'conferma') return;
       }
     }
