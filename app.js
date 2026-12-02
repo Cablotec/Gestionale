@@ -6016,12 +6016,15 @@ function veloTerzista(titolo, larghezza) {
   window.__confermaChiudi = chiudi;
   const corpo = el('div', { class:'mbody' });
   const piede = el('div', { class:'mfoot' });
+  // `api.guardia`: chi deve chiedere prima di chiudere col ✕ (modifiche non salvate).
+  const api = { corpo, piede, chiudi, finestra, guardia: null };
   finestra.append(el('div', { class:'mhd' }, el('h2', {}, titolo),
-    el('button', { class:'mclose', onclick: chiudi }, '✕')), corpo, piede);
+    el('button', { class:'mclose', onclick: () => (api.guardia || chiudi)() }, '✕')), corpo, piede);
   bg.append(finestra);
   $('#modal-root').append(bg);
   const h2 = finestra.querySelector('.mhd h2');
-  return { corpo, piede, chiudi, finestra, titolo: (t) => { h2.textContent = t; } };
+  api.titolo = (t) => { h2.textContent = t; };
+  return api;
 }
 // La STESSA finestra riusata (2 dic, documento intero: «🔓 Sblocca» trasforma la vista in
 // modifica senza aprirne un'altra). Senza `v0` ne apre una nuova come prima.
@@ -6029,6 +6032,7 @@ function veloRiusa(v0, titolo, larghezza) {
   if (!v0) return veloTerzista(titolo, larghezza);
   v0.corpo.replaceChildren(); v0.piede.replaceChildren();
   v0.titolo(titolo);
+  v0.guardia = null; window.__confermaChiudi = v0.chiudi;
   if (larghezza) v0.finestra.style.maxWidth = larghezza + 'px';
   return v0;
 }
@@ -6457,13 +6461,19 @@ async function scriviTestataDdt(chiave, testata) {
     return !error;
   } catch (e) { return false; }
 }
-async function finestraTestataDdt(titolo, chiaveLoc, def, avviso, stampa) {
+// IL PANNELLO DELLA TESTATA (2 dic): i campi della testata del trasporto, letti dal
+// database (o dal browser) e salvabili, SENZA finestra intorno. Lo usano la finestra
+// `finestraTestataDdt` (dal Ciclo produttivo, dopo la conferma…) e il documento intero
+// di Documenti (`apriDocumento`, Nico: "tutta questa parte qui la vorrei in una sola
+// schermata, in testata e modificabile"). Il chiamante dispone i campi (`p.campi`).
+// `p.onCambia` si chiama a ogni modifica; `p.salva()` → true se salvata nel database.
+async function pannelloTestataDdt(chiaveLoc, def) {
   let salvata = {};
   try { salvata = JSON.parse(localStorage.getItem(chiaveLoc) || '{}') || {}; } catch (e) { salvata = {}; }
   const db = await leggiTestataDdt(chiaveLoc);
   if (db.testata) salvata = db.testata;
-  const v = veloTerzista(titolo, 760);
-  const campo = (etichetta, input) => el('div', { class:'field' }, el('label', {}, etichetta), input);
+  const p = { onCambia: null };
+  const cambia = () => { if (typeof p.onCambia === 'function') p.onCambia(); };
   const inCaus = el('input', { type:'text', value: salvata.causale || def.causale || '' });
   const inAsp = el('input', { type:'text', value: salvata.aspetto || 'Sfuso' });
   const inColli = el('input', { type:'text', inputmode:'numeric', value: salvata.colli || '' });
@@ -6490,7 +6500,7 @@ async function finestraTestataDdt(titolo, chiaveLoc, def, avviso, stampa) {
   const iPred = luoghi.findIndex(d => d.predefinita);
   selLuogo.value = salvata.luogo === null ? '' : String(iRic >= 0 ? iRic : (salvata.luogo === undefined && iPred >= 0 ? iPred : ''));
   // Il destinatario: quello fissato nella testata salvata, altrimenti l'anagrafica di adesso.
-  const azAnag = def.aziendaId ? (state.aziende || []).find(a => a.id === def.aziendaId) : null;
+  const azAnag = azDest;
   let destinatario = salvata.destinatario || destinatarioDaAnagrafica(azAnag);
   // CAMPO COME GLI ALTRI (30 nov, Nico: "il campo destinatario mettilo come gli altri"):
   // etichetta sopra, casella in sola lettura, accanto al Luogo di destinazione.
@@ -6498,6 +6508,7 @@ async function finestraTestataDdt(titolo, chiaveLoc, def, avviso, stampa) {
   const inDest = el('input', { type:'text', readonly:'readonly', style:'width:100%;' });
   const notaDest = el('div', { class:'sub', style:'font-size:11px;margin-top:3px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;' });
   const boxDest = el('div', {}, inDest, notaDest);
+  let attivo = true;
   const disegnaDest = () => {
     const anag = destinatarioDaAnagrafica(azAnag);
     const diverso = anag && JSON.stringify(anag) !== JSON.stringify(destinatario);
@@ -6507,12 +6518,12 @@ async function finestraTestataDdt(titolo, chiaveLoc, def, avviso, stampa) {
       salvata.destinatario && JSON.stringify(salvata.destinatario) !== JSON.stringify(destinatario) ? 'ripreso dall\'anagrafica: si fissa al «💾 Salva»'
       : salvata.destinatario ? (diverso ? '⚠ in anagrafica ora è «' + testoDest(anag) + '»' : 'fissato sulla bolla')
       : 'dall\'anagrafica: si fissa al «💾 Salva»'));
-    if (diverso) notaDest.append(el('button', { type:'button', class:'btnsm', style:'padding:0 6px;font-size:11px;',
-      onclick: () => { destinatario = anag; disegnaDest(); if (typeof segna === 'function') segna(); } }, '⟳ Riprendi dall\'anagrafica'));
+    if (diverso && attivo) notaDest.append(el('button', { type:'button', class:'btnsm', style:'padding:0 6px;font-size:11px;',
+      onclick: () => { destinatario = anag; disegnaDest(); cambia(); } }, '⟳ Riprendi dall\'anagrafica'));
   };
   disegnaDest();
   // ULTIMO SALVATAGGIO in vista (30 nov, Nico: "dove mostra chi l'ha salvata per ultima?").
-  const infoSalv = el('div', { style:'font-size:12px;margin-bottom:10px;padding:6px 10px;border-radius:4px;background:var(--sur2);' });
+  const infoSalv = el('div', { style:'font-size:12px;padding:6px 10px;border-radius:4px;background:var(--sur2);' });
   const disegnaInfo = () => {
     infoSalv.textContent = db.assente ? '⚠ Testata solo in questo browser: manca la tabella ddt_testate.'
       : db.il ? '💾 Ultimo salvataggio: ' + (db.da || '—') + ' · ' + fmtQuando(db.il)
@@ -6520,53 +6531,67 @@ async function finestraTestataDdt(titolo, chiaveLoc, def, avviso, stampa) {
     infoSalv.style.color = db.assente ? 'var(--or)' : '';
   };
   disegnaInfo();
-  v.corpo.append(
-    el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:8px;' },
-      'Documento di prova: esce con la scritta FAC SIMILE e non vale come DDT. ' + (avviso || '')),
-    infoSalv,
-    el('div', { class:'frow' }, campo('Destinatario', boxDest), luoghi.length ? campo('Luogo di destinazione', selLuogo) : ''),
-    el('div', { class:'frow' }, campo('Causale del trasporto', inCaus), campo('Aspetto dei beni', inAsp)),
-    el('div', { class:'frow' }, campo('N. colli', inColli), campo('Peso netto kg', inPesoN), campo('Peso lordo kg', inPeso), campo('Resa (porto)', inPorto)),
-    el('div', { class:'frow' }, campo('Trasporto a cura del', selCura), campo('Vettore', inVett), campo('Inizio trasporto', inInizio)),
-    campo('Annotazioni', inAnn));
   const leggi = () => ({ causale: inCaus.value.trim(), aspetto: inAsp.value.trim(), colli: inColli.value.trim(),
     pesoNetto: inPesoN.value.trim(), peso: inPeso.value.trim(), porto: inPorto.value.trim(), cura: selCura.value, vettore: inVett.value.trim(),
     inizio: inInizio.value, annotazioni: inAnn.value.trim(), destinatario,
     ...(luoghi.length ? { luogo: selLuogo.value === '' ? null : luoghi[Number(selLuogo.value)] } : {}) });
-  // SALVA A PARTE e NIENTE CHIUSURA CON MODIFICHE NON SALVATE (30 nov, Nico: "invece del
-  // stampa come salvataggio si può mettere un salva, con anche il fatto di non poter
-  // chiudere se apporti una modifica e non salvi"). La stampa usa i valori a schermo e
-  // non salva; `base` = cio' che e' salvato (o proposto, se mai salvato).
+  // SALVA A PARTE (30 nov): la stampa usa i valori a schermo e non salva; `base` = cio'
+  // che e' salvato (o proposto, se mai salvato).
   let base = JSON.stringify(leggi());
   if (db.testata && !db.testata.destinatario) base = JSON.stringify(Object.assign(JSON.parse(base), { destinatario: null }));
-  const modificata = () => JSON.stringify(leggi()) !== base;
+  const inputs = [inCaus, inAsp, inColli, inPesoN, inPeso, inPorto, selCura, inVett, inInizio, inAnn, selLuogo];
+  inputs.forEach(x => { x.addEventListener('input', cambia); x.addEventListener('change', cambia); });
+  Object.assign(p, {
+    campi: { destinatario: boxDest, luogo: luoghi.length ? selLuogo : null, causale: inCaus, aspetto: inAsp, colli: inColli,
+      pesoNetto: inPesoN, peso: inPeso, porto: inPorto, cura: selCura, vettore: inVett, inizio: inInizio, annotazioni: inAnn },
+    info: infoSalv, leggi,
+    modificata: () => JSON.stringify(leggi()) !== base,
+    // Sola lettura (documento bloccato o utente non admin): campi spenti, niente ⟳.
+    abilita: (si) => { attivo = !!si; inputs.forEach(x => { x.disabled = !attivo; }); disegnaDest(); },
+    salva: async () => {
+      const t = leggi();
+      try { localStorage.setItem(chiaveLoc, JSON.stringify(t)); } catch (e) { /* ripiego */ }
+      if (db.assente) { base = JSON.stringify(t); cambia(); toast('Testata salvata solo in questo browser (manca la tabella ddt_testate).', 'err', 8000); return false; }
+      const okDb = await scriviTestataDdt(chiaveLoc, t);
+      if (!okDb) { toast('Testata NON salvata nel database (serve un amministratore).', 'err', 8000); return false; }
+      base = JSON.stringify(t);
+      salvata.destinatario = t.destinatario; disegnaDest();
+      db.il = new Date().toISOString(); db.da = (state.profile && (state.profile.nome || state.profile.email)) || null;
+      disegnaInfo(); cambia();
+      toast('Testata salvata');
+      return true;
+    },
+  });
+  return p;
+}
+async function finestraTestataDdt(titolo, chiaveLoc, def, avviso, stampa) {
+  const p = await pannelloTestataDdt(chiaveLoc, def);
+  const v = veloTerzista(titolo, 760);
+  const campo = (etichetta, input) => el('div', { class:'field' }, el('label', {}, etichetta), input);
+  const c = p.campi;
+  p.info.style.marginBottom = '10px';
+  v.corpo.append(
+    el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:8px;' },
+      'Documento di prova: esce con la scritta FAC SIMILE e non vale come DDT. ' + (avviso || '')),
+    p.info,
+    el('div', { class:'frow' }, campo('Destinatario', c.destinatario), c.luogo ? campo('Luogo di destinazione', c.luogo) : ''),
+    el('div', { class:'frow' }, campo('Causale del trasporto', c.causale), campo('Aspetto dei beni', c.aspetto)),
+    el('div', { class:'frow' }, campo('N. colli', c.colli), campo('Peso netto kg', c.pesoNetto), campo('Peso lordo kg', c.peso), campo('Resa (porto)', c.porto)),
+    el('div', { class:'frow' }, campo('Trasporto a cura del', c.cura), campo('Vettore', c.vettore), campo('Inizio trasporto', c.inizio)),
+    campo('Annotazioni', c.annotazioni));
+  // NIENTE CHIUSURA CON MODIFICHE NON SALVATE (30 nov, Nico).
   const btnSalva = el('button', { class:'btng' }, '💾 Salva');
-  const segna = () => { btnSalva.textContent = modificata() ? '💾 Salva *' : '💾 Salva'; btnSalva.className = modificata() ? 'btnp' : 'btng'; };
-  v.corpo.querySelectorAll('input, select, textarea').forEach(x => { x.addEventListener('input', segna); x.addEventListener('change', segna); });
-  segna();
-  btnSalva.onclick = async () => {
-    const t = leggi();
-    try { localStorage.setItem(chiaveLoc, JSON.stringify(t)); } catch (e) { /* ripiego */ }
-    if (db.assente) { base = JSON.stringify(t); segna(); return toast('Testata salvata solo in questo browser (manca la tabella ddt_testate).', 'err', 8000); }
-    btnSalva.disabled = true;
-    const okDb = await scriviTestataDdt(chiaveLoc, t);
-    btnSalva.disabled = false;
-    if (!okDb) return toast('Testata NON salvata nel database (serve un amministratore).', 'err', 8000);
-    base = JSON.stringify(t);
-    salvata.destinatario = t.destinatario; disegnaDest();
-    db.il = new Date().toISOString(); db.da = (state.profile && (state.profile.nome || state.profile.email)) || null;
-    disegnaInfo(); segna();
-    toast('Testata salvata');
-  };
+  const segna = () => { const m = p.modificata(); btnSalva.textContent = m ? '💾 Salva *' : '💾 Salva'; btnSalva.className = m ? 'btnp' : 'btng'; };
+  p.onCambia = segna; segna();
+  btnSalva.onclick = async () => { btnSalva.disabled = true; await p.salva(); btnSalva.disabled = false; };
   const chiudiSeSalvata = () => {
-    if (modificata() && !confirm('Hai modificato la testata senza salvarla.\n\nChiudere e perdere le modifiche?')) return;
+    if (p.modificata() && !confirm('Hai modificato la testata senza salvarla.\n\nChiudere e perdere le modifiche?')) return;
     v.chiudi();
   };
   window.__confermaChiudi = chiudiSeSalvata;   // Esc
-  const x = v.corpo.parentElement && v.corpo.parentElement.querySelector('.mclose');
-  if (x) x.onclick = chiudiSeSalvata;
+  v.guardia = chiudiSeSalvata;                 // ✕
   const ok = el('button', { class:'btng' }, '🖨 Stampa DDT');
-  ok.onclick = () => stampa(leggi());
+  ok.onclick = () => stampa(p.leggi());
   v.piede.append(el('button', { class:'btng', onclick: chiudiSeSalvata }, 'Chiudi'), ok, btnSalva);
 }
 
@@ -9053,63 +9078,50 @@ function documentiRegistro() {
 // schermata con l'intera testata e informazioni, dove magari sbloccandola possa andare a fare
 // le varie modifiche, senza avere fino a 3 pulsanti (DDT, righe e modifica)"). ═══
 // Una finestra per ogni tipo di documento: testata (come l'ordine intero), testata del
-// trasporto salvata (`ddt_testate`, per i DDT che escono), righe in sola lettura. Piede:
-// Chiudi · altri collegamenti · 🖨 Stampa DDT · 🔒 Sblocca per modificare (admin, dove la
-// modifica esiste). Sbloccare trasforma la STESSA finestra nella modifica di sempre
-// (`apriModificaDdt`, `apriModificaDdtCliente`, `apriRientroTerzista` con `v0`); «🔒 Annulla»
-// torna alla vista bloccata. `crea()` rilegge lo stato a ogni disegno: dopo il salvataggio
-// la vista mostra i dati nuovi. Ogni `docXxx` ritorna la descrizione o null se non c'e' piu'.
-function apriDocumento(crea, v0) {
+// trasporto (per i DDT che escono), righe in sola lettura. Piede: Chiudi · altri
+// collegamenti · 🖨 Stampa DDT · 🔓 Sblocca per modificare (admin).
+// TESTATA DEL TRASPORTO IN SCHERMATA (2 dic, Nico: "tutta questa parte qui la vorrei in una
+// sola schermata, in testata e modificabile"): i campi di `pannelloTestataDdt` stanno nella
+// finestra, spenti finche' il documento e' bloccato. Sbloccato: si scrivono, «💾 Salva»
+// li salva, «✎ Modifica righe» porta alla modifica delle righe, «🔒 Blocca» torna indietro.
+// La stampa usa i valori a schermo (come prima: stampare non salva). Senza testata (DDT
+// ricevuti, rientri) «Sblocca» porta subito alla modifica delle righe.
+// La modifica delle righe trasforma la STESSA finestra (`apriModificaDdt`,
+// `apriModificaDdtCliente`, `apriRientroTerzista` con `v0`); «🔒 Annulla» torna alla vista.
+// `crea()` rilegge lo stato a ogni disegno. Ogni `docXxx` ritorna la descrizione o null.
+async function apriDocumento(crea, v0) {
   const cfg = crea();
   if (!cfg) { if (v0) v0.chiudi(); return toast('Documento non trovato: premi ⟳ Aggiorna', 'err'); }
-  const v = veloRiusa(v0, cfg.titolo, 1080);
+  const v = veloRiusa(v0, cfg.titolo, 1180);
   v.annulla = null;
+  const giro = v.giro = (v.giro || 0) + 1;
+  const admin = eAdminOra();
   const ent = cfg.verso === 'entrata';
+  let pan = null;   // il pannello della testata, quando letto
   const voce = (et, val) => el('div', {}, el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' }, et),
     el('div', { style:'font-size:13px;font-weight:600;margin-top:2px;overflow-wrap:anywhere;' }, val == null || val === '' ? '—' : val));
   const riquadro = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;padding:10px 12px;'
     + 'background:var(--sur2);border:1px solid var(--brd);border-radius:6px;margin-bottom:12px;';
+  const titoletto = (t) => el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;' }, t);
+  const stato = el('span', { class:'sub', style:'margin-left:auto;font-size:11px;' });
+  const puoSbloccare = admin && (cfg.modifica || cfg.testata);
+  const disegnaStato = (sbl) => {
+    stato.textContent = sbl ? '🔓 Sbloccato: la testata si modifica' : puoSbloccare ? '🔒 Bloccato: «Sblocca per modificare» per correggerlo' : '🔒 Sola lettura';
+    stato.style.color = sbl ? 'var(--or)' : '';
+  };
+  disegnaStato(false);
   v.corpo.append(
     el('div', { style:'display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;' },
       el('span', { class:'badge ' + (ent ? 'bok' : 'bor') }, ent ? '↓ entrata' : '↑ uscita'),
       el('span', { style:'font-weight:700;' }, cfg.tipo),
       cfg.facSimile ? el('span', { class:'sub', style:'font-size:11px;' }, 'fac simile') : '',
-      el('span', { class:'sub', style:'margin-left:auto;font-size:11px;' },
-        cfg.modifica && eAdminOra() ? '🔒 Bloccato: «Sblocca per modificare» per correggerlo' : '🔒 Sola lettura')),
+      stato),
     el('div', { style: riquadro }, ...cfg.voci.map(([et, val]) => voce(et, val))));
   if (cfg.nota) v.corpo.append(el('div', { class:'sub', style:'font-size:12px;margin:-4px 0 12px;' }, cfg.nota));
-  // La testata del trasporto (causale, colli, pesi, vettore…), quella salvata per la stampa.
-  if (cfg.chiaveTestata) {
-    const box = el('div', { style:'margin-bottom:12px;' },
-      el('div', { class:'sub', style:'font-size:11px;' }, 'Testata del trasporto: lettura…'));
-    v.corpo.append(box);
-    leggiTestataDdt(cfg.chiaveTestata).then(db => {
-      let t = db.testata;
-      if (!t) { try { t = JSON.parse(localStorage.getItem(cfg.chiaveTestata) || 'null'); } catch (e) { t = null; } }
-      const tit = el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;' },
-        'Testata del trasporto');
-      if (!t || !Object.keys(t).length) {
-        box.replaceChildren(tit, el('div', { class:'sub', style:'font-size:12px;' },
-          'Non ancora compilata: si compila e si salva da «🖨 Stampa DDT».'));
-        return;
-      }
-      const ind = (x) => x ? [x.nome, x.via, [x.cap, x.citta, x.provincia ? '(' + x.provincia + ')' : ''].filter(Boolean).join(' ')].filter(Boolean).join(', ') : '';
-      const ini = t.inizio ? new Date(t.inizio) : null;
-      const kg = (x) => x ? x + ' kg' : '';
-      box.replaceChildren(tit,
-        el('div', { style: riquadro.replace('margin-bottom:12px;', 'margin-bottom:4px;') },
-          voce('Causale', t.causale), voce('Aspetto dei beni', t.aspetto), voce('N. colli', t.colli),
-          voce('Peso netto', kg(t.pesoNetto)), voce('Peso lordo', kg(t.peso)), voce('Resa', t.porto),
-          voce('Trasporto a cura del', t.cura), voce('Vettore', t.vettore),
-          voce('Inizio trasporto', ini && !isNaN(ini) ? ini.toLocaleString('it-IT', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' }) : ''),
-          voce('Destinatario', t.destinatario ? ind(t.destinatario) : 'dall’anagrafica: si fissa al Salva'),
-          t.luogo ? voce('Luogo di destinazione', ind(t.luogo)) : '',
-          t.annotazioni ? voce('Annotazioni', t.annotazioni) : ''),
-        el('div', { class:'sub', style:'font-size:11px;' }, db.da
-          ? '💾 Salvata da ' + db.da + (db.il ? ' · ' + new Date(db.il).toLocaleString('it-IT', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' }) : '')
-          : 'Salvata solo in questo browser'));
-    });
-  }
+  // La testata del trasporto: segnaposto subito, i campi appena letti.
+  const boxTestata = cfg.testata ? el('div', { style:'margin-bottom:14px;' }, titoletto('Testata del trasporto'),
+    el('div', { class:'sub', style:'font-size:12px;' }, 'Lettura…')) : null;
+  if (boxTestata) v.corpo.append(boxTestata);
   // Le righe, in sola lettura.
   const tbl = el('table', { class:'rt' });
   tbl.append(el('thead', {}, el('tr', {}, ...cfg.colonne.map(c => el('th', { class: c.dx ? 'tr' : '' }, c.t)))));
@@ -9119,14 +9131,66 @@ function apriDocumento(crea, v0) {
       style:'font-size:12px;vertical-align:top;' + (cfg.colonne[i].dx ? 'white-space:nowrap;font-weight:700;' : '') }, x == null || x === '' ? '—' : x)))));
   if (!cfg.righe.length) tb.append(el('tr', {}, el('td', { colspan: String(cfg.colonne.length), class:'sub' }, 'Nessuna riga.')));
   tbl.append(tb);
-  v.corpo.append(el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;' },
-    'Righe · ' + cfg.righe.length), el('div', { style:'overflow-x:auto;' }, tbl));
-  // Piede
-  v.piede.append(el('button', { class:'btng', style:'margin-right:auto;', onclick: v.chiudi }, 'Chiudi'),
-    ...(cfg.extra || []).map(b => el('button', { class:'btng', title: b.title || '', onclick: () => { v.chiudi(); b.fn(); } }, b.t)),
-    cfg.stampa ? el('button', { class:'btng', title:'Testata del trasporto e stampa (fac simile)', onclick: cfg.stampa }, '🖨 Stampa DDT') : '',
-    cfg.modifica && eAdminOra() ? el('button', { class:'btnp', title: cfg.titoloModifica || 'Correggi il documento',
-      onclick: () => { v.annulla = () => apriDocumento(crea, v); cfg.modifica(v); } }, '🔓 Sblocca per modificare') : '');
+  v.corpo.append(titoletto('Righe · ' + cfg.righe.length), el('div', { style:'overflow-x:auto;' }, tbl));
+
+  // Uscita con la testata cambiata e non salvata = conferma (Chiudi, ✕, Esc, collegamenti).
+  const lascia = () => !pan || !pan.modificata()
+    || confirm('Hai modificato la testata senza salvarla.\n\nUscire e perdere le modifiche?');
+  const chiudi = () => { if (lascia()) v.chiudi(); };
+  window.__confermaChiudi = chiudi;
+  v.guardia = chiudi;   // ✕
+  const modificaRighe = () => { if (!lascia()) return; v.annulla = () => apriDocumento(crea, v); cfg.modifica(v); };
+  const btnStampa = cfg.testata ? el('button', { class:'btng', title:'Stampa con i valori a schermo (fac simile): stampare non salva', disabled:'disabled',
+    onclick: () => { if (pan) cfg.testata.stampa(pan.leggi()); } }, '🖨 Stampa DDT') : '';
+  const btnSalva = el('button', { class:'btng', onclick: async () => {
+    if (!pan) return; btnSalva.disabled = true; await pan.salva(); btnSalva.disabled = false; } }, '💾 Salva');
+  const segna = () => { const m = pan && pan.modificata(); btnSalva.textContent = m ? '💾 Salva *' : '💾 Salva'; btnSalva.className = m ? 'btnp' : 'btng'; };
+  const azioni = el('span', { style:'display:flex;gap:8px;' });
+  const bloccata = () => {
+    disegnaStato(false);
+    if (pan) pan.abilita(false);
+    azioni.replaceChildren(puoSbloccare ? el('button', { class:'btnp', title: cfg.testata
+        ? 'Rende modificabile la testata del trasporto' + (cfg.modifica ? '; da lì anche le righe' : '')
+        : (cfg.titoloModifica || 'Correggi il documento'),
+      disabled: cfg.testata && !pan ? 'disabled' : null,
+      onclick: () => { if (cfg.testata) sbloccata(); else modificaRighe(); } }, '🔓 Sblocca per modificare') : '');
+  };
+  const sbloccata = () => {
+    disegnaStato(true);
+    pan.abilita(true); segna();
+    azioni.replaceChildren(
+      cfg.modifica ? el('button', { class:'btng', title: cfg.titoloModifica || 'Correggi le righe', onclick: modificaRighe }, '✎ Modifica righe') : '',
+      el('button', { class:'btng', title:'Torna in sola lettura', onclick: () => {
+        if (!pan.modificata()) return bloccata();
+        if (lascia()) apriDocumento(crea, v);   // ridisegna coi valori salvati
+      } }, '🔒 Blocca'),
+      btnSalva);
+  };
+  v.piede.append(el('button', { class:'btng', style:'margin-right:auto;', onclick: chiudi }, 'Chiudi'),
+    ...(cfg.extra || []).map(b => el('button', { class:'btng', title: b.title || '', onclick: () => { if (!lascia()) return; v.chiudi(); b.fn(); } }, b.t)),
+    btnStampa, azioni);
+  bloccata();
+  if (!cfg.testata) return;
+  const p = await pannelloTestataDdt(cfg.testata.chiave, cfg.testata.def);
+  if (v.giro !== giro || !v.finestra.isConnected) return;   // finestra ridisegnata o chiusa nel frattempo
+  pan = p;
+  pan.onCambia = segna;
+  const c = pan.campi;
+  const campo = (et, inp, span) => el('div', { class:'field', style:'margin:0;min-width:0;' + (span ? 'grid-column:span ' + span + ';' : '') },
+    el('label', {}, et), inp);
+  [c.causale, c.aspetto, c.colli, c.pesoNetto, c.peso, c.porto, c.cura, c.vettore, c.inizio, c.luogo]
+    .forEach(i => { if (i) { i.style.width = '100%'; i.style.boxSizing = 'border-box'; } });
+  pan.info.style.marginTop = '8px';
+  boxTestata.replaceChildren(titoletto('Testata del trasporto'),
+    el('div', { style:'display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 12px;padding:10px 12px;'
+        + 'background:var(--sur2);border:1px solid var(--brd);border-radius:6px;' },
+      campo('Destinatario', c.destinatario, c.luogo ? 2 : 4), c.luogo ? campo('Luogo di destinazione', c.luogo, 2) : '',
+      campo('Causale del trasporto', c.causale), campo('Aspetto dei beni', c.aspetto), campo('N. colli', c.colli), campo('Resa (porto)', c.porto),
+      campo('Peso netto kg', c.pesoNetto), campo('Peso lordo kg', c.peso), campo('Trasporto a cura del', c.cura), campo('Vettore', c.vettore),
+      campo('Inizio trasporto', c.inizio), campo('Annotazioni', c.annotazioni, 3)),
+    pan.info);
+  btnStampa.disabled = false;
+  bloccata();
 }
 // Movimenti filtrati su un documento (la vecchia «Righe»), da un bottone del documento.
 function apriMovimentiDocumento(k) {
@@ -9164,11 +9228,11 @@ function docDdtUscita(k) {
   return { titolo: 'DDT ' + doc.numero + ' · ' + doc.nome, verso: 'uscita', tipo: mm[0].documento_tipo === 'RESO' ? 'Reso al cliente' : 'DDT in uscita',
     voci: [['Destinatario', doc.nome], ['Numero', el('span', { class:'mono' }, doc.numero)], ['Data DDT', fmtIT(doc.data)],
       ['Causale', doc.causale], ['Nota', doc.nota], ['Righe', mm.length + ' · ' + nfIT(pezzi) + ' pz']],
-    chiaveTestata: 'ddt-reso-' + k,
+    testata: { chiave: 'ddt-reso-' + k, def: { causale: doc.causale || 'Reso', inizio: null, annotazioni: doc.nota || '', aziendaId: doc.aziendaId },
+      stampa: (t) => stampaDdtReso(resoDaMovimenti(k) || doc, t) },
     colonne: [{ t:'Pos' }, { t:'Codice', mono:1 }, { t:'Descrizione' }, { t:'Da dove' }, { t:'Q.tà', dx:1 }, { t:'UM' }],
     righe: mm.map(m => ({ celle: [m.documento_pos, m.codice, m.descrizione, docDove(m), nfIT(Math.abs(Number(m.qta) || 0)), m.um] })),
     extra: [{ t:'Movimenti →', title:'Le righe di questo DDT in Movimenti', fn: () => apriMovimentiDocumento(k) }],
-    stampa: () => apriDdtReso(resoDaMovimenti(k)),
     nota: 'Le righe non si correggono dal gestionale: un errore si sistema con una rettifica.' };
 }
 function docDdtCliente(chiave) {
@@ -9188,7 +9252,9 @@ function docDdtCliente(chiave) {
   return { titolo: 'DDT ' + numero + ' · ' + (nomeAziendaDi(op0.cliente_id) || ''), verso: 'uscita', tipo: 'DDT al cliente',
     voci: [['Cliente', nomeAziendaDi(op0.cliente_id)], ['Numero', el('span', { class:'mono' }, numero)], ['Data DDT', fmtIT(s0.data)],
       ['Causale', s0.causale || ''], ['Ordini', ordini.join(', ')], ['Righe', speds.length + ' · ' + nfIT(pezzi) + ' pz']],
-    chiaveTestata: 'ddt-cliente-' + String(s0.data || '').slice(0, 4) + '-' + numero + '-' + (op0.cliente_id || ''),
+    testata: { chiave: 'ddt-cliente-' + String(s0.data || '').slice(0, 4) + '-' + numero + '-' + (op0.cliente_id || ''),
+      def: { causale: s0.causale || 'Vendita', inizio: null, annotazioni: '', aziendaId: op0.cliente_id },
+      stampa: (t) => stampaDdtCliente(speds, t) },
     colonne: [{ t:'Ordine / pos', mono:1 }, { t:'Rif. cliente', mono:1 }, { t:'Articolo' }, { t:'Note di riga' }, { t:'Pezzi', dx:1 }],
     righe: speds.map(s => {
       const o = opDi(s.operazione_id);
@@ -9205,7 +9271,6 @@ function docDdtCliente(chiave) {
           s.note ? el('div', { class:'sub', style:'font-size:11px;' }, s.note) : '') : '',
         nfIT(s.quantita)] };
     }),
-    stampa: () => apriStampaDdtCliente(speds),
     modifica: (v) => apriModificaDdtCliente(speds, v),
     titoloModifica: 'Correggi i pezzi, togli o aggiungi righe d’ordine, note di riga' };
 }
@@ -9239,10 +9304,10 @@ function docDdtTerzista(id) {
     voci: [['Terzista', nomeAziendaDi(x.terzista_id)], ['Numero', el('span', { class:'mono' }, num)],
       ['Data', x.inviato_il ? fmtIT(String(x.inviato_il).slice(0, 10)) : ''],
       ['Commesse', commesseDiRichiesta(x).map(etiOpTerzista).join(', ')], ['Righe', String(righe.length)], ['Nota', x.nota || '']],
-    chiaveTestata: 'ddt-testata-' + x.id,
+    testata: { chiave: 'ddt-testata-' + x.id, def: { causale: 'Conto lavorazione', inizio: x.inviato_il, annotazioni: x.nota || '', aziendaId: x.terzista_id },
+      stampa: (t) => stampaDdtTerzista(x, num, INTESTAZIONE_CABLOTEC.join('\n'), t) },
     colonne: [{ t:'Codice', mono:1 }, { t:'Descrizione' }, { t:'Q.tà', dx:1 }, { t:'UM' }],
     righe: righe.map(r => ({ celle: [r.codice, r.descrizione, nfIT(r.qta), r.um] })),
-    stampa: () => apriDdtTerzista(x),
     nota: 'Le righe sono quelle confermate alla spedizione («✓ Spedita»): non si correggono.' };
 }
 // STAMPA DEL DDT AL CLIENTE (29 nov, Nico: "anche i PDF sono assolutamente obbligatori").
