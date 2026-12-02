@@ -510,7 +510,33 @@ function righeFabbisognoSpecchio(o) {
   return righe.sort((a, b) => a.codice.localeCompare(b.codice, 'it', { numeric: true }));
 }
 
+// CODICI TRONCATI DA ALNUS (1 dic, Nico: «ti mando un caso»). A volte le stampe di Alnus
+// (giacenze del 23/11: 23 codici; movimenti del 30/11: 4) tagliano a 22 caratteri un codice
+// lungo e mettono «!?» in fondo: «EL50612FRAMO10A3GD1MB1!?» = EL50612FRAMO10A3GD1MB10_K.
+// Entrato cosi', il codice non corrisponde a niente (OF che non scendono, giacenza sotto un
+// codice fantasma) e il collaudo non se ne accorge (Alnus e noi sbagliati uguali).
+// `noti` = codici interi conosciuti; `candidatiDi(r)` (facoltativo) = i codici del documento
+// della riga (per un EA1 le righe del suo OF), che decidono fra prodotto e _K. Abbinato solo
+// se il candidato e' UNO; altrimenti `irrisolti` (chi importa si ferma e lo dice).
+function risolviCodiciTroncati(righe, noti, candidatiDi) {
+  const tutti = [...(noti || [])].map(c => String(c || '').trim().toUpperCase()).filter(c => c && !/!\?$/.test(c));
+  const risolti = [], irrisolti = [];
+  (righe || []).forEach(r => {
+    const c = String(r && r.codice || '').trim();
+    if (!/!\?$/.test(c)) return;
+    const pre = c.replace(/!\?$/, '').toUpperCase();
+    let cand = tutti.filter(n => n.length > pre.length && n.startsWith(pre));
+    const doc = typeof candidatiDi === 'function' ? (candidatiDi(r) || []).map(x => String(x || '').trim().toUpperCase()) : [];
+    const nelDoc = doc.filter(n => n.length > pre.length && n.startsWith(pre));
+    if (nelDoc.length) cand = [...new Set(nelDoc)];
+    cand = [...new Set(cand)];
+    if (cand.length === 1) { risolti.push({ da: c, a: cand[0] }); r.codice = cand[0]; }
+    else irrisolti.push({ codice: c, candidati: cand });
+  });
+  return { risolti, irrisolti };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { codiceDaExcel, collaudoGiacenze, tipoCollaudo, numAlnus, dataAlnus, leggiGiacenzeAlnus, leggiMovimentiAlnus, leggiOfAlnus, dataCella,
+  module.exports = { risolviCodiciTroncati, codiceDaExcel, collaudoGiacenze, tipoCollaudo, numAlnus, dataAlnus, leggiGiacenzeAlnus, leggiMovimentiAlnus, leggiOfAlnus, dataCella,
     magazzinoAlnus, MAGAZZINI_CONTATI_DI_SERIE, giacenzaAlnus, giacenzaContata, giacenzaGestionale, confrontoGiacenze, ofAlnusAperti, confrontoDaOrdinare, controlloGiacenze, righeFabbisognoSpecchio };
 }

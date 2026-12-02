@@ -7336,9 +7336,43 @@ async function inserisciATranche(tabella, righe) {
 const plAlnus = (n, uno, tanti) => nfIT(n) + ' ' + (n === 1 ? uno : tanti);
 const testoAlnus = async (f) => new TextDecoder('windows-1252').decode(await f.arrayBuffer());
 
+// CODICI TRONCATI DA ALNUS (1 dic): una stampa con codici tagliati e «!?» in fondo
+// (`risolviCodiciTroncati`, domain/alnus.js). Abbinati al codice vero quando ce n'e' uno
+// solo (per un movimento con OF decide la riga dell'OF); se ne resta anche uno irrisolto
+// l'import si ferma e li elenca: entrati cosi' finirebbero sotto un codice fantasma.
+async function codiciTroncatiAlnus(righe, cosa) {
+  if (!(righe || []).some(r => /!\?$/.test(String(r.codice || '').trim()))) return true;
+  if (codiciAnagrafica === undefined) await caricaCodiciAnagrafica();
+  if (state.ordiniFornitore == null && typeof caricaOrdiniFornitore === 'function') await caricaOrdiniFornitore();
+  const noti = new Set(codiciAnagrafica || []);
+  const metti = (c) => { const k = String(c || '').trim().toUpperCase(); if (k) noti.add(k); };
+  (state.ordiniFornitore || []).forEach(o => (o.righe || []).forEach(r => metti(r.codice)));
+  (state.articoli || []).forEach(a => { metti(a.codice); (Array.isArray(a.distinta) ? a.distinta : []).forEach(r => metti(r.codice)); });
+  (state.operazioni || []).forEach(o => (Array.isArray(o.materiali) ? o.materiali : []).forEach(r => metti(r.codice)));
+  const delDoc = (r) => {
+    const serie = String(r.tipo_doc || '').trim().toUpperCase();
+    if (!/^(OF|OL)$/.test(serie) || !r.numero_doc) return [];
+    const of = (state.ordiniFornitore || []).find(o => String(o.serie || 'OF').toUpperCase() === serie
+      && Number(o.numero) === Number(r.numero_doc) && (!r.anno_doc || Number(o.anno) === Number(r.anno_doc)));
+    return of ? (of.righe || []).map(x => x.codice) : [];
+  };
+  const x = risolviCodiciTroncati(righe, noti, delDoc);
+  if (x.irrisolti.length) {
+    alert('Import delle ' + cosa + ' fermato: Alnus ha tagliato ' + plAlnus(x.irrisolti.length, 'codice', 'codici') + ' (con «!?» in fondo) '
+      + 'e non si capisce a quale codice vero corrispondono:\n\n'
+      + x.irrisolti.slice(0, 15).map(z => '• ' + z.codice + (z.candidati.length ? ' → ' + z.candidati.join(' oppure ') : ' → nessun codice conosciuto')).join('\n')
+      + (x.irrisolti.length > 15 ? '\n… e altri ' + (x.irrisolti.length - 15) : '')
+      + '\n\nNon è stato salvato niente. Rifai la stampa in Alnus coi codici interi, o dimmi quali sono.');
+    return false;
+  }
+  if (x.risolti.length) toast(plAlnus(x.risolti.length, 'codice tagliato da Alnus abbinato', 'codici tagliati da Alnus abbinati') + ' al codice vero: '
+    + x.risolti.slice(0, 4).map(z => z.da + ' → ' + z.a).join(', ') + (x.risolti.length > 4 ? '…' : ''), 'ok', 12000);
+  return true;
+}
 async function importaGiacenzeAlnus(f, poi) {
   const g = leggiGiacenzeAlnus(await testoAlnus(f));
   if (g.errore) return toast(g.errore, 'err', 9000);
+  if (!(await codiciTroncatiAlnus(g.righe, 'giacenze'))) return;
   if (!g.preso_il) return toast('Non trovo data e ora della stampa nella prima riga: senza, la giacenza non si lega ai movimenti.', 'err', 9000);
   const A = state.alnus || {};
   const codici = new Set(g.righe.map(r => r.codice)).size;
@@ -7523,6 +7557,7 @@ async function sincronizzaOfAlnus(righe, presoIl) {
 async function importaMovimentiAlnus(f, poi) {
   const m = leggiMovimentiAlnus(await testoAlnus(f));
   if (m.errore) return toast(m.errore, 'err', 9000);
+  if (!(await codiciTroncatiAlnus(m.righe, 'movimenti'))) return;
   if (!m.righe.length) return toast('Nessun movimento nella stampa.', 'err');
   const ap = state.alnus && state.alnus.apertura;
   const tAp = ap ? Date.parse(ap.preso_il) : null;

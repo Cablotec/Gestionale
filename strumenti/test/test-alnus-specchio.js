@@ -282,5 +282,20 @@ sez('Giacenza del gestionale (foto Alnus + nostri fatti)');
   t('senza fatti dopo la foto: identica ad Alnus', A.confrontoGiacenze(zero.per, al, MAG).every(x => x.differenza === 0));
 }
 
+sez('Codici troncati da Alnus con «!?» (1 dic)');
+{
+  const noti = ['EL50612FRAMO10A3GD1MB10', 'EL50612FRAMO10A3GD1MB10_K', 'EL50811EMAN04K3GD32490_KW', 'ALTRO'];
+  const r1 = [{ codice: 'EL50811EMAN04K3GD32490!?' }];
+  const x1 = A.risolviCodiciTroncati(r1, noti);
+  t('troncato con un solo candidato: abbinato', r1[0].codice === 'EL50811EMAN04K3GD32490_KW' && x1.risolti.length === 1 && !x1.irrisolti.length);
+  const r2 = [{ codice: 'EL50612FRAMO10A3GD1MB1!?' }];
+  const x2 = A.risolviCodiciTroncati(r2, noti);
+  t('prodotto o _K senza documento: irrisolto, codice lasciato', r2[0].codice === 'EL50612FRAMO10A3GD1MB1!?' && x2.irrisolti[0].candidati.length === 2);
+  const r3 = [{ codice: 'EL50612FRAMO10A3GD1MB1!?', of: 816 }, { codice: 'ALTRO' }];
+  const x3 = A.risolviCodiciTroncati(r3, noti, r => r.of === 816 ? ['EL50612FRAMO10A3GD1MB10_K', 'X'] : []);
+  t("il codice dell'OF decide fra prodotto e _K", r3[0].codice === 'EL50612FRAMO10A3GD1MB10_K' && r3[1].codice === 'ALTRO' && x3.risolti.length === 1);
+  t('senza candidati: irrisolto', A.risolviCodiciTroncati([{ codice: 'ZZZ!?' }], noti).irrisolti[0].candidati.length === 0);
+}
+
 console.log('\n' + ok + ' ok, ' + ko + ' KO');
 process.exit(ko ? 1 : 0);
