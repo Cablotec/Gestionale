@@ -6026,8 +6026,8 @@ function veloTerzista(titolo, larghezza) {
   api.titolo = (t) => { h2.textContent = t; };
   return api;
 }
-// La STESSA finestra riusata (2 dic, documento intero: «🔓 Sblocca» trasforma la vista in
-// modifica senza aprirne un'altra). Senza `v0` ne apre una nuova come prima.
+// La STESSA finestra riusata (2 dic): il documento intero si ridisegna dentro la sua finestra
+// (dopo Salva o Blocca) invece di aprirne un'altra. Senza `v0` ne apre una nuova.
 function veloRiusa(v0, titolo, larghezza) {
   if (!v0) return veloTerzista(titolo, larghezza);
   v0.corpo.replaceChildren(); v0.piede.replaceChildren();
@@ -6467,6 +6467,21 @@ async function scriviTestataDdt(chiave, testata) {
 // di Documenti (`apriDocumento`, Nico: "tutta questa parte qui la vorrei in una sola
 // schermata, in testata e modificabile"). Il chiamante dispone i campi (`p.campi`).
 // `p.onCambia` si chiama a ogni modifica; `p.salva()` → true se salvata nel database.
+// ELENCHI AL POSTO DEI CAMPI LIBERI (2 dic, Nico: "il destinatario, la causale del trasporto e
+// resa può essere scelto da un elenco e non scrivendo a campo libero"). Una voce gia' salvata
+// che non e' in elenco (scritta a mano prima) resta, in fondo, per non perderla.
+const RESE_DDT = ['Franco', 'Franco destino', 'Assegnato', 'EXW', 'FCA', 'DAP', 'DDP'];
+const CAUSALI_TRASPORTO = () => [...new Set([...CAUSALI_DDT_USCITA, 'Conto lavorazione'])];
+function selectDaElenco(voci, valore) {
+  const v = String(valore || '');
+  const tutte = v && !voci.includes(v) ? [...voci, v] : voci;
+  const s = el('select', {}, ...tutte.map(t => el('option', { value: t }, t + (t === v && !voci.includes(v) ? ' (scritta a mano)' : ''))));
+  s.value = v || voci[0];
+  return s;
+}
+// Il destinatario fissato: i dati dell'anagrafica senza l'id (si confrontano solo questi).
+const CAMPI_DEST = ['nome', 'via', 'cap', 'citta', 'provincia', 'p_iva'];
+const stessoDest = (a, b) => CAMPI_DEST.every(k => ((a && a[k]) || null) === ((b && b[k]) || null));
 async function pannelloTestataDdt(chiaveLoc, def) {
   let salvata = {};
   try { salvata = JSON.parse(localStorage.getItem(chiaveLoc) || '{}') || {}; } catch (e) { salvata = {}; }
@@ -6474,12 +6489,12 @@ async function pannelloTestataDdt(chiaveLoc, def) {
   if (db.testata) salvata = db.testata;
   const p = { onCambia: null };
   const cambia = () => { if (typeof p.onCambia === 'function') p.onCambia(); };
-  const inCaus = el('input', { type:'text', value: salvata.causale || def.causale || '' });
+  const inCaus = selectDaElenco(CAUSALI_TRASPORTO(), salvata.causale || def.causale || '');
   const inAsp = el('input', { type:'text', value: salvata.aspetto || 'Sfuso' });
   const inColli = el('input', { type:'text', inputmode:'numeric', value: salvata.colli || '' });
   const inPesoN = el('input', { type:'text', inputmode:'decimal', value: salvata.pesoNetto || '' });
   const inPeso = el('input', { type:'text', inputmode:'decimal', value: salvata.peso || '' });
-  const inPorto = el('input', { type:'text', value: salvata.porto || 'Franco' });
+  const inPorto = selectDaElenco(RESE_DDT, salvata.porto || 'Franco');
   const selCura = el('select', {}, ...['Mittente', 'Destinatario', 'Vettore'].map(t => el('option', { value: t }, t)));
   selCura.value = salvata.cura || 'Mittente';
   const inVett = el('input', { type:'text', value: salvata.vettore || '', placeholder:'Solo se a cura del vettore' });
@@ -6489,38 +6504,52 @@ async function pannelloTestataDdt(chiaveLoc, def) {
   const inInizio = el('input', { type:'datetime-local', value: salvata.inizio || inizioDef });
   const inAnn = el('textarea', { rows:'2', style:'width:100%;font-size:12px;' });
   inAnn.value = salvata.annotazioni != null ? salvata.annotazioni : (def.annotazioni || '');
+  // IL DESTINATARIO DA ELENCO (2 dic): le aziende, quella del documento in testa. Di serie
+  // quella fissata nella testata salvata (per id, o per nome se salvata prima), poi quella
+  // del documento. Cambiandolo si fissano i dati del nuovo e cambiano i luoghi proposti.
+  const aziende = (state.aziende || []).slice().sort((a, b) => (b.id === def.aziendaId) - (a.id === def.aziendaId)
+    || (!!b.is_cliente - !!a.is_cliente) || String(a.nome || '').localeCompare(String(b.nome || ''), 'it'));
+  const sd = salvata.destinatario;
+  const idIniziale = (sd && sd.azienda_id && aziende.some(a => a.id === sd.azienda_id) ? sd.azienda_id : null)
+    || (sd && sd.nome ? (aziende.find(a => a.nome === sd.nome) || {}).id : null) || def.aziendaId || '';
+  const selDest = el('select', { style:'width:100%;' },
+    idIniziale ? '' : el('option', { value:'' }, '— scegli il destinatario —'),
+    ...aziende.map(a => el('option', { value: a.id }, (a.nome || '—') + (a.id === def.aziendaId ? '  (del documento)' : ''))));
+  selDest.value = idIniziale;
+  const azDi = () => aziende.find(a => a.id === selDest.value) || null;
+  let destinatario = sd || destinatarioDaAnagrafica(azDi());
   // LUOGO DI DESTINAZIONE (30 nov): la sede del destinatario o uno dei suoi luoghi
   // (`aziende.destinazioni`); di serie quello ricordato per questo DDT, poi il ★, poi la sede.
-  const azDest = def.aziendaId ? (state.aziende || []).find(a => a.id === def.aziendaId) : null;
-  const luoghi = azDest && Array.isArray(azDest.destinazioni) ? azDest.destinazioni.filter(d => d && (d.via || d.citta)) : [];
+  let luoghi = [];
   const chiaveLuogo = (d) => [d.nome, d.via, d.cap, d.citta].map(x => x || '').join('|');
-  const selLuogo = el('select', {}, el('option', { value:'' }, 'Sede del destinatario (indirizzo dell\'anagrafica)'),
-    ...luoghi.map((d, i) => el('option', { value: String(i) }, [d.nome, d.via, d.citta].filter(Boolean).join(' · ') + (d.predefinita ? ' ★' : ''))));
-  const iRic = salvata.luogo ? luoghi.findIndex(d => chiaveLuogo(d) === chiaveLuogo(salvata.luogo)) : -1;
-  const iPred = luoghi.findIndex(d => d.predefinita);
-  selLuogo.value = salvata.luogo === null ? '' : String(iRic >= 0 ? iRic : (salvata.luogo === undefined && iPred >= 0 ? iPred : ''));
-  // Il destinatario: quello fissato nella testata salvata, altrimenti l'anagrafica di adesso.
-  const azAnag = azDest;
-  let destinatario = salvata.destinatario || destinatarioDaAnagrafica(azAnag);
-  // CAMPO COME GLI ALTRI (30 nov, Nico: "il campo destinatario mettilo come gli altri"):
-  // etichetta sopra, casella in sola lettura, accanto al Luogo di destinazione.
-  const testoDest = (d) => d ? [d.nome, cartaIndirizzo(d).join(', '), d.p_iva ? 'P.IVA ' + d.p_iva : ''].filter(Boolean).join(' · ') : '—';
-  const inDest = el('input', { type:'text', readonly:'readonly', style:'width:100%;' });
+  const selLuogo = el('select', {});
+  const disegnaLuoghi = (ricordato) => {
+    const az = azDi();
+    luoghi = az && Array.isArray(az.destinazioni) ? az.destinazioni.filter(d => d && (d.via || d.citta)) : [];
+    selLuogo.replaceChildren(el('option', { value:'' }, luoghi.length ? 'Sede del destinatario (indirizzo dell\'anagrafica)' : 'Sede del destinatario (nessun altro luogo in anagrafica)'),
+      ...luoghi.map((d, i) => el('option', { value: String(i) }, [d.nome, d.via, d.citta].filter(Boolean).join(' · ') + (d.predefinita ? ' ★' : ''))));
+    const iRic = ricordato ? luoghi.findIndex(d => chiaveLuogo(d) === chiaveLuogo(ricordato)) : -1;
+    const iPred = luoghi.findIndex(d => d.predefinita);
+    selLuogo.value = ricordato === null ? '' : String(iRic >= 0 ? iRic : (ricordato === undefined && iPred >= 0 ? iPred : ''));
+  };
+  disegnaLuoghi(salvata.luogo);
+  const testoDest = (d) => d ? [cartaIndirizzo(d).join(', '), d.p_iva ? 'P.IVA ' + d.p_iva : ''].filter(Boolean).join(' · ') : '—';
   const notaDest = el('div', { class:'sub', style:'font-size:11px;margin-top:3px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;' });
-  const boxDest = el('div', {}, inDest, notaDest);
+  const boxDest = el('div', {}, selDest, notaDest);
   let attivo = true;
   const disegnaDest = () => {
-    const anag = destinatarioDaAnagrafica(azAnag);
-    const diverso = anag && JSON.stringify(anag) !== JSON.stringify(destinatario);
-    inDest.value = testoDest(destinatario); inDest.title = inDest.value;
+    const anag = destinatarioDaAnagrafica(azDi());
+    const diverso = anag && !stessoDest(anag, destinatario);
     notaDest.innerHTML = '';
-    notaDest.append(el('span', { style: diverso ? 'color:var(--or);' : '' },
-      salvata.destinatario && JSON.stringify(salvata.destinatario) !== JSON.stringify(destinatario) ? 'ripreso dall\'anagrafica: si fissa al «💾 Salva»'
-      : salvata.destinatario ? (diverso ? '⚠ in anagrafica ora è «' + testoDest(anag) + '»' : 'fissato sulla bolla')
-      : 'dall\'anagrafica: si fissa al «💾 Salva»'));
+    notaDest.append(el('span', { style: diverso ? 'color:var(--or);' : '', title: testoDest(destinatario) },
+      (destinatario ? testoDest(destinatario) + ' · ' : '')
+      + (salvata.destinatario && !stessoDest(salvata.destinatario, destinatario) ? 'cambiato: si fissa al «💾 Salva»'
+        : salvata.destinatario ? (diverso ? '⚠ in anagrafica ora è «' + testoDest(anag) + '»' : 'fissato sulla bolla')
+        : 'dall\'anagrafica: si fissa al «💾 Salva»')));
     if (diverso && attivo) notaDest.append(el('button', { type:'button', class:'btnsm', style:'padding:0 6px;font-size:11px;',
       onclick: () => { destinatario = anag; disegnaDest(); cambia(); } }, '⟳ Riprendi dall\'anagrafica'));
   };
+  selDest.addEventListener('change', () => { destinatario = destinatarioDaAnagrafica(azDi()); disegnaLuoghi(undefined); disegnaDest(); });
   disegnaDest();
   // ULTIMO SALVATAGGIO in vista (30 nov, Nico: "dove mostra chi l'ha salvata per ultima?").
   const infoSalv = el('div', { style:'font-size:12px;padding:6px 10px;border-radius:4px;background:var(--sur2);' });
@@ -6531,18 +6560,21 @@ async function pannelloTestataDdt(chiaveLoc, def) {
     infoSalv.style.color = db.assente ? 'var(--or)' : '';
   };
   disegnaInfo();
+  // Il destinatario salvato porta anche l'id dell'azienda scelta (`azienda_id`), che la
+  // stampa ignora; il confronto «modificata» lo guarda insieme ai dati.
   const leggi = () => ({ causale: inCaus.value.trim(), aspetto: inAsp.value.trim(), colli: inColli.value.trim(),
     pesoNetto: inPesoN.value.trim(), peso: inPeso.value.trim(), porto: inPorto.value.trim(), cura: selCura.value, vettore: inVett.value.trim(),
-    inizio: inInizio.value, annotazioni: inAnn.value.trim(), destinatario,
+    inizio: inInizio.value, annotazioni: inAnn.value.trim(),
+    destinatario: destinatario ? Object.assign({}, destinatario, { azienda_id: selDest.value || null }) : null,
     ...(luoghi.length ? { luogo: selLuogo.value === '' ? null : luoghi[Number(selLuogo.value)] } : {}) });
   // SALVA A PARTE (30 nov): la stampa usa i valori a schermo e non salva; `base` = cio'
   // che e' salvato (o proposto, se mai salvato).
   let base = JSON.stringify(leggi());
   if (db.testata && !db.testata.destinatario) base = JSON.stringify(Object.assign(JSON.parse(base), { destinatario: null }));
-  const inputs = [inCaus, inAsp, inColli, inPesoN, inPeso, inPorto, selCura, inVett, inInizio, inAnn, selLuogo];
+  const inputs = [selDest, inCaus, inAsp, inColli, inPesoN, inPeso, inPorto, selCura, inVett, inInizio, inAnn, selLuogo];
   inputs.forEach(x => { x.addEventListener('input', cambia); x.addEventListener('change', cambia); });
   Object.assign(p, {
-    campi: { destinatario: boxDest, luogo: luoghi.length ? selLuogo : null, causale: inCaus, aspetto: inAsp, colli: inColli,
+    campi: { destinatario: boxDest, luogo: selLuogo, causale: inCaus, aspetto: inAsp, colli: inColli,
       pesoNetto: inPesoN, peso: inPeso, porto: inPorto, cura: selCura, vettore: inVett, inizio: inInizio, annotazioni: inAnn },
     info: infoSalv, leggi,
     modificata: () => JSON.stringify(leggi()) !== base,
@@ -9078,35 +9110,42 @@ function documentiRegistro() {
 // schermata con l'intera testata e informazioni, dove magari sbloccandola possa andare a fare
 // le varie modifiche, senza avere fino a 3 pulsanti (DDT, righe e modifica)"). ═══
 // Una finestra per ogni tipo di documento: testata (come l'ordine intero), testata del
-// trasporto (per i DDT che escono), righe in sola lettura. Piede: Chiudi · altri
+// trasporto (per i DDT che escono, `pannelloTestataDdt`), righe. Piede: Chiudi · altri
 // collegamenti · 🖨 Stampa DDT · 🔓 Sblocca per modificare (admin).
-// TESTATA DEL TRASPORTO IN SCHERMATA (2 dic, Nico: "tutta questa parte qui la vorrei in una
-// sola schermata, in testata e modificabile"): i campi di `pannelloTestataDdt` stanno nella
-// finestra, spenti finche' il documento e' bloccato. Sbloccato: si scrivono, «💾 Salva»
-// li salva, «✎ Modifica righe» porta alla modifica delle righe, «🔒 Blocca» torna indietro.
-// La stampa usa i valori a schermo (come prima: stampare non salva). Senza testata (DDT
-// ricevuti, rientri) «Sblocca» porta subito alla modifica delle righe.
-// La modifica delle righe trasforma la STESSA finestra (`apriModificaDdt`,
-// `apriModificaDdtCliente`, `apriRientroTerzista` con `v0`); «🔒 Annulla» torna alla vista.
-// `crea()` rilegge lo stato a ogni disegno. Ogni `docXxx` ritorna la descrizione o null.
+// ⚠⚠ SI MODIFICA DOVE SI LEGGE (2 dic, Nico: "quando sblocco non voglio cliccare ancora su
+// modifica righe [...] non mi piace il cambio totale di impaginazione [...] vorrei cambiare
+// questi campi come li vedo, senza stravolgere l'esperienza all'operatore"). Sbloccato, la
+// STESSA impaginazione diventa modificabile: i campi della testata del trasporto si accendono
+// e `cfg.sblocca(ui)` trasforma in caselle le voci e le celle che quel documento sa
+// correggere (pezzi, note, numero, data…). UN solo «💾 Salva» per testata e righe; «🔒 Blocca»
+// torna alla sola lettura buttando le modifiche (con conferma). Non ricreare una finestra di
+// modifica a parte: e' quella che Nico ha chiesto di togliere.
+// `cfg.sblocca(ui)` → { modificata(), errore() (testo o null), salva() → false | true | { crea } }
+// con ui = { voce(etichetta) → nodo del valore, cella(riga, colonna) → td, tbody, td(x, col), cambia() }.
+// La stampa usa i valori a schermo (stampare non salva). `crea()` rilegge lo stato a ogni disegno.
 async function apriDocumento(crea, v0) {
   const cfg = crea();
   if (!cfg) { if (v0) v0.chiudi(); return toast('Documento non trovato: premi ⟳ Aggiorna', 'err'); }
   const v = veloRiusa(v0, cfg.titolo, 1180);
-  v.annulla = null;
   const giro = v.giro = (v.giro || 0) + 1;
   const admin = eAdminOra();
   const ent = cfg.verso === 'entrata';
   let pan = null;   // il pannello della testata, quando letto
-  const voce = (et, val) => el('div', {}, el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' }, et),
-    el('div', { style:'font-size:13px;font-weight:600;margin-top:2px;overflow-wrap:anywhere;' }, val == null || val === '' ? '—' : val));
+  let ed = null;    // la modifica delle voci e delle righe, da sbloccato
+  const vociVal = new Map();
+  const voce = (et, val) => {
+    const nodo = el('div', { style:'font-size:13px;font-weight:600;margin-top:2px;overflow-wrap:anywhere;' }, val == null || val === '' ? '—' : val);
+    vociVal.set(et, nodo);
+    return el('div', {}, el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' }, et), nodo);
+  };
   const riquadro = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;padding:10px 12px;'
     + 'background:var(--sur2);border:1px solid var(--brd);border-radius:6px;margin-bottom:12px;';
   const titoletto = (t) => el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;' }, t);
   const stato = el('span', { class:'sub', style:'margin-left:auto;font-size:11px;' });
-  const puoSbloccare = admin && (cfg.modifica || cfg.testata);
+  const puoSbloccare = admin && !!(cfg.sblocca || cfg.testata);
   const disegnaStato = (sbl) => {
-    stato.textContent = sbl ? '🔓 Sbloccato: la testata si modifica' : puoSbloccare ? '🔒 Bloccato: «Sblocca per modificare» per correggerlo' : '🔒 Sola lettura';
+    stato.textContent = sbl ? '🔓 Sbloccato: ' + (cfg.sblocca ? (cfg.testata ? 'testata e righe' : 'il documento') : 'la testata') + ' si modificano qui'
+      : puoSbloccare ? '🔒 Bloccato: «Sblocca per modificare» per correggerlo' : '🔒 Sola lettura';
     stato.style.color = sbl ? 'var(--or)' : '';
   };
   disegnaStato(false);
@@ -9122,47 +9161,62 @@ async function apriDocumento(crea, v0) {
   const boxTestata = cfg.testata ? el('div', { style:'margin-bottom:14px;' }, titoletto('Testata del trasporto'),
     el('div', { class:'sub', style:'font-size:12px;' }, 'Lettura…')) : null;
   if (boxTestata) v.corpo.append(boxTestata);
-  // Le righe, in sola lettura.
+  // Le righe.
+  const td = (x, i) => el('td', { class: cfg.colonne[i].dx ? 'tr mono' : (cfg.colonne[i].mono ? 'mono' : ''),
+    style:'font-size:12px;vertical-align:top;' + (cfg.colonne[i].dx ? 'white-space:nowrap;font-weight:700;' : '') }, x == null || x === '' ? '—' : x);
   const tbl = el('table', { class:'rt' });
   tbl.append(el('thead', {}, el('tr', {}, ...cfg.colonne.map(c => el('th', { class: c.dx ? 'tr' : '' }, c.t)))));
   const tb = el('tbody');
-  cfg.righe.forEach(r => tb.append(el('tr', { style: r.stile || '' }, ...r.celle.map((x, i) =>
-    el('td', { class: cfg.colonne[i].dx ? 'tr mono' : (cfg.colonne[i].mono ? 'mono' : ''),
-      style:'font-size:12px;vertical-align:top;' + (cfg.colonne[i].dx ? 'white-space:nowrap;font-weight:700;' : '') }, x == null || x === '' ? '—' : x)))));
+  const celle = cfg.righe.map(r => { const tds = r.celle.map(td); tb.append(el('tr', { style: r.stile || '' }, ...tds)); return tds; });
   if (!cfg.righe.length) tb.append(el('tr', {}, el('td', { colspan: String(cfg.colonne.length), class:'sub' }, 'Nessuna riga.')));
   tbl.append(tb);
   v.corpo.append(titoletto('Righe · ' + cfg.righe.length), el('div', { style:'overflow-x:auto;' }, tbl));
 
-  // Uscita con la testata cambiata e non salvata = conferma (Chiudi, ✕, Esc, collegamenti).
-  const lascia = () => !pan || !pan.modificata()
-    || confirm('Hai modificato la testata senza salvarla.\n\nUscire e perdere le modifiche?');
+  const modificata = () => !!((pan && pan.modificata()) || (ed && ed.modificata()));
+  // Uscita con modifiche non salvate = conferma (Chiudi, ✕, Esc, collegamenti, Blocca).
+  const lascia = () => !modificata() || confirm('Hai modifiche non salvate.\n\nUscire e perderle?');
   const chiudi = () => { if (lascia()) v.chiudi(); };
   window.__confermaChiudi = chiudi;
   v.guardia = chiudi;   // ✕
-  const modificaRighe = () => { if (!lascia()) return; v.annulla = () => apriDocumento(crea, v); cfg.modifica(v); };
   const btnStampa = cfg.testata ? el('button', { class:'btng', title:'Stampa con i valori a schermo (fac simile): stampare non salva', disabled:'disabled',
     onclick: () => { if (pan) cfg.testata.stampa(pan.leggi()); } }, '🖨 Stampa DDT') : '';
-  const btnSalva = el('button', { class:'btng', onclick: async () => {
-    if (!pan) return; btnSalva.disabled = true; await pan.salva(); btnSalva.disabled = false; } }, '💾 Salva');
-  const segna = () => { const m = pan && pan.modificata(); btnSalva.textContent = m ? '💾 Salva *' : '💾 Salva'; btnSalva.className = m ? 'btnp' : 'btng'; };
+  const btnSalva = el('button', { class:'btng' }, '💾 Salva');
+  const segna = () => { const m = modificata(); btnSalva.textContent = m ? '💾 Salva *' : '💾 Salva'; btnSalva.className = m ? 'btnp' : 'btng'; };
+  btnSalva.onclick = async () => {
+    const err = ed && ed.errore();
+    if (err) return toast(err, 'err', 8000);
+    if (!modificata()) return toast('Nessuna modifica da salvare', 'err');
+    btnSalva.disabled = true;
+    try {
+      // Prima la testata (non tocca il magazzino), poi le righe (tutto o niente nel database).
+      if (pan && pan.modificata() && !(await pan.salva())) return;
+      let dopo = crea;
+      if (ed && ed.modificata()) {
+        const r = await ed.salva();
+        if (!r) return;
+        if (r.crea) dopo = r.crea;
+      }
+      if (state.currentTab === 'documenti') renderTab('documenti');
+      apriDocumento(dopo, v);   // di nuovo bloccato, coi dati salvati
+    } finally { btnSalva.disabled = false; }
+  };
+  const ui = { voce: (et) => vociVal.get(et), cella: (i, j) => celle[i] && celle[i][j], tbody: tb, td, cambia: () => segna() };
   const azioni = el('span', { style:'display:flex;gap:8px;' });
   const bloccata = () => {
     disegnaStato(false);
     if (pan) pan.abilita(false);
-    azioni.replaceChildren(puoSbloccare ? el('button', { class:'btnp', title: cfg.testata
-        ? 'Rende modificabile la testata del trasporto' + (cfg.modifica ? '; da lì anche le righe' : '')
-        : (cfg.titoloModifica || 'Correggi il documento'),
-      disabled: cfg.testata && !pan ? 'disabled' : null,
-      onclick: () => { if (cfg.testata) sbloccata(); else modificaRighe(); } }, '🔓 Sblocca per modificare') : '');
+    azioni.replaceChildren(puoSbloccare ? el('button', { class:'btnp', title: cfg.titoloModifica || 'Rende modificabile il documento qui, così com\'è',
+      disabled: cfg.testata && !pan ? 'disabled' : null, onclick: sbloccata }, '🔓 Sblocca per modificare') : '');
   };
   const sbloccata = () => {
     disegnaStato(true);
-    pan.abilita(true); segna();
+    if (pan) pan.abilita(true);
+    if (cfg.sblocca) ed = cfg.sblocca(ui);
+    segna();
     azioni.replaceChildren(
-      cfg.modifica ? el('button', { class:'btng', title: cfg.titoloModifica || 'Correggi le righe', onclick: modificaRighe }, '✎ Modifica righe') : '',
-      el('button', { class:'btng', title:'Torna in sola lettura', onclick: () => {
-        if (!pan.modificata()) return bloccata();
-        if (lascia()) apriDocumento(crea, v);   // ridisegna coi valori salvati
+      el('button', { class:'btng', title:'Torna in sola lettura: le modifiche non salvate si perdono', onclick: () => {
+        if (!modificata()) { if (!ed) return bloccata(); return apriDocumento(crea, v); }
+        if (lascia()) apriDocumento(crea, v);
       } }, '🔒 Blocca'),
       btnSalva);
   };
@@ -9184,14 +9238,16 @@ async function apriDocumento(crea, v0) {
   boxTestata.replaceChildren(titoletto('Testata del trasporto'),
     el('div', { style:'display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 12px;padding:10px 12px;'
         + 'background:var(--sur2);border:1px solid var(--brd);border-radius:6px;' },
-      campo('Destinatario', c.destinatario, c.luogo ? 2 : 4), c.luogo ? campo('Luogo di destinazione', c.luogo, 2) : '',
+      campo('Destinatario', c.destinatario, 2), campo('Luogo di destinazione', c.luogo, 2),
       campo('Causale del trasporto', c.causale), campo('Aspetto dei beni', c.aspetto), campo('N. colli', c.colli), campo('Resa (porto)', c.porto),
       campo('Peso netto kg', c.pesoNetto), campo('Peso lordo kg', c.peso), campo('Trasporto a cura del', c.cura), campo('Vettore', c.vettore),
       campo('Inizio trasporto', c.inizio), campo('Annotazioni', c.annotazioni, 3)),
     pan.info);
   btnStampa.disabled = false;
-  bloccata();
+  if (ed) { pan.abilita(true); segna(); } else bloccata();   // sbloccato prima che la testata arrivasse: resta sbloccato
 }
+// Le caselle della modifica in linea, piccole come il testo che sostituiscono.
+const casellaDoc = (attr) => el('input', Object.assign({ type:'text', style:'font-size:12px;padding:3px 6px;box-sizing:border-box;' }, attr || {}));
 // Movimenti filtrati su un documento (la vecchia «Righe»), da un bottone del documento.
 function apriMovimentiDocumento(k) {
   movFiltroTipo = ''; movFiltroMitt = ''; movFiltroOrd = ''; movCerca = '';
@@ -9199,6 +9255,9 @@ function apriMovimentiDocumento(k) {
 }
 const docDove = (m) => (m.presso_id ? (eReparto(m.presso_id) ? NOME_REPARTO : nomeAziendaDi(m.presso_id)) : 'sede')
   + (m.operazione_id ? ' · ' + etiOpTerzista((state.operazioni || []).find(o => o.id === m.operazione_id)) : '');
+// DDT RICEVUTO, sbloccato: numero e data nella testata, quantita' nella sua colonna
+// (0 = la riga si toglie). Scrive solo `mov_modifica_ddt` (admin, tutto o niente, traccia
+// nella nota). Il residuo degli OF si ricalcola da solo.
 function docDdtRicevuto(k) {
   const mm = (state.movimenti || []).filter(m => m.tipo === 'carico' && m.documento_tipo !== 'PRODUZIONE' && movChiaveDoc(m) === k)
     .sort((a, b) => String(a.documento_pos || '').localeCompare(String(b.documento_pos || ''), 'it', { numeric: true }));
@@ -9207,17 +9266,62 @@ function docDdtRicevuto(k) {
   const ordini = [...new Set(mm.map(m => m.ordine_rif).filter(Boolean))];
   const fuori = mm.filter(m => m.fuori_giacenza).length;
   const nome = m0.mittente || nomeAziendaDi(m0.azienda_id) || '—';
+  const dataDi = (m) => String(m.documento_data || m.data || '').slice(0, 10);
   return { titolo: (m0.documento_tipo || 'DDT') + ' ' + m0.documento_numero + ' · ' + nome, verso: 'entrata', tipo: 'DDT ricevuto',
     voci: [['Mittente', nome], ['Numero', el('span', { class:'mono' }, m0.documento_numero)],
-      ['Data DDT', fmtIT(String(m0.documento_data || m0.data || '').slice(0, 10))],
+      ['Data DDT', fmtIT(dataDi(m0))],
       ['Ordini', ordini.join(', ')], ['Righe', String(mm.length)],
       ['In giacenza', fuori ? (mm.length - fuori) + ' righe · ' + fuori + ' solo registro' : 'tutte']],
     colonne: [{ t:'Pos' }, { t:'Codice', mono:1 }, { t:'Descrizione' }, { t:'Ordine', mono:1 }, { t:'Q.tà', dx:1 }, { t:'UM' }, { t:'Nota' }],
     righe: mm.map(m => ({ celle: [m.documento_pos, m.codice, m.descrizione, m.ordine_rif, nfIT(m.qta), m.um,
       [m.fuori_giacenza ? 'solo registro' : '', m.note].filter(Boolean).join(' · ')] })),
     extra: [{ t:'Movimenti →', title:'Le righe di questo DDT in Movimenti', fn: () => apriMovimentiDocumento(k) }],
-    modifica: m0.documento_tipo === 'DDT' && m0.azienda_id ? (v) => apriModificaDdt(k, v) : null,
-    titoloModifica: 'Correggi numero, data o quantità' };
+    titoloModifica: 'Rende modificabili numero, data e quantità',
+    sblocca: m0.documento_tipo === 'DDT' && m0.azienda_id ? (ui) => {
+      const inNum = segnaObbligatorio(casellaDoc({ class:'mono', value: m0.documento_numero || '', style:'font-size:12px;padding:3px 6px;width:100%;box-sizing:border-box;' }));
+      const inData = casellaDoc({ type:'date', value: dataDi(m0) });
+      ui.voce('Numero').replaceChildren(inNum); ui.voce('Data DDT').replaceChildren(inData);
+      const nq = new Map(mm.map(r => [r.id, Number(r.qta) || 0]));
+      mm.forEach((r, i) => {
+        const inQ = casellaDoc({ inputmode:'decimal', class:'mono', value: nfIT(r.qta), style:'font-size:12px;padding:3px 6px;width:90px;text-align:right;' });
+        const st = el('div', { class:'sub', style:'font-size:10.5px;font-weight:400;' });
+        inQ.oninput = () => {
+          const n = numeroDaTesto(inQ.value);
+          nq.set(r.id, n == null || isNaN(n) ? NaN : n);
+          const q = nq.get(r.id);
+          st.textContent = q === 0 ? 'si toglie' : (!isNaN(q) && q !== Number(r.qta)) ? 'era ' + nfIT(r.qta) : '';
+          st.style.color = q === 0 ? 'var(--red)' : 'var(--or)';
+          ui.cambia();
+        };
+        ui.cella(i, 4).replaceChildren(inQ, st);
+      });
+      [inNum, inData].forEach(x => x.addEventListener('input', ui.cambia));
+      const cambiate = () => mm.filter(r => nq.get(r.id) !== Number(r.qta));
+      const testata = () => inNum.value.trim() !== m0.documento_numero || inData.value !== dataDi(m0);
+      return {
+        modificata: () => testata() || cambiate().length > 0,
+        errore: () => !inNum.value.trim() ? 'Scrivi il numero del DDT' : !inData.value ? 'Manca la data del DDT'
+          : cambiate().some(r => isNaN(nq.get(r.id)) || nq.get(r.id) < 0) ? 'Una quantità non è valida'
+          : mm.every(r => nq.get(r.id) === 0) ? 'Il DDT non può restare senza righe' : null,
+        salva: async () => {
+          const tolte = cambiate().filter(r => nq.get(r.id) === 0);
+          if (tolte.length && !confirm('Togli ' + tolte.length + (tolte.length === 1 ? ' riga' : ' righe') + ' dal DDT ('
+            + tolte.map(r => r.codice).join(', ') + ')? La riga si cancella.')) return false;
+          const nuovo = inNum.value.trim();
+          const { error } = await sb.rpc('mov_modifica_ddt', { p_azienda: m0.azienda_id, p_numero: m0.documento_numero,
+            p_nuovo_numero: nuovo, p_data: inData.value, p_righe: cambiate().map(r => ({ id: r.id, qta: nq.get(r.id) })) });
+          if (error) {
+            toast(/mov_modifica_ddt|does not exist|schema cache/i.test(error.message || '')
+              ? 'Non ancora attiva: manca lo SQL migrazione-modifica-ddt.sql' : 'DDT non modificato: ' + error.message, 'err', 9000);
+            return false;
+          }
+          toast('DDT ' + nuovo + ' modificato', 'ok');
+          await caricaMovimenti();
+          const p = k.split('|'); p[2] = nuovo; const k2 = p.join('|');
+          return { crea: () => docDdtRicevuto(k2) };
+        },
+      };
+    } : null };
 }
 function docDdtUscita(k) {
   const doc = resoDaMovimenti(k);
@@ -9235,6 +9339,12 @@ function docDdtUscita(k) {
     extra: [{ t:'Movimenti →', title:'Le righe di questo DDT in Movimenti', fn: () => apriMovimentiDocumento(k) }],
     nota: 'Le righe non si correggono dal gestionale: un errore si sistema con una rettifica.' };
 }
+// DDT AL CLIENTE, sbloccato: pezzi e note di riga nelle loro colonne; in fondo «＋ Aggiungi
+// righe d'ordine» mostra le altre righe spedibili del cliente, con le stesse colonne.
+// Pezzi cambiati = riga corretta, vuota o 0 = tolta, scritti su una riga nuova = aggiunta.
+// Stesse regole della creazione (`righeOrdiniDaSpedire` / `controllaRigaDdtOrdine`) contando
+// i pezzi di QUESTA bolla come non ancora spediti. Scrive SOLO `ddt_cliente_modifica`
+// (tutto o niente); le note vanno solo per le righe con note cambiate.
 function docDdtCliente(chiave) {
   const speds = (state.spedizioni || []).filter(s => s && s.ddt && Number(s.quantita) > 0 && chiaveDdtCliente(s) === chiave)
     .sort((a, b) => {
@@ -9246,34 +9356,141 @@ function docDdtCliente(chiave) {
   const s0 = speds[0];
   const opDi = (id) => (state.operazioni || []).find(o => o.id === id) || {};
   const op0 = opDi(s0.operazione_id);
+  const cli = op0.cliente_id;
   const numero = String(s0.ddt).trim();
   const pezzi = speds.reduce((t, s) => t + (Number(s.quantita) || 0), 0);
   const ordini = [...new Set(speds.map(s => opDi(s.operazione_id).numero_ordine).filter(Boolean))];
-  return { titolo: 'DDT ' + numero + ' · ' + (nomeAziendaDi(op0.cliente_id) || ''), verso: 'uscita', tipo: 'DDT al cliente',
-    voci: [['Cliente', nomeAziendaDi(op0.cliente_id)], ['Numero', el('span', { class:'mono' }, numero)], ['Data DDT', fmtIT(s0.data)],
+  const linkOp = (o) => o.id ? el('a', { href:'#', title:'Apri la commessa', onclick: (e) => { e.preventDefault(); if (window.__confermaChiudi) window.__confermaChiudi(); if (!document.contains(e.target)) openOperazioneModal(o, { scheda: 'mat' }); } },
+    (o.numero_ordine || '') + '/' + (o.pos || '')) : '—';
+  const articolo = (o) => { const a = (state.articoli || []).find(x => x.id === o.articolo_id) || {};
+    return el('div', {}, el('span', { class:'mono', style:'font-weight:700;' }, a.codice || '—'), a.descrizione ? ' ' + a.descrizione : ''); };
+  return { titolo: 'DDT ' + numero + ' · ' + (nomeAziendaDi(cli) || ''), verso: 'uscita', tipo: 'DDT al cliente',
+    voci: [['Cliente', nomeAziendaDi(cli)], ['Numero', el('span', { class:'mono' }, numero)], ['Data DDT', fmtIT(s0.data)],
       ['Causale', s0.causale || ''], ['Ordini', ordini.join(', ')], ['Righe', speds.length + ' · ' + nfIT(pezzi) + ' pz']],
-    testata: { chiave: 'ddt-cliente-' + String(s0.data || '').slice(0, 4) + '-' + numero + '-' + (op0.cliente_id || ''),
-      def: { causale: s0.causale || 'Vendita', inizio: null, annotazioni: '', aziendaId: op0.cliente_id },
+    testata: { chiave: 'ddt-cliente-' + String(s0.data || '').slice(0, 4) + '-' + numero + '-' + (cli || ''),
+      def: { causale: s0.causale || 'Vendita', inizio: null, annotazioni: '', aziendaId: cli },
       stampa: (t) => stampaDdtCliente(speds, t) },
     colonne: [{ t:'Ordine / pos', mono:1 }, { t:'Rif. cliente', mono:1 }, { t:'Articolo' }, { t:'Note di riga' }, { t:'Pezzi', dx:1 }],
     righe: speds.map(s => {
       const o = opDi(s.operazione_id);
-      const a = (state.articoli || []).find(x => x.id === o.articolo_id) || {};
       const matr = Array.isArray(s.matricole) ? s.matricole : [];
-      return { celle: [
-        o.id ? el('a', { href:'#', title:'Apri la commessa', onclick: (e) => { e.preventDefault(); if (window.__confermaChiudi) window.__confermaChiudi(); openOperazioneModal(o, { scheda: 'mat' }); } },
-          (o.numero_ordine || '') + '/' + (o.pos || '')) : '—',
-        o.riferimento_cliente,
-        el('div', {}, el('span', { class:'mono', style:'font-weight:700;' }, a.codice || '—'), a.descrizione ? ' ' + a.descrizione : ''),
+      return { celle: [linkOp(o), o.riferimento_cliente, articolo(o),
         matr.length || s.note ? el('div', {},
           matr.length ? el('div', { style:'font-size:11px;' + (notaInColonne(matr) ? 'column-width:110px;column-gap:12px;' : '') },
             ...matr.map(m => el('div', { style:'white-space:pre-wrap;' }, m))) : '',
           s.note ? el('div', { class:'sub', style:'font-size:11px;' }, s.note) : '') : '',
         nfIT(s.quantita)] };
     }),
-    modifica: (v) => apriModificaDdtCliente(speds, v),
-    titoloModifica: 'Correggi i pezzi, togli o aggiungi righe d’ordine, note di riga' };
+    titoloModifica: 'Rende modificabili testata del trasporto, pezzi e note di riga; si possono aggiungere righe d’ordine',
+    sblocca: (ui) => {
+      const qui = new Map();   // commessa -> pezzi su questa bolla
+      speds.forEach(s => qui.set(s.operazione_id, (qui.get(s.operazione_id) || 0) + (Number(s.quantita) || 0)));
+      const ops = (state.operazioni || []).map(o => qui.has(o.id) && o.stato === 'spedita' ? Object.assign({}, o, { stato: 'completata' }) : o);
+      const righe = righeOrdiniDaSpedire(ops, cli, quantitaConsegnata, (id) => quantitaSpedita(id) - (qui.get(id) || 0),
+        disponibiliRivenditaFn((id) => qui.get(id) || 0));
+      const perOp = new Map(righe.map(r => [r.op.id, r]));
+      const notePrima = new Map();
+      speds.forEach(s => { if (Array.isArray(s.matricole) && s.matricole.length && !notePrima.has(s.operazione_id)) notePrima.set(s.operazione_id, s.matricole.slice()); });
+      const stessaNota = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+      const xs = [];
+      // Una riga modificabile: casella Pezzi, note in una casella, esito sotto l'articolo.
+      const rendiModificabile = (r, tdArt, tdNote, tdPz, altreNote) => {
+        const prima = qui.get(r.op.id) || 0;
+        const mPrima = notePrima.get(r.op.id) || [];
+        const inp = casellaDoc({ inputmode:'numeric', value: prima ? String(prima) : '', class:'mono',
+          style:'font-size:12px;padding:3px 6px;width:64px;text-align:right;font-weight:700;' });
+        const ta = el('textarea', { rows: String(Math.min(8, Math.max(2, mPrima.length))),
+          placeholder:'Note di riga (es. matricole, una per riga)', style:'width:100%;min-width:150px;box-sizing:border-box;font-size:11px;' });
+        ta.value = mPrima.join('\n');
+        const esitoTxt = el('div', { class:'sub', style:'font-size:11px;margin-top:3px;' });
+        tdPz.replaceChildren(inp);
+        tdNote.replaceChildren(ta, altreNote || '');
+        tdArt.append(esitoTxt);
+        const matr = () => righeNotaDaTesto(ta.value);
+        const x = { r, prima, inp, matr, noteCambiate: () => !stessaNota(matr(), mPrima), esito: () => controllaRigaDdtOrdine(r, inp.value) };
+        const aggiorna = () => {
+          const e = x.esito();
+          const nc = x.noteCambiate() && e.pezzi > 0;
+          esitoTxt.style.color = e.errore ? 'var(--red)' : 'var(--or)';
+          esitoTxt.textContent = e.errore ? e.errore
+            : [prima && !e.pezzi ? 'riga tolta dal DDT' : prima && e.pezzi !== prima ? 'da ' + prima + ' a ' + e.pezzi + ' pz'
+              : !prima && e.pezzi ? 'riga aggiunta' + (e.lotto ? ', produce ' + e.lotto + ' pz' : '') : '',
+              nc ? 'note ' + (mPrima.length ? 'cambiate' : 'aggiunte') : ''].filter(Boolean).join(' · ');
+          ui.cambia();
+        };
+        inp.addEventListener('input', aggiorna); ta.addEventListener('input', aggiorna);
+        xs.push(x);
+      };
+      const visti = new Set();
+      speds.forEach((s, i) => {
+        const r = perOp.get(s.operazione_id);
+        if (!r || visti.has(s.operazione_id)) {
+          ui.cella(i, 2).append(el('div', { class:'sub', style:'font-size:11px;margin-top:3px;' },
+            r ? 'Stessa commessa della riga sopra: si corregge lì' : 'Questa riga non si corregge da qui'));
+          return;
+        }
+        visti.add(s.operazione_id);
+        rendiModificabile(r, ui.cella(i, 2), ui.cella(i, 3), ui.cella(i, 4),
+          s.note ? el('div', { class:'sub', style:'font-size:11px;' }, s.note) : '');
+      });
+      // Le altre righe spedibili del cliente, nascoste dietro un bottone.
+      const altre = righe.filter(r => !qui.has(r.op.id));
+      if (altre.length) {
+        const trAltre = [];
+        const btn = el('button', { type:'button', class:'btnsm', onclick: () => {
+          const ap = trAltre[0].style.display === 'none';
+          trAltre.forEach(t => { t.style.display = ap ? '' : 'none'; });
+          btn.textContent = (ap ? '− Nascondi' : '＋ Aggiungi') + ' righe d’ordine del cliente (' + altre.length + ')';
+        } }, '＋ Aggiungi righe d’ordine del cliente (' + altre.length + ')');
+        ui.tbody.append(el('tr', {}, el('td', { colspan: '5', style:'padding:8px 6px;' }, btn)));
+        altre.forEach(r => {
+          const tds = [linkOp(r.op), r.op.riferimento_cliente, articolo(r.op), '', ''].map(ui.td);
+          tds[2].append(el('div', { class:'sub', style:'font-size:11px;' }, 'ordinati ' + nfIT(r.ordinati) + ' · già spediti ' + nfIT(r.spediti) + (r.od ? ' · OD' : '')));
+          const tr = el('tr', { style:'display:none;' }, ...tds);
+          ui.tbody.append(tr); trAltre.push(tr);
+          rendiModificabile(r, tds[2], tds[3], tds[4]);
+        });
+      }
+      const esiti = () => xs.map(x => Object.assign({ x }, x.esito()));
+      const cambi = () => esiti().filter(e => e.pezzi !== e.x.prima || (e.pezzi > 0 && e.x.noteCambiate()));
+      const eti = (e) => (e.x.r.op.numero_ordine || '') + '/' + (e.x.r.op.pos || '');
+      return {
+        modificata: () => cambi().length > 0,
+        errore: () => {
+          const e = esiti().find(z => z.errore);
+          if (e) return eti(e) + ': ' + e.errore;
+          if (cambi().length && !esiti().some(z => z.pezzi > 0)) return 'Il DDT resterebbe senza righe';
+          return null;
+        },
+        salva: async () => {
+          const es = esiti(), cs = cambi(), finali = es.filter(e => e.pezzi > 0);
+          if (!confirm('DDT ' + numero + ', modifiche alle righe:\n' + cs.map(e => '· ' + eti(e) + ': '
+            + (!e.x.prima ? 'aggiunta, ' + e.pezzi + ' pz' + (e.lotto ? ' (produce ' + e.lotto + ' pz)' : '')
+              : !e.pezzi ? 'tolta (' + e.x.prima + ' pz tornano in magazzino)'
+              : (e.pezzi !== e.x.prima ? 'da ' + e.x.prima + ' a ' + e.pezzi + ' pz' + (e.x.noteCambiate() ? ', ' : '') : '')
+                + (e.x.noteCambiate() ? 'note: ' + e.x.matr().length + (e.x.matr().length === 1 ? ' riga' : ' righe') : ''))).join('\n')
+            + '\n\nSalvare?')) return false;
+          const { data: esito, error } = await sb.rpc('ddt_cliente_modifica', { p_azienda: cli, p_numero: numero, p_data: s0.data,
+            p_righe: finali.map(e => Object.assign({ operazione_id: e.x.r.op.id, pezzi: e.pezzi },
+              e.x.noteCambiate() ? { matricole: e.x.matr() } : {})) });
+          if (error) {
+            const manca = /ddt_cliente_modifica/.test(error.message || '') && /function|schema cache/i.test(error.message || '');
+            toast(manca ? 'Manca la funzione nel database (SQL da eseguire): non è stato scritto niente.'
+              : 'DDT non modificato, non è stato scritto niente: ' + error.message, 'err', 10000);
+            return false;
+          }
+          const ids = [...new Set(es.map(e => e.x.r.op.id).filter(id => qui.has(id) || cs.some(c => c.x.r.op.id === id)))];
+          await Promise.all([rileggiCommesseSpedite(ids), caricaMovimenti()]);
+          toast('DDT ' + numero + ' modificato' + (esito ? ': ' + [esito.modificate ? esito.modificate + ' corrette' : '',
+            esito.nuove ? esito.nuove + ' aggiunte' : '', esito.tolte ? esito.tolte + ' tolte' : '', esito.lotti ? esito.lotti + ' lotti OD' : ''].filter(Boolean).join(', ') : ''), 'ok', 8000);
+          return true;
+        },
+      };
+    } };
 }
+// DDT DI RIENTRO, sbloccato: data e DDT del terzista nella testata, pezzi e nota nella riga.
+// Commessa e terzista no (sarebbe un altro rientro). Salva con `salvaRientroTerzista`, la
+// stessa della finestra del Ciclo produttivo.
 function docRientro(id) {
   const r = (state.rientriTerzista || []).find(z => z.id === id);
   if (!r) return null;
@@ -9289,11 +9506,27 @@ function docRientro(id) {
     righe: [{ celle: [o ? etiOpTerzista(o) : '—', a.codice ? el('span', {}, el('span', { class:'mono', style:'font-weight:700;' }, a.codice), a.descrizione ? ' ' + a.descrizione : '') : '',
       r.nota, nfIT(r.pezzi)] }],
     extra: o ? [{ t:'Commessa ↗', title:'Apri la commessa (Ciclo produttivo)', fn: () => openOperazioneModal(o, { scheda: 'mat' }) }] : [],
-    modifica: o ? (v) => apriRientroTerzista(o, r.terzista_id, () => {
-      if (state.currentTab) renderTab(state.currentTab);
-      apriDocumento(() => docRientro(id), v);
-    }, r, v) : null,
-    titoloModifica: 'Correggi data, DDT del terzista, pezzi o nota' };
+    titoloModifica: 'Rende modificabili data, DDT del terzista, pezzi e nota',
+    sblocca: o ? (ui) => {
+      const inDdt = casellaDoc({ value: r.ddt_numero || '', placeholder:'Numero sul DDT del terzista', style:'font-size:12px;padding:3px 6px;width:100%;box-sizing:border-box;' });
+      const inData = casellaDoc({ type:'date', value: String(r.data || '').slice(0, 10) });
+      const inPz = casellaDoc({ inputmode:'decimal', class:'mono', value: String(r.pezzi), style:'font-size:12px;padding:3px 6px;width:80px;text-align:right;font-weight:700;' });
+      const inNota = casellaDoc({ value: r.nota || '', placeholder:'Nota (facoltativa)', style:'font-size:12px;padding:3px 6px;width:100%;box-sizing:border-box;' });
+      ui.voce('DDT del terzista').replaceChildren(inDdt); ui.voce('Data').replaceChildren(inData);
+      ui.cella(0, 2).replaceChildren(inNota); ui.cella(0, 3).replaceChildren(inPz);
+      [inDdt, inData, inPz, inNota].forEach(x => x.addEventListener('input', ui.cambia));
+      const campi = () => ({ data: inData.value, ddt_numero: inDdt.value.trim() || null,
+        pezzi: Number(String(inPz.value).replace(',', '.')), nota: inNota.value.trim() || null });
+      return {
+        modificata: () => { const c = campi(); return c.data !== String(r.data || '').slice(0, 10) || c.ddt_numero !== (r.ddt_numero || null)
+          || c.pezzi !== Number(r.pezzi) || c.nota !== (r.nota || null); },
+        errore: () => { const c = campi(); return !(c.pezzi > 0) ? 'Scrivi quanti pezzi sono rientrati' : !c.data ? 'Manca la data' : null; },
+        salva: async () => {
+          try { return await salvaRientroTerzista(o, r.terzista_id, r, campi()); }
+          catch (e) { toast('Rientro non corretto: ' + (e.message || e), 'err', 9000); return false; }
+        },
+      };
+    } : null };
 }
 function docDdtTerzista(id) {
   const x = (state.inviiTerzista || []).find(z => z.id === id);
@@ -9398,113 +9631,6 @@ function apriDdtCliente(speds) {
   const k = chiaveDdtCliente(speds[0]);
   apriDocumento(() => docDdtCliente(k));
 }
-// ✎ MODIFICA DI UN DDT AL CLIENTE (30 nov, Nico: la spedizione non si fa piu' dalla commessa,
-// quindi le correzioni di una bolla si fanno dalla bolla). Una riga per commessa del cliente:
-// quelle della bolla coi loro pezzi, sotto le altre spedibili vuote. Pezzi cambiati = riga
-// corretta, vuota o 0 = riga tolta, scritti su una commessa nuova = riga aggiunta. Stesse regole
-// della creazione (`righeOrdiniDaSpedire` / `controllaRigaDdtOrdine`) contando i pezzi di QUESTA
-// bolla come non ancora spediti. Scrive SOLO `ddt_cliente_modifica` (tutto o niente).
-function apriModificaDdtCliente(speds, v0) {
-  if (!speds || !speds.length) return;
-  const s0 = speds[0];
-  const op0 = (state.operazioni || []).find(o => o.id === s0.operazione_id) || {};
-  const cli = op0.cliente_id;
-  const numero = String(s0.ddt || '').trim();
-  const qui = new Map();   // commessa -> pezzi su questa bolla
-  speds.forEach(s => qui.set(s.operazione_id, (qui.get(s.operazione_id) || 0) + (Number(s.quantita) || 0)));
-  const ops = (state.operazioni || []).map(o => qui.has(o.id) && o.stato === 'spedita' ? Object.assign({}, o, { stato: 'completata' }) : o);
-  const righe = righeOrdiniDaSpedire(ops, cli, quantitaConsegnata, (id) => quantitaSpedita(id) - (qui.get(id) || 0),
-    disponibiliRivenditaFn((id) => qui.get(id) || 0))
-    .sort((a, b) => (qui.has(b.op.id) ? 1 : 0) - (qui.has(a.op.id) ? 1 : 0));
-  const v = veloRiusa(v0, '🔓 Modifica DDT ' + numero + ' · ' + (nomeAziendaDi(cli) || ''), 1000);
-  v.corpo.append(el('div', { class:'sub', style:'font-size:12px;margin-bottom:10px;' },
-    'Data ' + fmtIT(s0.data) + (s0.causale ? ' · ' + s0.causale : '') + '. Correggi i pezzi, svuota una riga per toglierla, '
-    + 'scrivi i pezzi su un\'altra commessa per aggiungerla. «＋ note» / «✎ note» per scrivere o correggere le note di riga (matricole). Data e causale restano quelle del DDT.'));
-  // NOTE DI RIGA ANCHE DOPO (1 dic, Nico: BO 911 registrata senza matricole, "vorrei poter
-  // rimediare anche per altre volte"). Le note che la riga ha sulla bolla, precompilate;
-  // si mandano a `ddt_cliente_modifica` SOLO se cambiate (la funzione le scrive anche a
-  // pezzi invariati, altrimenti tiene quelle che c'erano).
-  const notePrima = new Map();
-  speds.forEach(s => { if (Array.isArray(s.matricole) && s.matricole.length && !notePrima.has(s.operazione_id)) notePrima.set(s.operazione_id, s.matricole.slice()); });
-  const stessaNota = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
-  const COL = 'display:grid;grid-template-columns:150px 130px minmax(0,1fr) 120px 80px;gap:10px;align-items:center;';
-  const et = (t, dx) => el('span', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' + (dx ? 'text-align:right;' : '') }, t);
-  v.corpo.append(el('div', { style: COL + 'padding-bottom:4px;border-bottom:1px solid var(--brd);' },
-    et('Ordine / pos'), et('Rif. cliente'), et('Articolo'), et('Ordinati / su altri DDT', 1), et('Pezzi', 1)));
-  const xs = righe.map(r => {
-    const a = (state.articoli || []).find(x => x.id === r.op.articolo_id) || {};
-    const prima = qui.get(r.op.id) || 0;
-    const inp = el('input', { type:'text', inputmode:'numeric', value: prima ? String(prima) : '', style:'width:70px;text-align:right;' });
-    const nota = el('div', { class:'sub', style:'font-size:11px;grid-column:3 / 5;' });
-    const mPrima = notePrima.get(r.op.id) || [];
-    const taMat = el('textarea', { rows: 4, placeholder:'Note di questa riga: stampate sotto la riga del DDT (es. matricole incollate da Excel, una per riga)',
-      style:'width:100%;box-sizing:border-box;font-size:12px;' });
-    taMat.value = mPrima.join('\n');
-    const boxMat = el('div', { style:'grid-column:1/-1;display:none;padding:2px 0 6px;' }, taMat);
-    const btnMat = el('button', { type:'button', class:'btnsm', style:'padding:0 6px;font-size:11px;justify-self:end;',
-      onclick: () => { const ap = boxMat.style.display === 'none'; boxMat.style.display = ap ? 'block' : 'none'; if (ap) taMat.focus(); } }, '＋ note');
-    const riga = el('div', { style: COL + 'padding:6px 0;border-bottom:1px solid var(--brd);font-size:12px;' + (prima ? 'background:var(--sur2);' : '') },
-      el('span', { class:'mono' }, (r.op.numero_ordine || '') + '/' + (r.op.pos || '')),
-      el('span', { class:'mono' }, r.op.riferimento_cliente || '—'),
-      el('div', {}, el('span', { class:'mono', style:'font-weight:700;' }, a.codice || '—'), a.descrizione ? ' ' + a.descrizione : ''),
-      el('span', { class:'mono', style:'text-align:right;' }, nfIT(r.ordinati) + ' / ' + nfIT(r.spediti) + (r.od ? ' · OD' : '')),
-      el('div', { style:'text-align:right;' }, inp), nota, btnMat, boxMat);
-    const matr = () => righeNotaDaTesto(taMat.value);
-    const x = { r, inp, prima, nota, matr, noteCambiate: () => !stessaNota(matr(), mPrima), esito: () => controllaRigaDdtOrdine(r, inp.value) };
-    const aggiorna = () => {
-      const e = x.esito();
-      const nm = matr().length;
-      btnMat.textContent = nm ? '✎ note (' + nm + (nm === 1 ? ' riga)' : ' righe)') : '＋ note';
-      const nc = x.noteCambiate() && e.pezzi > 0;
-      nota.style.color = e.errore ? 'var(--red)' : 'var(--mut)';
-      nota.textContent = e.errore ? e.errore
-        : [prima && !e.pezzi ? 'riga tolta dal DDT' : prima && e.pezzi !== prima ? 'da ' + prima + ' a ' + e.pezzi + ' pz'
-          : !prima && e.pezzi ? 'riga aggiunta' + (e.lotto ? ', produce ' + e.lotto + ' pz' : '') : '',
-          nc ? 'note ' + (mPrima.length ? 'cambiate' : 'aggiunte') : ''].filter(Boolean).join(' · ');
-    };
-    inp.addEventListener('input', aggiorna); taMat.addEventListener('input', aggiorna); aggiorna();
-    v.corpo.append(riga);
-    return x;
-  });
-  if (!xs.length) v.corpo.append(el('div', { class:'sub' }, 'Nessuna riga.'));
-  const ok = el('button', { class:'btnp' }, '✓ Salva modifiche');
-  ok.onclick = async () => {
-    const es = xs.map(x => Object.assign({ x }, x.esito()));
-    const err = es.find(e => e.errore);
-    if (err) return toast((err.x.r.op.numero_ordine || '') + '/' + (err.x.r.op.pos || '') + ': ' + err.errore, 'err');
-    const cambi = es.filter(e => e.pezzi !== e.x.prima || (e.pezzi > 0 && e.x.noteCambiate()));
-    if (!cambi.length) return toast('Nessuna modifica', 'err');
-    const finali = es.filter(e => e.pezzi > 0);
-    if (!finali.length) return toast('Il DDT resterebbe senza righe', 'err');
-    const eti = (e) => (e.x.r.op.numero_ordine || '') + '/' + (e.x.r.op.pos || '');
-    if (!confirm('DDT ' + numero + ', modifiche:\n' + cambi.map(e => '· ' + eti(e) + ': '
-      + (!e.x.prima ? 'aggiunta, ' + e.pezzi + ' pz' + (e.lotto ? ' (produce ' + e.lotto + ' pz)' : '')
-        : !e.pezzi ? 'tolta (' + e.x.prima + ' pz tornano in magazzino)'
-        : (e.pezzi !== e.x.prima ? 'da ' + e.x.prima + ' a ' + e.pezzi + ' pz' + (e.x.noteCambiate() ? ', ' : '') : '')
-          + (e.x.noteCambiate() ? 'note: ' + e.x.matr().length + (e.x.matr().length === 1 ? ' riga' : ' righe') : ''))).join('\n')
-      + '\n\nSalvare?')) return;
-    ok.disabled = true; ok.textContent = 'Salvataggio…';
-    const { data: esito, error } = await sb.rpc('ddt_cliente_modifica', { p_azienda: cli, p_numero: numero, p_data: s0.data,
-      p_righe: finali.map(e => Object.assign({ operazione_id: e.x.r.op.id, pezzi: e.pezzi },
-        e.x.noteCambiate() ? { matricole: e.x.matr() } : {})) });
-    ok.disabled = false; ok.textContent = '✓ Salva modifiche';
-    if (error) {
-      const manca = /ddt_cliente_modifica/.test(error.message || '') && /function|schema cache/i.test(error.message || '');
-      return toast(manca ? 'Manca la funzione nel database (SQL da eseguire): non è stato scritto niente.'
-        : 'DDT non modificato, non è stato scritto niente: ' + error.message, 'err', 10000);
-    }
-    const ids = [...new Set(es.map(e => e.x.r.op.id).filter(id => qui.has(id) || cambi.some(c => c.x.r.op.id === id)))];
-    await Promise.all([rileggiCommesseSpedite(ids), caricaMovimenti()]);
-    toast('DDT ' + numero + ' modificato' + (esito ? ': ' + [esito.modificate ? esito.modificate + ' corrette' : '',
-      esito.nuove ? esito.nuove + ' aggiunte' : '', esito.tolte ? esito.tolte + ' tolte' : '', esito.lotti ? esito.lotti + ' lotti OD' : ''].filter(Boolean).join(', ') : ''), 'ok', 8000);
-    v.chiudi();
-    if (state.currentTab === 'documenti') renderTab('documenti');
-    const nuove = (state.spedizioni || []).filter(s => String(s.ddt || '').trim() === numero && String(s.data || '').slice(0, 4) === String(s0.data).slice(0, 4)
-      && Number(s.quantita) > 0 && ((state.operazioni || []).find(o => o.id === s.operazione_id) || {}).cliente_id === cli);
-    if (nuove.length) apriDdtCliente(nuove);
-  };
-  v.piede.append(el('button', { class:'btng', onclick: () => (v.annulla || v.chiudi)() }, v.annulla ? '🔒 Annulla' : 'Annulla'), ok);
-}
 // ＋ DDT IN ENTRATA A MANO (19 nov, Nico: "DDT in entrata da inserire
 // manualmente"). Le righe diventano carichi come quelli dell'automazione,
 // scritti da `mov_carica_ddt` (admin, tutto-o-niente, niente doppioni).
@@ -9577,75 +9703,6 @@ function segnaObbligatorio(inp) {
   const agg = () => { inp.style.borderColor = String(inp.value || '').trim() ? '' : 'var(--red)'; };
   inp.addEventListener('input', agg); inp.addEventListener('change', agg); agg();
   return inp;
-}
-// MODIFICA DI UN DDT IN ENTRATA (25 nov, Nico: "ho sbagliato la data, vorrei poter
-// modificare i DDT in caso di errore"). Numero e data del DDT, quantita' per riga
-// (0 = riga tolta). Scrive solo `mov_modifica_ddt` (strumenti/migrazione-modifica-ddt.sql,
-// admin, tutto o niente, traccia nella nota). Il residuo degli OF si ricalcola da solo.
-function apriModificaDdt(k, v0) {
-  const righe = (state.movimenti || []).filter(m => m.tipo === 'carico' && m.documento_tipo === 'DDT' && movChiaveDoc(m) === k)
-    .sort((a, b) => String(a.documento_pos || '').localeCompare(String(b.documento_pos || ''), 'it', { numeric: true }));
-  if (!righe.length) return toast('DDT non trovato fra i movimenti: premi ⟳ Aggiorna', 'err');
-  const m0 = righe[0];
-  const v = veloRiusa(v0, '🔓 Modifica DDT ' + m0.documento_numero + ' · ' + (m0.mittente || nomeAziendaDi(m0.azienda_id)), 1000);
-  const dataDi = (m) => String(m.documento_data || m.data || '').slice(0, 10);
-  const inNum = segnaObbligatorio(el('input', { type:'text', class:'mono', value: m0.documento_numero || '' }));
-  const inData = el('input', { type:'date', value: dataDi(m0) });
-  const nq = new Map(righe.map(r => [r.id, Number(r.qta) || 0]));
-  const tb = el('tbody');
-  righe.forEach(r => {
-    const inQ = el('input', { type:'text', inputmode:'decimal', class:'mono', value: nfIT(r.qta), style:'width:90px;text-align:right;font-size:12px;' });
-    const stato = el('span', { class:'sub', style:'font-size:11px;' });
-    inQ.oninput = () => {
-      const n = numeroDaTesto(inQ.value);
-      nq.set(r.id, n == null || isNaN(n) ? NaN : n);
-      const q = nq.get(r.id);
-      stato.textContent = q === 0 ? 'si toglie' : (!isNaN(q) && q !== Number(r.qta)) ? 'era ' + nfIT(r.qta) : '';
-      stato.style.color = q === 0 ? 'var(--red)' : 'var(--or)';
-    };
-    tb.append(el('tr', {},
-      el('td', { class:'mono', style:'font-weight:700;white-space:nowrap;' }, r.codice),
-      el('td', { style:'font-size:12px;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', title: r.descrizione || '' }, r.descrizione || '—'),
-      el('td', { class:'mono', style:'font-size:12px;white-space:nowrap;' }, r.ordine_rif || '—'),
-      el('td', {}, inQ), el('td', { style:'font-size:11px;' }, r.um || ''), el('td', {}, stato)));
-  });
-  const campo = (t, i) => el('div', { class:'field' }, el('label', {}, t), i);
-  v.corpo.append(
-    el('div', { class:'sub', style:'font-size:12px;margin-bottom:8px;' },
-      'Correggi numero, data o quantità. Quantità 0 = la riga si toglie. Ogni modifica lascia la traccia nella nota della riga.'),
-    el('div', { class:'frow' }, campo('Numero DDT *', inNum), campo('Data DDT', inData)),
-    el('table', { class:'rt', style:'margin-top:8px;' },
-      el('thead', {}, el('tr', {}, ...['Codice', 'Descrizione', 'Ordine', 'Q.tà', '', ''].map(t => el('th', {}, t)))), tb));
-  const msg = el('span', { class:'sub', style:'margin-right:auto;font-size:12px;' });
-  const ok = el('button', { class:'btnp' }, '✓ Salva le modifiche');
-  ok.onclick = async () => {
-    const cambiate = righe.filter(r => nq.get(r.id) !== Number(r.qta));
-    const err = !inNum.value.trim() ? 'Scrivi il numero del DDT' : !inData.value ? 'Manca la data'
-      : cambiate.some(r => isNaN(nq.get(r.id)) || nq.get(r.id) < 0) ? 'Una quantità non è valida'
-      : righe.every(r => nq.get(r.id) === 0) ? 'Il DDT non può restare senza righe' : null;
-    if (err) { if (!inNum.value.trim()) inNum.focus(); msg.textContent = err; msg.style.color = 'var(--red)'; return; }
-    const testata = inNum.value.trim() !== m0.documento_numero || inData.value !== dataDi(m0);
-    if (!testata && !cambiate.length) { v.chiudi(); return; }
-    const tolte = cambiate.filter(r => nq.get(r.id) === 0);
-    if (tolte.length && !confirm('Togli ' + tolte.length + (tolte.length === 1 ? ' riga' : ' righe') + ' dal DDT ('
-      + tolte.map(r => r.codice).join(', ') + ')? La riga si cancella.')) return;
-    ok.disabled = true; ok.textContent = 'Salvataggio…';
-    const { error } = await sb.rpc('mov_modifica_ddt', { p_azienda: m0.azienda_id, p_numero: m0.documento_numero,
-      p_nuovo_numero: inNum.value.trim(), p_data: inData.value, p_righe: cambiate.map(r => ({ id: r.id, qta: nq.get(r.id) })) });
-    if (error) {
-      ok.disabled = false; ok.textContent = '✓ Salva le modifiche';
-      msg.textContent = /mov_modifica_ddt|does not exist|schema cache/i.test(error.message || '')
-        ? 'Non ancora attiva: manca lo SQL migrazione-modifica-ddt.sql' : error.message;
-      msg.style.color = 'var(--red)'; return;
-    }
-    toast('DDT ' + inNum.value.trim() + ' modificato', 'ok');
-    await caricaMovimenti();
-    if (state.currentTab) renderTab(state.currentTab);
-    // Dal documento intero: si torna alla vista bloccata, col numero nuovo nella chiave.
-    if (v.annulla) { const p = k.split('|'); p[2] = inNum.value.trim(); apriDocumento(() => docDdtRicevuto(p.join('|')), v); }
-    else v.chiudi();
-  };
-  v.piede.append(msg, el('button', { class:'btng', onclick: () => (v.annulla || v.chiudi)() }, v.annulla ? '🔒 Annulla' : 'Annulla'), ok);
 }
 // CAMPO DI RICERCA DI UN CODICE (25 nov, Nico: "quando inserisco a mano i codici, potrei
 // avere anche li un riscontro mentre scrivo, la descrizione una volta selezionato, non
@@ -11346,11 +11403,11 @@ function rientriInsufficienti(o, prodottiDopo) {
 // sarebbe un altro rientro). Con un OF gestito qui i rientrati non scendono sotto i pezzi
 // gia' prodotti (la regola di `bloccoProduzioneDaRientri`, vista dall'altra parte).
 // Scrive `modificato_il`/`modificato_da` (strumenti/migrazione-modifica-rientri.sql).
-function apriRientroTerzista(o, terzistaId, poi, rientro, v0) {
+function apriRientroTerzista(o, terzistaId, poi, rientro) {
   const gia = rientriDiFase(o, terzistaId).filter(r => !rientro || r.id !== rientro.id)
     .reduce((a, r) => a + (Number(r.pezzi) || 0), 0);
   const tot = Number(o.quantita) || 0;
-  const v = veloRiusa(v0, (rientro ? '🔓 Modifica rientro da ' : 'Rientro da ') + nomeAziendaDi(terzistaId) + ' · ' + etiOpTerzista(o), v0 ? 1000 : 560);
+  const v = veloTerzista((rientro ? '✎ Modifica rientro da ' : 'Rientro da ') + nomeAziendaDi(terzistaId) + ' · ' + etiOpTerzista(o), 560);
   const campo = (et, inp) => el('div', { class:'field' }, el('label', {}, et), inp);
   const inData = el('input', { type:'date', value: rientro ? String(rientro.data || '').slice(0, 10) : toLocalISO(new Date()) });
   const inDdt = el('input', { type:'text', placeholder:'Numero sul DDT del terzista', value: rientro ? (rientro.ddt_numero || '') : '' });
@@ -11381,43 +11438,61 @@ function apriRientroTerzista(o, terzistaId, poi, rientro, v0) {
   const testoOk = rientro ? 'Salva correzione' : 'Registra';
   const ok = el('button', { class:'btnp' }, testoOk);
   ok.onclick = async () => {
-    const pz = Number(String(inPz.value).replace(',', '.'));
-    if (!(pz > 0)) { msg.textContent = 'Scrivi quanti pezzi sono rientrati'; msg.style.color = 'var(--red)'; return; }
-    if (!inData.value) { msg.textContent = 'Manca la data'; msg.style.color = 'var(--red)'; return; }
-    if (vincolato && gia + pz < prodotti) {
-      msg.textContent = 'Sono già prodotti ' + nfIT(prodotti) + ' pz: i rientrati non possono scendere a ' + nfIT(gia + pz)
-        + '. Prima correggi la produzione.';
-      msg.style.color = 'var(--red)'; return;
-    }
-    const avviso = avvisoSemilavorato(o, terzistaId, gia + (rientro ? Number(rientro.pezzi) || 0 : 0), gia + pz);
-    if (avviso) {
-      const sc = await chiediConferma({ titolo:'Materiale presso il terzista non sufficiente',
-        testo: avviso + '\n\n' + CODA_AVVISO_SEMILAVORATO, conferma:'Registra lo stesso', annulla:'Torna indietro' });
-      if (sc !== 'conferma') return;
-    }
+    const campi = { data: inData.value, ddt_numero: inDdt.value.trim() || null,
+      pezzi: Number(String(inPz.value).replace(',', '.')), nota: inNota.value.trim() || null };
+    const err = !(campi.pezzi > 0) ? 'Scrivi quanti pezzi sono rientrati' : !inData.value ? 'Manca la data'
+      : erroreRientroProdotti(o, terzistaId, rientro, campi.pezzi);
+    if (err) { msg.textContent = err; msg.style.color = 'var(--red)'; return; }
     ok.disabled = true; ok.textContent = 'Registrazione…';
     try {
-      const campi = { data: inData.value, ddt_numero: inDdt.value.trim() || null, pezzi: pz, nota: inNota.value.trim() || null };
-      const { data, error } = rientro
-        ? await sb.from('rientri_terzista').update(Object.assign(campi, { modificato_il: new Date().toISOString(),
-            modificato_da: (state.profile && state.profile.nome) || null })).eq('id', rientro.id).select()
-        : await sb.from('rientri_terzista').insert(Object.assign({ operazione_id: o.id, terzista_id: terzistaId }, campi)).select();
-      if (error) throw new Error(rientro && /modificato_/i.test(error.message || '')
-        ? 'non ancora attiva: manca lo SQL migrazione-modifica-rientri.sql' : error.message);
-      if (!data || !data.length) throw new Error('il database non l’ha ' + (rientro ? 'corretto' : 'registrato') + ' (non sei admin?)');
-      if (rientro) state.rientriTerzista = (state.rientriTerzista || []).map(z => z.id === rientro.id ? data[0] : z);
-      else (state.rientriTerzista = state.rientriTerzista || []).push(data[0]);
-      if (!v.annulla) v.chiudi();
-      toast('Rientro da ' + nomeAziendaDi(terzistaId) + (rientro ? ' corretto: ' : ' registrato: ') + nfIT(pz) + ' pz', 'ok');
-      // Il database ha appena spostato il materiale del semilavorato in WIP: si rileggono.
-      await caricaMovimenti();
+      if (!(await salvaRientroTerzista(o, terzistaId, rientro, campi))) { ok.disabled = false; ok.textContent = testoOk; return; }
+      v.chiudi();
       if (typeof poi === 'function') poi();
     } catch (e) {
       ok.disabled = false; ok.textContent = testoOk;
       toast((rientro ? 'Rientro non corretto: ' : 'Rientro non registrato: ') + (e.message || e), 'err', 9000);
     }
   };
-  v.piede.append(msg, el('button', { class:'btng', onclick: () => (v.annulla || v.chiudi)() }, v.annulla ? '🔒 Annulla' : 'Annulla'), ok);
+  v.piede.append(msg, el('button', { class:'btng', onclick: v.chiudi }, 'Annulla'), ok);
+}
+// Con un OF al terzista gestito qui i rientrati (questo + gli altri) non scendono sotto i
+// pezzi gia' prodotti. Testo dell'errore o null.
+function erroreRientroProdotti(o, terzistaId, rientro, pz) {
+  if (!rientro || !ordineTerzistaDi(o.id, terzistaId)) return null;
+  const gia = rientriDiFase(o, terzistaId).filter(r => r.id !== rientro.id).reduce((a, r) => a + (Number(r.pezzi) || 0), 0);
+  const prodotti = quantitaConsegnata(o.id);
+  return gia + pz < prodotti ? 'Sono già prodotti ' + nfIT(prodotti) + ' pz: i rientrati non possono scendere a ' + nfIT(gia + pz)
+    + '. Prima correggi la produzione.' : null;
+}
+// IL SALVATAGGIO DI UN RIENTRO, uno solo (2 dic): la finestra del Ciclo produttivo e il
+// documento intero di Documenti. `campi` = { data, ddt_numero, pezzi, nota }. Controlla i
+// pezzi gia' prodotti, chiede conferma se il terzista non risulta avere il materiale usato
+// (`avvisoSemilavorato`), scrive, aggiorna lo stato e rilegge i movimenti. true = salvato,
+// false = rinunciato; un errore lo lancia.
+async function salvaRientroTerzista(o, terzistaId, rientro, campi) {
+  const errP = erroreRientroProdotti(o, terzistaId, rientro, campi.pezzi);
+  if (errP) throw new Error(errP);
+  const gia = rientriDiFase(o, terzistaId).filter(r => !rientro || r.id !== rientro.id).reduce((a, r) => a + (Number(r.pezzi) || 0), 0);
+  const avviso = avvisoSemilavorato(o, terzistaId, gia + (rientro ? Number(rientro.pezzi) || 0 : 0), gia + campi.pezzi);
+  if (avviso) {
+    const sc = await chiediConferma({ titolo:'Materiale presso il terzista non sufficiente',
+      testo: avviso + '\n\n' + CODA_AVVISO_SEMILAVORATO, conferma:'Registra lo stesso', annulla:'Torna indietro' });
+    if (sc !== 'conferma') return false;
+  }
+  const c = Object.assign({}, campi);
+  const { data, error } = rientro
+    ? await sb.from('rientri_terzista').update(Object.assign(c, { modificato_il: new Date().toISOString(),
+        modificato_da: (state.profile && state.profile.nome) || null })).eq('id', rientro.id).select()
+    : await sb.from('rientri_terzista').insert(Object.assign({ operazione_id: o.id, terzista_id: terzistaId }, c)).select();
+  if (error) throw new Error(rientro && /modificato_/i.test(error.message || '')
+    ? 'non ancora attiva: manca lo SQL migrazione-modifica-rientri.sql' : error.message);
+  if (!data || !data.length) throw new Error('il database non l’ha ' + (rientro ? 'corretto' : 'registrato') + ' (non sei admin?)');
+  if (rientro) state.rientriTerzista = (state.rientriTerzista || []).map(z => z.id === rientro.id ? data[0] : z);
+  else (state.rientriTerzista = state.rientriTerzista || []).push(data[0]);
+  toast('Rientro da ' + nomeAziendaDi(terzistaId) + (rientro ? ' corretto: ' : ' registrato: ') + nfIT(campi.pezzi) + ' pz', 'ok');
+  // Il database ha appena spostato il materiale del semilavorato in WIP: si rileggono.
+  await caricaMovimenti();
+  return true;
 }
 // LE COMMESSE DI UN TERZISTA DA CUI PUO' RIENTRARE QUALCOSA (1 dic): vive (non spedite
 // ne' annullate), con il loro ordine (OFS nostro o OF/OL di Alnus), ordinati, gia' rientrati
