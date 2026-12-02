@@ -4257,6 +4257,7 @@ function renderArticoli(root) {
     const k = chiaveCodice(x.codice); if (!codForn.has(k)) codForn.set(k, []);
     codForn.get(k).push(String(x.codice_fornitore || '').toUpperCase());
   });
+  const rivenduto = (r) => !!r.prodotto && TIPI_NON_COSTRUITI.includes(String(r.tipo || '').toUpperCase());
   const etTipo = (r) => r.tipo || (r.prodotto ? 'prodotto' : '');
 
   const numCella = (v, forte) => el('span', { class:'mono', style:'font-size:12px;'
@@ -4270,7 +4271,11 @@ function renderArticoli(root) {
     { k:'tipo', t:'Tipo', ord: r => etTipo(r),
       cella: r => el('span', { style:'display:inline-flex;gap:4px;white-space:nowrap;' },
         r.tipo ? el('span', { class:'mono', style:'font-size:11px;' }, r.tipo) : '',
-        r.prodotto ? el('span', { class:'badge bok', title:'Nostro prodotto: ha la scheda prodotto (distinta, lavorazioni, prezzi)' }, 'prodotto') : '',
+        // Una scheda prodotto su un codice che non costruiamo (ACQ, C/L, MAC) c'e' solo perche'
+        // e' stato venduto su un ordine: «rivenduto», non «prodotto» (2 dic, Nico).
+        r.prodotto ? (rivenduto(r)
+          ? el('span', { class:'badge bgry', title:'Lo compriamo e l’abbiamo rivenduto su un ordine cliente: ha la scheda prodotto solo per quello' }, 'rivenduto')
+          : el('span', { class:'badge bok', title:'Nostro prodotto: ha la scheda prodotto (distinta, lavorazioni, prezzi)' }, 'prodotto')) : '',
         r.attivo ? '' : el('span', { class:'badge bgry' }, 'disatt.')) },
     { k:'um', t:'UM', ord: r => r.um, cella: r => el('span', { class:'sub', style:'font-size:11px;' }, r.um || '') },
     { k:'fornitore', t:'Fornitore abituale', ord: r => String(r.fornitore).toUpperCase(),
@@ -4299,7 +4304,7 @@ function renderArticoli(root) {
   const filtrate = () => {
     let r = tutte;
     if (!artDisattivi) r = r.filter(x => x.attivo);
-    if (artTipo === '§prodotti') r = r.filter(x => x.prodotto);
+    if (artTipo === '§prodotti') r = r.filter(x => x.prodotto && !rivenduto(x));
     else if (artTipo) r = r.filter(x => x.tipo === artTipo);
     if (artSoloGiac) r = r.filter(x => { const t = tre(x).totale; return t != null && Math.abs(t) > 1e-9; });
     if (artCerca.trim()) {
@@ -4472,6 +4477,61 @@ async function apriNuovoArticolo() {
     }
   };
   inCod.focus();
+}
+
+// ── L'ARTICOLO NELL'ORDINE CLIENTE (2 dic, Nico: "ho provato a far finta di vendere il
+// cod. 05 095 0155 in ordine, ma mi dice che non lo trova in anagrafica") ──
+// Il campo cercava solo fra i prodotti (`articoli`); un ACQ rivenduto risultava «non in
+// anagrafica» e salvando nasceva in silenzio una scheda prodotto col solo codice.
+// Ora: (1) cerca in TUTTA l'anagrafica col tipo; (2) dice cosa succede (rivendita = la
+// spedizione scala la giacenza: `mov_carica_prodotto` non carica ACQ/C/L/MAC); (3) la
+// scheda prodotto che una commessa vuole la crea il gestionale al salvataggio, con la
+// descrizione dell'anagrafica (`idArticoloPerOrdine`); (4) un codice che non esiste da
+// nessuna parte NON si crea dall'ordine: si crea da Articoli → «+ Nuovo articolo», col tipo.
+// L'import degli ordini da Alnus non passa di qui e resta com'e'.
+// Voci: { id, codice, descrizione, tipo, prodotto } — id dell'`articoli` o 'mat:<CODICE>'.
+// L'elenco e' lo STESSO array che il campo tiene: se l'anagrafica non e' ancora letta si
+// riempie dopo, e il campo la vede gia'.
+const TIPI_NON_COSTRUITI = ['ACQ', 'C/L', 'MAC'];
+function vociArticoloOrdine() {
+  const voci = [];
+  const riempi = () => {
+    voci.length = 0;
+    const anag = artAnag instanceof Map ? artAnag : new Map();
+    const conScheda = new Set();
+    (state.articoli || []).filter(a => a.attivo).forEach(a => {
+      const k = chiaveCodice(a.codice); conScheda.add(k);
+      const m = anag.get(k);
+      voci.push({ id: a.id, codice: a.codice, descrizione: (m && m.descrizione) || a.descrizione || '', tipo: (m && m.tipo_parte) || '', prodotto: true });
+    });
+    anag.forEach((m, k) => { if (!conScheda.has(k) && m.attivo !== false)
+      voci.push({ id: 'mat:' + k, codice: String(m.codice).trim(), descrizione: m.descrizione || '', tipo: m.tipo_parte || '', prodotto: false }); });
+  };
+  riempi();
+  if (artAnag === undefined) caricaAnagraficaArticoli().then(riempi);
+  return voci;
+}
+function sottoVoceArticolo(v) { return [v.tipo, v.descrizione].filter(Boolean).join(' · '); }
+function esitoVoceArticolo(v) {
+  const t = String(v.tipo || '').toUpperCase();
+  if (t === 'ACQ') return '✓ ACQ in anagrafica · rivendita: alla spedizione scala la giacenza';
+  if (t === 'C/L') return '✓ C/L in anagrafica · materiale del cliente: alla spedizione scala la giacenza';
+  if (t === 'MAC') return '✓ MAC in anagrafica · alla spedizione scala la giacenza';
+  return '✓ prodotto' + (t ? ' ' + t : '');
+}
+const NUOVO_ARTICOLO_DALL_ORDINE = 'non esiste in anagrafica: crealo da Produzione → Articoli → «+ Nuovo articolo», col suo tipo';
+// L'id dell'`articoli` per la commessa: crea la scheda (tecnica) se il codice e' solo in anagrafica.
+async function idArticoloPerOrdine(id) {
+  if (!id || !String(id).startsWith('mat:')) return id;
+  const k = String(id).slice(4);
+  const gia = (state.articoli || []).find(a => chiaveCodice(a.codice) === k);
+  if (gia) return gia.id;
+  const m = artAnag instanceof Map ? artAnag.get(k) : null;
+  const { data, error } = await sb.from('articoli').insert({ codice: m ? String(m.codice).trim() : k,
+    descrizione: (m && m.descrizione) || null, attivo: true }).select().single();
+  if (error) throw new Error('articolo ' + k + ': ' + error.message);
+  if (!state.articoli.some(a => a.id === data.id)) state.articoli.push(data);
+  return data.id;
 }
 
 // ═══ GESTIONE → CODIFICA ARTICOLI (20 caratteri) ═══
@@ -11862,7 +11922,8 @@ async function apriSchedaCodice(codice) {
   info.replaceChildren(
     el('div', { style:'font-size:14px;color:var(--txt);font-weight:600;' }, (m && m.descrizione) || (prodotto && prodotto.descrizione) || (movD && movD.descrizione) || 'Descrizione non nota'),
     el('div', {}, [m && m.um ? 'UM ' + m.um : '', m && m.tipo_parte ? 'tipo ' + m.tipo_parte : '',
-      prodotto ? 'nostro prodotto' : '', m || prodotto ? '' : 'non in anagrafica materiali'].filter(Boolean).join(' · ') || ' '),
+      prodotto ? (m && TIPI_NON_COSTRUITI.includes(String(m.tipo_parte || '').toUpperCase()) ? 'rivenduto su un ordine' : 'nostro prodotto') : '',
+      m || prodotto ? '' : 'non in anagrafica materiali'].filter(Boolean).join(' · ') || ' '),
     prodotto && admin ? el('button', { type:'button', class:'btnp', style:'margin-top:8px;',
       onclick: () => { v.chiudi(); openArticoloModal(prodotto); } }, '⚙ Scheda prodotto (distinta, lavorazioni, prezzi)') : '');
 
@@ -17385,8 +17446,9 @@ function openNuovoOrdineModal() {
 
   function creaRiga() {
     const acArt = makeAutocompleteCreate({
-      items: state.articoli.filter(a => a.attivo), getLabel:a=>a.codice,
-      placeholder:'Cerca o digita nuovo codice…', entityLabel:'articolo',
+      items: vociArticoloOrdine(), getLabel: a => a.codice, getSub: sottoVoceArticolo, getEsito: esitoVoceArticolo,
+      getSearch: a => a.codice + ' ' + a.descrizione, nuovoVietato: NUOVO_ARTICOLO_DALL_ORDINE,
+      placeholder:'Cerca codice o descrizione…', entityLabel:'articolo',
       onChange: () => { riga.prefillPrezzo(); aggiornaTotale(); },
     });
     // POS pre-compilata a multipli di 10 (0010, 0020, …), modificabile.
@@ -17515,8 +17577,12 @@ function openNuovoOrdineModal() {
         + (opKo.length === 1 ? ' posizione' : ' posizioni')
         + '. Usa 2026OP1727 oppure 2026/OP/01727, o lascia vuoto.', 'err');
     }
+    const inventati = [...new Set(dati.filter(d => !d.articoloId && d.nuovoCodice).map(d => d.nuovoCodice))];
+    if (inventati.length) return toast(inventati.join(', ') + ': ' + NUOVO_ARTICOLO_DALL_ORDINE, 'err', 9000);
     btnSave.disabled = true; btnSave.textContent = 'Creazione…';
     try {
+      // 0) Codici solo in anagrafica: la scheda prodotto tecnica (una per codice)
+      for (const d of dati) d.articoloId = await idArticoloPerOrdine(d.articoloId);
       // 1) Cliente nuovo (se serve)
       let cId = (cliVal.mode==='existing' && cliVal.id) ? cliVal.id : null;
       if (!cId && cliVal.mode==='new') {
@@ -18634,6 +18700,11 @@ function renderPianificazione(root) {
 // Ritorna { wrap, getValue } dove getValue() → {mode, id, text}
 function makeAutocompleteCreate(opts) {
   const { items, getLabel, placeholder, initialId, entityLabel, onChange } = opts;
+  // Facoltativi (2 dic, articolo nell'ordine): getSub(rec) = riga sotto nella tendina,
+  // getEsito(rec) = testo dopo la scelta, getSearch(rec) = testo in cui cercare,
+  // nuovoVietato = testo d'errore se cio' che e' scritto non esiste (niente creazione).
+  const getSub = opts.getSub || null, getEsito = opts.getEsito || null;
+  const getSearch = opts.getSearch || getLabel, nuovoVietato = opts.nuovoVietato || null;
   let selMode = 'empty';   // 'empty' | 'existing' | 'new'
   let selId = null;
   let selText = '';
@@ -18670,12 +18741,16 @@ function makeAutocompleteCreate(opts) {
 
   function updateHint() {
     hint.innerHTML = '';
-    if (selMode === 'new' && selText) {
+    if (selMode === 'new' && selText && nuovoVietato) {
+      hint.style.color = 'var(--red)';
+      hint.textContent = `✕ "${selText}" ${nuovoVietato}`;
+    } else if (selMode === 'new' && selText) {
       hint.style.color = 'var(--yel)';
       hint.textContent = `⚠ "${selText}" non in anagrafica — verrà creato come nuovo ${entityLabel}`;
     } else if (selMode === 'existing') {
       hint.style.color = 'var(--grn)';
-      hint.textContent = `✓ ${entityLabel} esistente`;
+      const rec = getEsito ? items.find(x => x.id === selId) : null;
+      hint.textContent = rec ? getEsito(rec) : `✓ ${entityLabel} esistente`;
     } else {
       hint.textContent = '';
     }
@@ -18697,7 +18772,7 @@ function makeAutocompleteCreate(opts) {
     const txt = input.value.trim().toLowerCase();
     dropList.innerHTML = '';
     const filtered = txt
-      ? items.filter(x => getLabel(x).toLowerCase().includes(txt))
+      ? items.filter(x => getSearch(x).toLowerCase().includes(txt))
       : items.slice(0, 30);
     filtered.slice(0, 50).forEach(rec => {
       dropList.append(el('div', {
@@ -18711,13 +18786,14 @@ function makeAutocompleteCreate(opts) {
         },
       },
         el('span', { class:'util-row-name' }, getLabel(rec)),
+        getSub ? el('span', { class:'sub', style:'font-size:10px;margin-left:8px;' }, getSub(rec)) : '',
       ));
     });
     if (!filtered.length && txt) {
       dropList.append(el('div', {
         class:'util-row',
         style:'color:var(--yel);cursor:default;',
-      }, `Nessun risultato — "${input.value.trim()}" sarà creato come nuovo`));
+      }, nuovoVietato ? `Nessun risultato — "${input.value.trim()}" ${nuovoVietato}` : `Nessun risultato — "${input.value.trim()}" sarà creato come nuovo`));
     }
     dropList.classList.add('open');
   }
@@ -18850,9 +18926,10 @@ function openOperazioneModal(o, opts) {
   // (cioè non già impostato manualmente dall'utente, in tal caso rispetto la
   // sua scelta). Aggiorna anche l'indicatore di divergenza '*'.
   const acArticolo = makeAutocompleteCreate({
-    items: state.articoli.filter(a => a.attivo),
-    getLabel: a => a.codice,
-    placeholder: 'Cerca o digita nuovo codice…',
+    items: vociArticoloOrdine(),
+    getLabel: a => a.codice, getSub: sottoVoceArticolo, getEsito: esitoVoceArticolo,
+      getSearch: a => a.codice + ' ' + a.descrizione, nuovoVietato: NUOVO_ARTICOLO_DALL_ORDINE,
+    placeholder: 'Cerca codice o descrizione…',
     initialId: o.articolo_id || null,
     entityLabel: 'articolo',
     onChange: (val) => {
@@ -21522,6 +21599,7 @@ function openOperazioneModal(o, opts) {
 
       if (cliVal.mode === 'empty') return toast('Cliente obbligatorio', 'err');
       if (artVal.mode === 'empty') return toast('Articolo obbligatorio', 'err');
+      if (artVal.mode === 'new') return toast('"' + artVal.text + '" ' + NUOVO_ARTICOLO_DALL_ORDINE, 'err', 9000);
 
       // Validazione numero ordine: obbligatorio + formato AAAA/OC/NNNNN.
       // Applichiamo qui lo stesso zero-padding dell'onblur, in caso il submit
@@ -21569,7 +21647,9 @@ function openOperazioneModal(o, opts) {
           if (!state.aziende.find(x => x.id === nuovoCli.id)) state.aziende.push(nuovoCli);
           clienteId = nuovoCli.id;
         }
-        // Crea articolo nuovo se serve
+        // Codice solo in anagrafica: la scheda prodotto tecnica
+        articoloId = await idArticoloPerOrdine(articoloId);
+        // Crea articolo nuovo se serve (non piu' raggiungibile: bloccato sopra)
         if (artVal.mode === 'new') {
           const { data: nuovoArt, error: errArt } = await sb.from('articoli')
             .insert({ codice: artVal.text, attivo: true })
