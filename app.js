@@ -10110,8 +10110,10 @@ const CAUSALI_DDT_USCITA = ['Vendita', 'Reso da C/L', 'Reso', 'Conto visione', '
 // lavorata sul materiale del cliente che torna al cliente (gli OD di JMA; in Alnus UC2, la
 // vendita e' UC1). La causale si salva sulla spedizione (`spedizioni.causale`).
 const CAUSALI_DDT_DA_ORDINI = ['Vendita', 'Reso da C/L'];
-function apriDdtUscita(poi, causaleIniziale) { return apriResoCliente(poi, causaleIniziale); }
-function apriResoCliente(poi, causaleIniziale) {
+// `pre` (2 dic, «↗ Spedisci» dall'ordine intero): { cliente, cerca } = destinatario scelto e
+// righe d'ordine gia' filtrate su quel numero.
+function apriDdtUscita(poi, causaleIniziale, pre) { return apriResoCliente(poi, causaleIniziale, pre); }
+function apriResoCliente(poi, causaleIniziale, pre) {
   if (!Array.isArray(state.movimenti)) return toast('Movimenti non letti: premi ⟳ Aggiorna e riprova.', 'err');
   const nf = (n) => Number(n || 0).toLocaleString('it-IT', { maximumFractionDigits: 3 });
   const num = (t) => { const s = String(t == null ? '' : t).trim().replace(',', '.'); return s === '' ? null : Number(s); };
@@ -10389,7 +10391,11 @@ function apriResoCliente(poi, causaleIniziale) {
   };
   v.piede.append(msg, el('button', { class:'btng', onclick: v.chiudi }, 'Annulla'), ok);
   nuovaRiga();
-  setTimeout(() => selCli.focus(), 50);
+  if (pre && pre.cliente) {
+    selCli.value = pre.cliente;
+    if (pre.cerca) cercaO.value = pre.cerca;
+    rifaiOrdini();
+  } else setTimeout(() => selCli.focus(), 50);
 }
 // Dopo un DDT dagli ordini (28 nov): commesse, lotti e spedizioni di quelle commesse si
 // rileggono dal database, che li ha appena scritti tutti insieme.
@@ -17451,7 +17457,9 @@ async function autoGeneraFasiDaMedia(op) {
 // prezzo, scadenza) e diventa una operazione che condivide cliente_id +
 // numero_ordine. Cliente e articoli si possono creare al volo (come il vecchio
 // modal). Il resto (addetti, fasi, note…) si affina cliccando la commessa.
-function openNuovoOrdineModal() {
+// `pre` (2 dic, «+ Aggiungi riga» dall'ordine intero): { clienteId, numeroOrdine, posDa, poi }
+// = cliente e numero gia' scritti, posizioni che continuano dopo `posDa`, `poi` dopo la creazione.
+function openNuovoOrdineModal(pre) {
   if (state.profile?.ruolo !== 'admin') return;
   if (state.aziende.length === 0 || state.articoli.length === 0)
     return toast('Servono prima clienti e articoli.', 'err');
@@ -17469,9 +17477,10 @@ function openNuovoOrdineModal() {
   const acCliente = makeAutocompleteCreate({
     items: state.aziende.filter(c => c.attivo && c.is_cliente !== false),
     getLabel: c => c.nome, placeholder:'Cerca o digita nuovo cliente…', entityLabel:'cliente',
+    initialId: (pre && pre.clienteId) || null,
     onChange: () => righe.forEach(r => r.prefillPrezzo()),
   });
-  const inpOC = el('input', { type:'text', class:'ord-inp', value: new Date().getFullYear() + '/OC/',
+  const inpOC = el('input', { type:'text', class:'ord-inp', value: (pre && pre.numeroOrdine) || (new Date().getFullYear() + '/OC/'),
     placeholder:'2026/OC/00001', pattern:'\\d{4}/O[CD]/\\d{5}',
     onblur:(e)=>{ const m=e.target.value.trim().toUpperCase().match(/^(\d{4})\/(O[CD])\/(\d{1,4})$/); if(m) e.target.value=m[1]+'/'+m[2]+'/'+m[3].padStart(5,'0'); } });
   // Intestazione: il campo OC replica ESATTAMENTE la geometria del cliente
@@ -17510,7 +17519,7 @@ function openNuovoOrdineModal() {
       onChange: () => { riga.prefillPrezzo(); aggiornaTotale(); },
     });
     // POS pre-compilata a multipli di 10 (0010, 0020, …), modificabile.
-    const posAuto = String((righe.length + 1) * 10).padStart(4, '0');
+    const posAuto = String((righe.length + 1) * 10 + ((pre && pre.posDa) || 0)).padStart(4, '0');
     // Come per l'OP qui sotto: uscendo dal campo la posizione prende la sua
     // forma canonica a 4 cifre, così si VEDE che è stata capita.
     const inPos = el('input', { type:'text', class:'ord-inp', value: posAuto, placeholder:'0010',
@@ -17727,6 +17736,7 @@ function openNuovoOrdineModal() {
           + ' (tariffa cliente ' + String(tariffaCli).replace('.', ',') + ' €/h)');
       }
       closeModal(); renderTab('pianificazione');
+      if (pre && typeof pre.poi === 'function') pre.poi();
     } catch (e) {
       btnSave.disabled=false; btnSave.textContent='Crea ordine';
       toast('Errore: '+(e.message||e), 'err');
@@ -17737,82 +17747,206 @@ function openNuovoOrdineModal() {
   openModal(modal);
 }
 
-// ── ORDINE PER INTERO: tutte le posizioni di un OC con totale ─────────────
-// Vista di sola lettura derivata: le righe sono le operazioni che condividono
-// cliente + numero_ordine. Click su una riga = apre quella commessa.
+// ── L'ORDINE INTERO (tappa 3, 2 dic, Nico: "la vista sulle righe che abbiamo adesso e'
+// davvero comoda. la freccina vicino al numero d'ordine apre l'ordine intero con le varie
+// righe, io andrei a sistemare quella vista li'") ──
+// Le righe sono le commesse con stesso cliente + numero_ordine (nessuna tabella nuova).
+// (1) TESTATA: cliente, numero, riferimenti, righe, totale, consegna piu' vicina, stato
+//     complessivo (aperto / in parte spedito / spedito), ricavato dalle righe.
+// (2) AVANZAMENTO per riga: prodotti (solo i nostri prodotti), spediti, DDT cliccabili.
+// (3) RIGHE MODIFICABILI (admin): quantita' (mai sotto gli spediti), €/pz, consegna, con
+//     «💾 Salva modifiche»; «+ Aggiungi riga» apre il nuovo ordine con cliente e numero fissi.
+// (4) «↗ Spedisci»: il DDT in uscita col cliente e le righe di questo ordine.
+// ↗ sulla riga di un nostro prodotto apre la sua commessa; la riga di rivendita non ne ha
+// bisogno (`eRivendita`).
+function statoOrdineIntero(righe) {
+  const vive = righe.filter(o => o.stato !== 'annullata');
+  const sped = (o) => quantitaSpedita(o.id);
+  if (vive.length && vive.every(o => o.stato === 'spedita' || (Number(o.quantita) > 0 && sped(o) >= Number(o.quantita))))
+    return { label:'spedito', badge:'bgry' };
+  if (vive.some(o => sped(o) > 0)) return { label:'in parte spedito', badge:'byel' };
+  return { label:'aperto', badge:'bok' };
+}
 function openOrdineClienteModal(clienteId, numeroOrdine) {
   const righe = (state.operazioni || [])
     .filter(o => o.cliente_id === clienteId && o.numero_ordine === numeroOrdine)
-    .sort((a, b) => String(a.pos || '').localeCompare(String(b.pos || '')));
+    .sort((a, b) => String(a.pos || '').localeCompare(String(b.pos || ''), 'it', { numeric: true }));
   if (!righe.length) return;
+  const riapri = () => openOrdineClienteModal(clienteId, numeroOrdine);
+  const admin = eAdminOra();
   const cli = state.aziende.find(c => c.id === clienteId);
-  const fmtEuro = (n) => '€ ' + Number(n).toLocaleString('it-IT',
-    { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fmtEuro = (n) => '€ ' + Number(n).toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const prezzoAttivo = righe.some(o => 'prezzo_unitario' in o);
 
-  const modal = el('div', { class:'modal', style:'max-width:900px;' });
+  // Modifiche in sospeso: id -> { quantita, prezzo_unitario, scadenza }
+  const mod = new Map();
+  const modifica = (o, campo, valore) => {
+    const m = Object.assign({}, mod.get(o.id) || {}); m[campo] = valore; mod.set(o.id, m);
+    aggiornaPiede();
+  };
+  const chiudi = async () => {
+    if (mod.size) {
+      const s = await chiediConferma({ titolo:'Modifiche non salvate',
+        testo:'Hai cambiato ' + mod.size + (mod.size === 1 ? ' riga' : ' righe') + ' senza salvare.\nUscendo adesso vanno perse.',
+        bottoni:[{ id:'esci', etichetta:'Esci senza salvare', tipo:'pericolo' }, { id:'annulla', etichetta:'Annulla', tipo:'primario' }] });
+      if (s !== 'esci') return;
+    }
+    closeModal();
+  };
+
+  const modal = el('div', { class:'modal', style:'max-width:1180px;width:96vw;' });
   modal.append(el('div', { class:'mhd' },
     el('h2', {}, 'Ordine ' + (numeroOrdine || '—') + ' — ' + (cli?.nome || '—')),
-    el('button', { class:'mclose', onclick:closeModal }, '✕'),
+    el('button', { class:'mclose', onclick: chiudi }, '✕'),
   ));
   const body = el('div', { class:'mbody' });
 
+  // ── (1) TESTATA ──
+  let totale = 0, senzaPrezzo = 0;
+  righe.forEach(o => { const p = Number(o.prezzo_unitario) || 0; if (p > 0) totale += p * (Number(o.quantita) || 0); else senzaPrezzo++; });
+  const rif = [...new Set(righe.map(o => String(o.riferimento_cliente || '').trim()).filter(Boolean))];
+  const daSpedire = righe.filter(o => o.stato !== 'spedita' && o.stato !== 'annullata' && quantitaSpedita(o.id) < (Number(o.quantita) || 0));
+  const prossima = daSpedire.map(o => o.scadenza).filter(Boolean).sort()[0] || null;
+  const st = statoOrdineIntero(righe);
+  const voce = (et, val) => el('div', {}, el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' }, et),
+    el('div', { style:'font-size:13px;font-weight:600;margin-top:2px;' }, val));
+  body.append(el('div', { style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;padding:10px 12px;'
+      + 'background:var(--sur2);border:1px solid var(--brd);border-radius:6px;margin-bottom:12px;' },
+    voce('Cliente', cli?.nome || '—'),
+    voce('Numero', el('span', { class:'mono' }, numeroOrdine || '—')),
+    voce('Rif. cliente', rif.length ? rif.join(' · ') : '—'),
+    voce('Righe', String(righe.length)),
+    voce('Totale', (totale > 0 ? fmtEuro(totale) : '—') + (senzaPrezzo ? ' ' : ''),
+      ),
+    voce('Prossima consegna', prossima ? fmtIT(prossima) : '—'),
+    voce('Stato', el('span', { class:'badge ' + st.badge }, st.label))));
+  if (senzaPrezzo) body.append(el('div', { class:'sub', style:'font-size:11px;margin:-6px 0 10px;' },
+    senzaPrezzo + (senzaPrezzo === 1 ? ' riga senza prezzo, esclusa dal totale' : ' righe senza prezzo, escluse dal totale')));
+
+  // ── (2)+(3) RIGHE ──
   const tw = el('div', { class:'tw' });
   const tbl = el('table', { class:'rt' });
+  const th = (t, cls, tit) => el('th', { class: cls || '', title: tit || '' }, t);
   tbl.append(el('thead', {}, el('tr', {},
-    el('th', {}, 'Pos'),
-    el('th', {}, 'Codice'),
-    el('th', {}, 'Descrizione'),
-    el('th', { class:'tr' }, 'Qtà'),
-    el('th', { class:'tr' }, '€/pz'),
-    el('th', { class:'tr' }, 'Totale'),
-    el('th', {}, 'Scadenza'),
-    el('th', { class:'tc' }, 'Stato'),
-  )));
+    th('Pos'), th('Articolo'), th('Tipo'), th('Qtà', 'tr'), ...(prezzoAttivo ? [th('€/pz', 'tr'), th('Totale', 'tr')] : []),
+    th('Consegna'), th('Prodotti', 'tr', 'Solo per i nostri prodotti: pezzi registrati in produzione'), th('Spediti', 'tr'),
+    th('DDT'), th('Stato', 'tc'), th(''))));
   const tb = el('tbody');
-  let totale = 0, senzaPrezzo = 0;
   righe.forEach(o => {
     const art = state.articoli.find(a => a.id === o.articolo_id);
-    const prezzo = Number(o.prezzo_unitario) || 0;
-    const qta = Number(o.quantita) || 0;
-    const rTot = prezzo > 0 ? prezzo * qta : null;
-    if (rTot != null) totale += rTot; else senzaPrezzo++;
-    const st = OP_STATI[o.stato] || { label: o.stato, badge:'bgry' };
-    tb.append(el('tr', {
-      style:'cursor:pointer;',
-      title:'Apri questa commessa',
-      onclick: () => { closeModal(); openOperazioneModal(o); },
-    },
+    const riv = eRivendita(o);
+    const tipo = art && state.tipiArticoli instanceof Map ? (state.tipiArticoli.get(String(art.codice || '').trim().toUpperCase()) || '') : '';
+    const spediti = quantitaSpedita(o.id);
+    const qta = Number(o.quantita) || 0, prezzo = Number(o.prezzo_unitario) || 0;
+    const stR = OP_STATI[o.stato] || { label: o.stato, badge:'bgry' };
+    const cellaTot = el('td', { class:'tr mono', style:'font-weight:700;white-space:nowrap;' }, prezzo > 0 ? fmtEuro(prezzo * qta) : '—');
+    const ricalcTot = () => {
+      const m = mod.get(o.id) || {};
+      const q = m.quantita !== undefined ? m.quantita : qta, p = m.prezzo_unitario !== undefined ? m.prezzo_unitario : prezzo;
+      cellaTot.textContent = q > 0 && p > 0 ? fmtEuro(q * p) : '—';
+    };
+    const chiusa = o.stato === 'spedita' || o.stato === 'annullata';
+    const modificabile = admin && !chiusa;
+    // Qtà: mai sotto i pezzi gia' spediti
+    const inQ = el('input', { type:'number', min: String(Math.max(1, spediti)), step:'1', value: String(qta),
+      style:'width:70px;text-align:right;', title: spediti ? 'Non sotto i ' + spediti + ' gia’ spediti' : '' });
+    inQ.oninput = () => { modifica(o, 'quantita', inQ.value === '' ? null : Number(inQ.value)); ricalcTot(); };
+    const inP = el('input', { type:'number', min:'0', step:'0.01', value: o.prezzo_unitario != null ? String(o.prezzo_unitario) : '',
+      placeholder:'—', style:'width:84px;text-align:right;' });
+    inP.oninput = () => { modifica(o, 'prezzo_unitario', inP.value === '' ? null : Number(inP.value)); ricalcTot(); };
+    const inS = el('input', { type:'date', value: o.scadenza || '', style:'width:130px;' });
+    inS.oninput = () => modifica(o, 'scadenza', inS.value || null);
+    // DDT di questa riga: uno per numero, cliccabile (apre la bolla intera)
+    const ddtVisti = new Set();
+    const ddt = (state.spedizioni || []).filter(s => s.operazione_id === o.id && s.ddt && Number(s.quantita) > 0)
+      .sort((a, b) => String(a.data || '').localeCompare(String(b.data || '')))
+      .filter(s => { const k = String(s.ddt).trim() + '|' + String(s.data || '').slice(0, 4); if (ddtVisti.has(k)) return false; ddtVisti.add(k); return true; });
+    tb.append(el('tr', {},
       el('td', { class:'mono', style:'color:var(--mut);' }, o.pos || '—'),
-      el('td', { class:'mono', style:'color:var(--or);' }, art?.codice || '—'),
-      el('td', { style:'max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;' },
-        art?.descrizione || '—'),
-      el('td', { class:'tr mono' }, String(qta)),
-      el('td', { class:'tr mono' }, prezzo > 0 ? fmtEuro(prezzo) : '—'),
-      el('td', { class:'tr mono', style:'font-weight:700;' }, rTot != null ? fmtEuro(rTot) : '—'),
-      el('td', { class:'mono', style:'font-size:11px;' }, o.scadenza ? fmtIT(o.scadenza) : '—'),
-      el('td', { class:'tc' }, el('span', { class:'badge ' + st.badge }, st.label.toLowerCase())),
+      el('td', { style:'max-width:300px;' },
+        el('div', { class:'mono', style:'color:var(--or);font-size:12px;' }, art?.codice || '—'),
+        el('div', { class:'sub', style:'font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', title: art?.descrizione || '' }, art?.descrizione || '')),
+      el('td', { class:'mono', style:'font-size:11px;' }, tipo || '—'),
+      el('td', { class:'tr mono' }, modificabile ? inQ : String(qta)),
+      ...(prezzoAttivo ? [el('td', { class:'tr mono', style:'white-space:nowrap;' }, modificabile ? inP : (prezzo > 0 ? fmtEuro(prezzo) : '—')), cellaTot] : []),
+      el('td', { class:'mono', style:'font-size:11px;' }, modificabile ? inS : (o.scadenza ? fmtIT(o.scadenza) : '—')),
+      el('td', { class:'tr mono', style:'font-size:12px;' }, riv ? '—' : nfIT(quantitaConsegnata(o.id))),
+      el('td', { class:'tr mono', style:'font-size:12px;' + (spediti >= qta && qta > 0 ? 'color:var(--grn);font-weight:700;' : '') }, nfIT(spediti)),
+      el('td', { style:'font-size:11px;' }, ddt.length ? el('span', { style:'display:inline-flex;gap:6px;flex-wrap:wrap;' },
+        ...ddt.map(s => el('a', { href:'#', class:'mono', style:'color:var(--blu);white-space:nowrap;', title:'Apri il DDT ' + s.ddt + ' del ' + fmtIT(s.data),
+          onclick: (e) => { e.preventDefault(); apriDdtCliente(spedizioniStessoDdt(s)); } }, s.ddt))) : el('span', { class:'sub' }, '—')),
+      el('td', { class:'tc' }, el('span', { class:'badge ' + stR.badge }, stR.label.toLowerCase())),
+      el('td', { class:'tc' }, riv ? '' : el('button', { type:'button', class:'btnsm', style:'padding:0 6px;',
+        title:'Apri la commessa (ciclo produttivo, lavorazione, consuntivo)',
+        onclick: async () => { if (mod.size) { await chiudi(); if (document.querySelector('#modal-root .modal')) return; } else closeModal(); openOperazioneModal(o); } }, '↗')),
     ));
   });
   tbl.append(tb);
   tw.append(tbl);
   body.append(tw);
-
-  body.append(el('div', { style:'margin-top:12px;text-align:right;font-family:JetBrains Mono,monospace;' },
-    el('div', { style:'font-size:15px;font-weight:700;' },
-      'Totale ordine: ' + (totale > 0 ? fmtEuro(totale) : '—')),
-    senzaPrezzo > 0 ? el('div', { class:'sub', style:'margin-top:2px;' },
-      senzaPrezzo + (senzaPrezzo === 1 ? ' posizione senza prezzo' : ' posizioni senza prezzo')
-      + ' (esclusa dal totale)') : null,
-  ));
-  body.append(el('div', { class:'sub', style:'margin-top:8px;' },
-    righe.length + (righe.length === 1 ? ' posizione' : ' posizioni')
-    + ' · click su una riga per aprire la commessa.'));
-
   modal.append(body);
+
+  // ── PIEDE: salva, aggiungi riga, spedisci ──
   const foot = el('div', { class:'mfoot' });
-  foot.append(el('button', { class:'btng', onclick:closeModal }, 'Chiudi'));
+  const msg = el('span', { class:'sub', style:'margin-right:auto;font-size:12px;' });
+  const btnSalva = el('button', { class:'btnp', disabled: true }, '💾 Salva modifiche');
+  const aggiornaPiede = () => {
+    btnSalva.disabled = !mod.size;
+    btnSalva.textContent = mod.size ? '💾 Salva modifiche (' + mod.size + ')' : '💾 Salva modifiche';
+    msg.textContent = ''; msg.style.color = '';
+  };
+  btnSalva.onclick = async () => {
+    // Controlli prima di scrivere: tutto o niente dal lato di chi guarda.
+    for (const [id, m] of mod) {
+      const o = righe.find(x => x.id === id), eti = (o.pos || '') + ' ' + ((state.articoli.find(a => a.id === o.articolo_id) || {}).codice || '');
+      const sp = quantitaSpedita(id);
+      if (m.quantita !== undefined && (m.quantita == null || !Number.isInteger(m.quantita) || m.quantita < 1))
+        { msg.textContent = eti + ': quantità intera maggiore di zero'; msg.style.color = 'var(--red)'; return; }
+      if (m.quantita !== undefined && m.quantita < sp)
+        { msg.textContent = eti + ': non sotto i ' + sp + ' già spediti'; msg.style.color = 'var(--red)'; return; }
+      if (m.prezzo_unitario != null && !(m.prezzo_unitario >= 0))
+        { msg.textContent = eti + ': prezzo non valido'; msg.style.color = 'var(--red)'; return; }
+    }
+    btnSalva.disabled = true; btnSalva.textContent = 'Salvataggio…';
+    let fatte = 0;
+    try {
+      for (const [id, m] of mod) {
+        const { data, error } = await sb.from('operazioni').update(m).eq('id', id).select().single();
+        if (error) throw new Error(error.message);
+        const i = state.operazioni.findIndex(x => x.id === id);
+        if (i >= 0) state.operazioni[i] = Object.assign({}, state.operazioni[i], data);
+        fatte++;
+      }
+      mod.clear();
+      toast('Ordine ' + numeroOrdine + ': ' + fatte + (fatte === 1 ? ' riga aggiornata' : ' righe aggiornate'), 'ok');
+      if (state.currentTab === 'pianificazione') renderTab('pianificazione');
+      riapri();
+    } catch (e) {
+      toast('Salvate ' + fatte + ' righe, poi errore: ' + (e.message || e), 'err', 9000);
+      if (state.currentTab === 'pianificazione') renderTab('pianificazione');
+      riapri();
+    }
+  };
+  const maxPos = Math.max(0, ...righe.map(o => parseInt(String(o.pos || '').replace(/\D/g, ''), 10) || 0));
+  const btnAggiungi = el('button', { class:'btng', title:'Nuove posizioni in questo ordine, con cliente e numero già fissati',
+    onclick: async () => {
+      if (mod.size) { await chiudi(); if (document.querySelector('#modal-root .modal')) return; } else closeModal();
+      openNuovoOrdineModal({ clienteId, numeroOrdine, posDa: maxPos, poi: riapri });
+    } }, '+ Aggiungi riga');
+  const btnSpedisci = el('button', { class:'btng', title:'DDT in uscita con il cliente e le righe di questo ordine',
+    onclick: async () => {
+      if (mod.size) { await chiudi(); if (document.querySelector('#modal-root .modal')) return; } else closeModal();
+      apriDdtUscita(riapri, 'Vendita', { cliente: clienteId, cerca: numeroOrdine });
+    } }, '↗ Spedisci');
+  foot.append(msg, el('button', { class:'btng', onclick: chiudi }, 'Chiudi'));
+  if (admin) {
+    foot.append(btnAggiungi);
+    if (daSpedire.length) foot.append(btnSpedisci);
+    foot.append(btnSalva);
+  }
   modal.append(foot);
   openModal(modal);
+  window.__modalGuardia = chiudi;
 }
 
 
