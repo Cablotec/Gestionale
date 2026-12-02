@@ -17465,7 +17465,15 @@ function openNuovoOrdineModal(pre) {
   if (state.aziende.length === 0 || state.articoli.length === 0)
     return toast('Servono prima clienti e articoli.', 'err');
   const prezzoAttivo = (state.operazioni || []).some(x => 'prezzo_unitario' in x);
-  const cols = '62px minmax(220px,1fr) 140px 150px 64px' + (prezzoAttivo ? ' 96px' : '') + ' 76px 148px 28px';
+  // INSERIMENTO COME L'ORDINE INTERO (2 dic, Nico: "sulla base di questa testata che mi
+  // piace, voglio che sia cosi' anche l'inserimento manuale di un ordine"). Testata nello
+  // stesso riquadro dell'ordine intero: cliente, numero, data, e rif. cliente / consegna
+  // che valgono per tutte le righe (ogni riga li puo' cambiare). Righe: pos, articolo,
+  // rif., quantita', €/pz, totale, consegna. TOLTI (Nico, 3 «togli entrambi») il numero OP
+  // e i minuti/pz: i minuti vengono dall'anagrafica del prodotto o dalla tariffa cliente,
+  // e si cambiano nella Lavorazione della commessa; l'OP dalla commessa. Creato l'ordine,
+  // si apre l'ordine intero.
+  const cols = '62px minmax(240px,1fr) 150px 64px' + (prezzoAttivo ? ' 96px 104px' : '') + ' 148px 28px';
 
   const modal = el('div', { class:'modal', style:'max-width:1240px;width:95vw;' });
   modal.append(el('div', { class:'mhd' },
@@ -17491,31 +17499,55 @@ function openNuovoOrdineModal(pre) {
   // Data dell'ordine del cliente (2 dic): di serie oggi, o quella dell'ordine a cui si aggiungono righe.
   const inpData = el('input', { type:'date', class:'ord-inp', value: (pre && pre.clienteId && dataOrdineDi(pre.clienteId, pre.numeroOrdine)) || toLocalISO(new Date()) });
   inpData.style.marginTop = '6px';
-  body.append(el('div', { style:'display:grid;grid-template-columns:1fr 300px' + (dataOrdineAttiva() ? ' 170px' : '') + ';gap:14px;align-items:start;' },
-    el('div', { class:'field' }, el('label', { style:'white-space:nowrap;' }, 'Cliente *'), acCliente.container),
-    el('div', { class:'field' }, el('label', { style:'white-space:nowrap;' }, 'Numero ordine (OC) *'), inpOC,
-      el('div', { style:'min-height:14px;margin-top:4px;' })),
-    dataOrdineAttiva() ? el('div', { class:'field' }, el('label', { style:'white-space:nowrap;' }, 'Data ordine'), inpData,
-      el('div', { style:'min-height:14px;margin-top:4px;' })) : '',
+  // Rif. cliente e consegna per tutte le righe: una riga li segue finche' non la si cambia.
+  const inpRifT = el('input', { type:'text', class:'ord-inp', placeholder:'per tutte le righe' });
+  const inpScadT = el('input', { type:'date', class:'ord-inp' });
+  const totTestata = el('div', { style:'font-size:13px;font-weight:700;padding-top:8px;font-family:JetBrains Mono,monospace;' }, '—');
+  const nRigheTestata = el('div', { style:'font-size:13px;font-weight:700;padding-top:8px;' }, '0');
+  const campoT = (et, inp) => el('div', { class:'field', style:'margin:0;' },
+    el('label', { style:'white-space:nowrap;font-size:10px;text-transform:uppercase;letter-spacing:.08em;' }, et), inp);
+  body.append(el('div', { style:'display:grid;grid-template-columns:minmax(220px,1.4fr) 170px' + (dataOrdineAttiva() ? ' 150px' : '')
+      + ' minmax(140px,1fr) 150px 90px 120px;gap:12px;align-items:start;padding:10px 12px;'
+      + 'background:var(--sur2);border:1px solid var(--brd);border-radius:6px;margin-bottom:12px;' },
+    campoT('Cliente *', acCliente.container),
+    campoT('Numero *', inpOC),
+    dataOrdineAttiva() ? campoT('Data ordine', inpData) : '',
+    campoT('Rif. cliente', inpRifT),
+    campoT('Consegna', inpScadT),
+    campoT('Righe', nRigheTestata),
+    campoT('Totale', totTestata),
   ));
-
+  inpOC.style.marginTop = ''; inpData.style.marginTop = '';
+  { const w = acCliente.container.querySelector('.util-dropwrap'); if (w) w.style.marginTop = '0'; }   // allineato agli altri campi
   const clienteId = () => { const v = acCliente.getValue(); return (v.mode==='existing' && v.id) ? v.id : null; };
   // UNA SOLA griglia per intestazioni + tutte le righe: le colonne sono
   // garantite identiche (niente drift tra header e input). Ogni riga è un
   // wrapper display:contents, così le sue celle vivono nella griglia padre.
   const griglia = el('div', { style:'display:grid;grid-template-columns:'+cols+';column-gap:8px;row-gap:8px;align-items:start;margin-top:10px;' });
   const hCell = (t) => el('div', { style:'font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.06em;align-self:end;padding-bottom:2px;' }, t);
-  griglia.append(hCell('Pos'), hCell('Codice articolo'), hCell('Numero OP'), hCell('Rif. cliente'), hCell('Q.tà'),
-    ...(prezzoAttivo ? [hCell('€/pz')] : []), hCell('Min/pz'), hCell('Scadenza'), hCell(''));
-  const totBar = el('div', { style:'margin-top:8px;font-family:JetBrains Mono,monospace;font-size:14px;font-weight:700;text-align:right;' });
+  griglia.append(hCell('Pos'), hCell('Articolo'), hCell('Rif. cliente'), hCell('Q.tà'),
+    ...(prezzoAttivo ? [hCell('€/pz'), hCell('Totale')] : []), hCell('Consegna'), hCell(''));
+  const totBar = el('div');
 
   let righe = [];
+  const euro = (n) => '€ ' + n.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const aggiornaTotale = () => {
-    if (!prezzoAttivo) { totBar.textContent = ''; return; }
     let tot = 0, n = 0;
-    righe.forEach(r => { const d = r.getData(); if (d.getVal.mode!=='empty' && d.quantita>0 && d.prezzo>0) { tot += d.quantita*d.prezzo; n++; } });
-    totBar.textContent = tot > 0 ? 'Totale ordine: € ' + tot.toLocaleString('it-IT',{minimumFractionDigits:2,maximumFractionDigits:2}) : '';
+    righe.forEach(r => {
+      const d = r.getData();
+      const usata = d.getVal.mode !== 'empty' && d.quantita > 0;
+      if (usata) n++;
+      const t = usata && d.prezzo > 0 ? d.quantita * d.prezzo : 0;
+      if (r.cellaTot) r.cellaTot.textContent = t > 0 ? euro(t) : '—';
+      tot += t;
+    });
+    nRigheTestata.textContent = String(n);
+    totTestata.textContent = prezzoAttivo && tot > 0 ? euro(tot) : '—';
   };
+  // Testata → righe: una riga ancora uguale al valore di prima (o vuota) segue il nuovo.
+  let rifPrima = '', scadPrima = '';
+  inpRifT.oninput = () => { righe.forEach(r => { if (r.inRif.value === '' || r.inRif.value === rifPrima) r.inRif.value = inpRifT.value; }); rifPrima = inpRifT.value; };
+  inpScadT.oninput = () => { righe.forEach(r => { if (r.inScad.value === '' || r.inScad.value === scadPrima) r.inScad.value = inpScadT.value; }); scadPrima = inpScadT.value; };
 
   function creaRiga() {
     const acArt = makeAutocompleteCreate({
@@ -17530,96 +17562,51 @@ function openNuovoOrdineModal(pre) {
     // forma canonica a 4 cifre, così si VEDE che è stata capita.
     const inPos = el('input', { type:'text', class:'ord-inp', value: posAuto, placeholder:'0010',
       onblur:(e)=>{ e.target.value = posNormalizzata(e.target.value) || ''; } });
-    // L'OP si scrive come capita — 2026OP1727 sui documenti, 2026/OP/1727 a
-    // mano — e uscendo dal campo diventa la forma canonica, così si VEDE che è
-    // stato capito. Prima accettava solo il formato esatto e buttava via il
-    // resto in silenzio: si salvava l'ordine e l'OP semplicemente non c'era.
-    // Nasce già con "AAAA/OP/" (come il numero OC in intestazione): si digita
-    // solo il numero. Lasciato col solo prefisso vale come vuoto — l'OP resta
-    // opzionale — quindi il bordo non diventa rosso e non blocca il salvataggio.
-    const inOP = el('input', { type:'text', class:'ord-inp', value: prefissoOpCorrente(),
-      placeholder:'OP (opz.)',
-      title:'Numero OP. Va bene 2026OP1727 o 2026/OP/1727: viene normalizzato da solo.',
-      onblur:(e)=>{ const n=odlANumeroOp(e.target.value); if(n) e.target.value=n;
-        const vuoto = !e.target.value.trim() || opSoloPrefisso(e.target.value);
-        e.target.style.borderColor = (vuoto || n) ? '' : 'var(--red)'; } });
-    const inRif = el('input', { type:'text', class:'ord-inp', placeholder:'rif.' });
+    const inRif = el('input', { type:'text', class:'ord-inp', placeholder:'rif.', value: inpRifT.value });
     const inQta = el('input', { type:'number', class:'ord-inp', value:'1', min:'1', oninput:()=>aggiornaTotale() });
     const inPrezzo = prezzoAttivo ? el('input', { type:'number', class:'ord-inp', min:'0', step:'0.01', placeholder:'€',
-      oninput:()=>{ aggiornaTotale(); riga.aggiornaMinHint(); } }) : null;
-    // Minuti pagati (min/pz): VUOTO = automatico. Priorità al salvataggio:
-    // 1) valore digitato qui  2) regola tariffa cliente (da prezzo)
-    // 3) default articolo. Il placeholder mostra live il valore automatico.
-    const inMin = el('input', { type:'number', class:'ord-inp', min:'0', step:'1',
-      title:'Minuti pagati per pezzo. Vuoto = automatico: dal prezzo se il cliente ha una tariffa €/h, altrimenti dal default articolo. Un valore scritto qui vince su tutto.' });
-    const inScad = el('input', { type:'date', class:'ord-inp' });
+      oninput:()=>aggiornaTotale() }) : null;
+    const cellaTot = prezzoAttivo ? el('div', { class:'mono', style:'font-size:13px;font-weight:700;text-align:right;padding-top:8px;white-space:nowrap;' }, '—') : null;
+    const inScad = el('input', { type:'date', class:'ord-inp', value: inpScadT.value });
     const btnX = el('button', { type:'button', class:'btnd', style:'align-self:start;padding:6px 8px;',
       onclick:()=>{ righe = righe.filter(r=>r!==riga); riga.el.remove(); if(!righe.length) creaRiga(); aggiornaTotale(); } }, '✕');
     // Wrapper display:contents: le celle entrano nella griglia padre.
     const row = el('div', { style:'display:contents;' },
-      inPos, acArt.container, inOP, inRif, inQta, ...(prezzoAttivo?[inPrezzo]:[]), inMin, inScad, btnX);
+      inPos, acArt.container, inRif, inQta, ...(prezzoAttivo?[inPrezzo, cellaTot]:[]), inScad, btnX);
     const riga = {
-      el: row,
+      el: row, inRif, inScad, cellaTot,
       getData: () => {
         const v = acArt.getValue();
-        const opRaw = (inOP.value||'').trim();
-        const minRaw = (inMin.value||'').toString().trim();
-        const minVal = minRaw === '' ? null : parseFloat(minRaw.replace(',','.'));
         return {
           getVal: v,
           articoloId: (v.mode==='existing' && v.id) ? v.id : null,
           nuovoCodice: (v.mode==='new') ? (v.text||'').trim() : null,
           pos: posNormalizzata(inPos.value),
-          numero_op: opSoloPrefisso(opRaw) ? null : odlANumeroOp(opRaw),
-          opIlleggibile: !!opRaw && !opSoloPrefisso(opRaw) && !odlANumeroOp(opRaw),
+          numero_op: null,
+          opIlleggibile: false,
           riferimento_cliente: (inRif.value||'').trim() || null,
           quantita: parseInt(inQta.value)||0,
           prezzo: inPrezzo ? (parseFloat((inPrezzo.value||'').replace(',','.'))||0) : 0,
-          minuti: (Number.isFinite(minVal) && minVal >= 0) ? minVal : null,
+          minuti: null,
           scadenza: inScad.value || null,
         };
       },
       prefillPrezzo: () => {
-        if (!inPrezzo) { riga.aggiornaMinHint(); return; }
+        if (!inPrezzo) { aggiornaTotale(); return; }
         const v = acArt.getValue();
         const aId = (v.mode==='existing' && v.id) ? v.id : null;
-        if (!aId) { aggiornaTotale(); riga.aggiornaMinHint(); return; }
+        if (!aId) { aggiornaTotale(); return; }
         const list = prezzoListino(aId, clienteId());
         if ((inPrezzo.value||'').trim()==='' && list) inPrezzo.value = String(list.prezzo);
         aggiornaTotale();
-        riga.aggiornaMinHint();
-      },
-      // Placeholder = il valore AUTOMATICO che verrà usato se la casella
-      // resta vuota (da prezzo con tariffa cliente, altrimenti articolo).
-      aggiornaMinHint: () => {
-        const cli = state.aziende.find(a => a.id === clienteId());
-        const tariffa = Number(cli && cli.tariffa_cliente) || 0;
-        const prezzo = inPrezzo ? (parseFloat((inPrezzo.value||'').replace(',','.'))||0) : 0;
-        if (tariffa > 0 && prezzo > 0) {
-          inMin.placeholder = String(Math.round(prezzo / tariffa * 60));
-          inMin.title = 'Automatico DA PREZZO: ' + Math.round(prezzo / tariffa * 60)
-            + ' min/pz (' + String(prezzo).replace('.', ',') + ' € ÷ '
-            + String(tariffa).replace('.', ',') + ' €/h). Scrivi un valore per forzarlo.';
-          return;
-        }
-        const v = acArt.getValue();
-        const art = (v.mode==='existing' && v.id) ? state.articoli.find(a => a.id === v.id) : null;
-        if (art && art.minuti_unitari != null && art.minuti_unitari !== '') {
-          inMin.placeholder = String(art.minuti_unitari);
-          inMin.title = 'Automatico dal default articolo: ' + art.minuti_unitari
-            + ' min/pz. Scrivi un valore per forzarlo.';
-        } else {
-          inMin.placeholder = 'min';
-          inMin.title = 'Minuti pagati per pezzo. Vuoto = automatico (da prezzo con tariffa cliente, altrimenti default articolo).';
-        }
       },
     };
     righe.push(riga);
     griglia.append(row);
-    riga.aggiornaMinHint();
+    aggiornaTotale();
     return riga;
   }
-  for (let i = 0; i < 5; i++) creaRiga();  // 5 posizioni pronte; le vuote non si inseriscono
+  for (let i = 0; i < 3; i++) creaRiga();  // 3 posizioni pronte; le vuote non si inseriscono
 
   // Aggiungi N posizioni in un colpo (default 1): scrivi il numero e premi.
   const inpAddN = el('input', { type:'number', class:'ord-inp', value:'1', min:'1', max:'50', style:'width:60px;' });
@@ -17744,6 +17731,7 @@ function openNuovoOrdineModal(pre) {
       }
       closeModal(); renderTab('pianificazione');
       if (pre && typeof pre.poi === 'function') pre.poi();
+      else openOrdineClienteModal(cId, oc);   // creato l'ordine, si apre l'ordine intero
     } catch (e) {
       btnSave.disabled=false; btnSave.textContent='Crea ordine';
       toast('Errore: '+(e.message||e), 'err');
