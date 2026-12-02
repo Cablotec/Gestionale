@@ -525,9 +525,11 @@ function risolviCodiciTroncati(righe, noti, candidatiDi) {
     const c = String(r && r.codice || '').trim();
     if (!/!\?$/.test(c)) return;
     const pre = c.replace(/!\?$/, '').toUpperCase();
-    let cand = tutti.filter(n => n.length > pre.length && n.startsWith(pre));
+    // Un codice che ci stava (non piu' lungo del testo troncato, «!?» compreso) la stampa
+    // l'avrebbe scritto intero (2 dic: EL50711DEA0024A4GD10210 intero, il suo _K tagliato).
+    let cand = tutti.filter(n => n.length > c.length && n.startsWith(pre));
     const doc = typeof candidatiDi === 'function' ? (candidatiDi(r) || []).map(x => String(x || '').trim().toUpperCase()) : [];
-    const nelDoc = doc.filter(n => n.length > pre.length && n.startsWith(pre));
+    const nelDoc = doc.filter(n => n.length > c.length && n.startsWith(pre));
     if (nelDoc.length) cand = [...new Set(nelDoc)];
     cand = [...new Set(cand)];
     if (cand.length === 1) { risolti.push({ da: c, a: cand[0] }); r.codice = cand[0]; }
