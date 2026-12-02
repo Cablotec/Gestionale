@@ -9738,6 +9738,10 @@ async function apriDdtEntrataDaOrdini(poi) {
     if (rUsati.length && !confirm('DDT ' + inNum.value.trim() + ' di ' + nomeAziendaDi(selMitt.value) + ':\n'
       + (valide.length ? '· ' + valide.length + (valide.length === 1 ? ' riga da caricare' : ' righe da caricare') + '\n' : '')
       + rUsati.map(c => '· rientro ' + etiOpTerzista(c.o) + (c.ordine ? ' (' + c.ordine + ')' : '') + ': ' + nfIT(rientri.get(c.o.id).pezzi) + ' pz').join('\n')
+      + (() => {   // il materiale del semilavorato (2 dic): avviso, non blocco
+        const av = rUsati.map(c => avvisoSemilavorato(c.o, selMitt.value, c.rientrati, c.rientrati + rientri.get(c.o.id).pezzi)).filter(Boolean);
+        return av.length ? '\n\n⚠ ' + av.join('\n\n⚠ ') + '\n' + CODA_AVVISO_SEMILAVORATO : '';
+      })()
       + '\n\nRegistrare?')) return;
     ok.disabled = true; ok.textContent = 'Caricamento…';
     const p_righe = valide.map(r => Object.assign({}, r, { pos: '', file: '', fuori_giacenza: !codiceInGiacenzaGestionale(r.codice, selMitt.value) }));
@@ -10636,12 +10640,71 @@ function passiFase(o, f, poi) {
 }
 
 // ── RIENTRO DAL TERZISTA (17 nov) ────────────────────────────────────
-// Registra cosa e' tornato: data, numero del DDT del terzista, pezzi. Non
-// muove la giacenza (il materiale lo scarica il lotto; gli avanzi tornano
-// con «↩ Avanzi in sede»). Vedi strumenti/migrazione-rientri-terzista.sql.
+// Registra cosa e' tornato: data, numero del DDT del terzista, pezzi.
+// Vedi strumenti/migrazione-rientri-terzista.sql.
+// ⚠⚠ DAL 2 DIC IL MATERIALE USATO RIENTRA COL SEMILAVORATO (Nico, 00492/0020: "fisicamente
+// Simone non ce l'ha, e' stato usato nel semilavorato che mi ha rientrato"). Il database
+// (`allinea_semilavorato`, strumenti/migrazione-rientro-semilavorato.sql, trigger sui rientri
+// e sui lotti) passa da terzista a Reparto - WIP la quota del terzista × pezzi rientrati,
+// meno quanto il lotto ha gia' preso da lui, al massimo quanto c'e': movimenti `trasferimento`
+// con documento_tipo SEMILAVORATO. Poi il lotto lo scarica dal WIP. Mai un blocco: se presso
+// il terzista non basta passa quello che c'e', e l'app avvisa prima (`avvisoSemilavorato`).
 function rientriDiFase(o, terzistaId) {
   return (state.rientriTerzista || []).filter(r => r.operazione_id === o.id && r.terzista_id === terzistaId);
 }
+// La stessa regola di `allinea_semilavorato`, per codice: quanto dovrebbe passare in WIP con
+// `rientrati` pezzi rientrati (`serve`) e quanto manca presso il terzista (`manca`). Solo i
+// codici con movimenti in giacenza presso quel terzista per la commessa (gli ACQ/MAC fuori
+// giacenza non si contano). null se non si puo' dire (movimenti non letti, niente reparto).
+function semilavoratoRientro(o, ter, rientrati) {
+  if (!o || !ter || eReparto(ter) || !state.reparto || !Array.isArray(state.movimenti) || !Array.isArray(o.materiali)) return null;
+  const per = new Map();
+  o.materiali.forEach(r => {
+    const cod = String(r.codice || '').trim();
+    if (!cod || /_K[A-Z]?$/i.test(cod)) return;
+    const fe = r.fasi_esterne && typeof r.fasi_esterne === 'object' ? r.fasi_esterne : null;
+    const q = fe ? Number(fe[ter]) || 0 : 0;
+    if (!(q > 0)) return;
+    const k = cod.toUpperCase();
+    if (!per.has(k)) per.set(k, { codice: cod, quota: 0, cons: 0, passato: 0, saldo: 0, inConto: false });
+    per.get(k).quota += q;
+  });
+  state.movimenti.forEach(m => {
+    if (m.operazione_id !== o.id || m.presso_id !== ter || m.fuori_giacenza) return;
+    const x = per.get(String(m.codice || '').trim().toUpperCase());
+    if (!x) return;
+    const q = Number(m.qta) || 0;
+    x.inConto = true;
+    x.saldo += q;
+    if (m.documento_tipo === 'PRODUZIONE') x.cons -= q;
+    if (m.documento_tipo === 'SEMILAVORATO') x.passato -= q;
+  });
+  return [...per.values()].filter(x => x.inConto).map(x => {
+    const serve = Math.max(0, x.quota * (Number(rientrati) || 0) - x.cons);
+    const disp = x.passato + Math.max(0, x.saldo);
+    return { codice: x.codice, serve: +serve.toFixed(4), disp: +disp.toFixed(4), manca: +Math.max(0, serve - disp).toFixed(4) };
+  });
+}
+// L'AVVISO (2 dic, Nico: "procedi con l'avviso", niente blocco): i codici per cui il rientro
+// (da `primaPz` a `dopoPz` rientrati in tutto) chiede piu' di quanto il terzista risulta
+// avere. Solo la parte nuova: un buco gia' vecchio non si ripete a ogni rientro. null se basta.
+function avvisoSemilavorato(o, ter, primaPz, dopoPz) {
+  const prima = semilavoratoRientro(o, ter, primaPz), dopo = semilavoratoRientro(o, ter, dopoPz);
+  if (!prima || !dopo) return null;
+  const pr = new Map(prima.map(x => [x.codice, x]));
+  const scarsi = dopo.map(x => {
+    const p = pr.get(x.codice) || { serve: 0, manca: 0 };
+    return { codice: x.codice, servono: +(x.serve - p.serve).toFixed(4),
+      restano: +Math.max(0, x.disp - p.serve).toFixed(4), mancano: +(x.manca - p.manca).toFixed(4) };
+  }).filter(z => z.mancano > 0.0005);
+  if (!scarsi.length) return null;
+  return nomeAziendaDi(ter) + ' · ' + etiOpTerzista(o) + ': non risulta avere tutto il materiale usato nei pezzi rientrati.\n'
+    + scarsi.slice(0, 10).map(z => '• ' + z.codice + ': servono ' + nfIT(z.servono) + ', presso di lui ' + nfIT(z.restano)
+      + ' → mancano ' + nfIT(z.mancano)).join('\n')
+    + (scarsi.length > 10 ? '\n… e altri ' + (scarsi.length - 10) : '');
+}
+const CODA_AVVISO_SEMILAVORATO = 'Passa in ' + NOME_REPARTO + ' quello che c’è. Il resto va sistemato (invio non registrato, '
+  + 'conteggio, rettifica), altrimenti il lotto si fermerà con «MANCA IN WIP».';
 // UN LOTTO DI PRODUZIONE, UNA PORTA SOLA (19 nov): il form «+ Registra produzione» e il
 // rientro dal terzista. Scrive il lotto, rilegge i movimenti se la commessa scarica dal
 // magazzino (trigger dei lotti), e al 100% scrive «completata» (solo da aperta/sospesa,
@@ -10768,7 +10831,8 @@ function apriRientroTerzista(o, terzistaId, poi, rientro) {
       (rientro ? 'Correggi il rientro registrato il ' + fmtIT(String(rientro.creato_il || '').slice(0, 10)) + '. ' : 'Il semilavorato è tornato. ')
       + 'Ordinati ' + nfIT(tot) + ' pz' + (gia > 0 ? ', ' + (rientro ? 'negli altri rientri ' : 'già rientrati ') + nfIT(gia) : '')
       + (vincolato && prodotti > 0 ? ', già prodotti ' + nfIT(prodotti) : '')
-      + '. La giacenza non si muove: il materiale lo scarica il lotto, gli avanzi tornano con «↩ Avanzi in sede».'),
+      + '. Il materiale che ' + nomeAziendaDi(terzistaId) + ' ha usato nei pezzi rientrati passa in ' + NOME_REPARTO
+      + ': lo scarica il lotto. Gli avanzi tornano con «↩ Avanzi in sede».'),
     rientro && rientro.modificato_il ? el('div', { class:'sub', style:'font-size:11px;margin-bottom:8px;' },
       'Ultima correzione: ' + (rientro.modificato_da || '—') + ' · ' + fmtIT(String(rientro.modificato_il).slice(0, 10))) : '',
     el('div', { class:'frow' }, campo('Data', inData), campo('DDT del terzista', inDdt), campo('Pezzi rientrati', inPz)),
@@ -10786,6 +10850,12 @@ function apriRientroTerzista(o, terzistaId, poi, rientro) {
         + '. Prima correggi la produzione.';
       msg.style.color = 'var(--red)'; return;
     }
+    const avviso = avvisoSemilavorato(o, terzistaId, gia + (rientro ? Number(rientro.pezzi) || 0 : 0), gia + pz);
+    if (avviso) {
+      const sc = await chiediConferma({ titolo:'Materiale presso il terzista non sufficiente',
+        testo: avviso + '\n\n' + CODA_AVVISO_SEMILAVORATO, conferma:'Registra lo stesso', annulla:'Torna indietro' });
+      if (sc !== 'conferma') return;
+    }
     ok.disabled = true; ok.textContent = 'Registrazione…';
     try {
       const campi = { data: inData.value, ddt_numero: inDdt.value.trim() || null, pezzi: pz, nota: inNota.value.trim() || null };
@@ -10800,6 +10870,8 @@ function apriRientroTerzista(o, terzistaId, poi, rientro) {
       else (state.rientriTerzista = state.rientriTerzista || []).push(data[0]);
       v.chiudi();
       toast('Rientro da ' + nomeAziendaDi(terzistaId) + (rientro ? ' corretto: ' : ' registrato: ') + nfIT(pz) + ' pz', 'ok');
+      // Il database ha appena spostato il materiale del semilavorato in WIP: si rileggono.
+      await caricaMovimenti();
       if (typeof poi === 'function') poi();
     } catch (e) {
       ok.disabled = false; ok.textContent = testoOk;
@@ -10827,7 +10899,8 @@ function commesseRientroTerzista(terzistaId) {
 async function eliminaRientroTerzista(r, poi) {
   const sc = await chiediConferma({ titolo:'Eliminare il rientro?',
     testo:'Il rientro di ' + nfIT(r.pezzi) + ' pz del ' + fmtIT(String(r.data || '').slice(0, 10))
-      + (r.ddt_numero ? ' (DDT ' + r.ddt_numero + ')' : '') + ' sparisce. La giacenza non cambia: il rientro non l’aveva mossa.',
+      + (r.ddt_numero ? ' (DDT ' + r.ddt_numero + ')' : '') + ' sparisce. Il materiale che con questo rientro era passato in '
+      + NOME_REPARTO + ' torna presso ' + nomeAziendaDi(r.terzista_id) + ' (quello non ancora scaricato da un lotto).',
     conferma:'Elimina', annulla:'Tienilo', pericolo:true });
   if (sc !== 'conferma') return;
   try {
@@ -10836,6 +10909,7 @@ async function eliminaRientroTerzista(r, poi) {
     if (!data || !data.length) throw new Error('il database non l’ha eliminato (non sei admin?)');
     state.rientriTerzista = (state.rientriTerzista || []).filter(z => z.id !== r.id);
     toast('Rientro eliminato', 'ok');
+    await caricaMovimenti();
     if (typeof poi === 'function') poi();
   } catch (e) { toast('Non eliminato: ' + (e.message || e), 'err', 9000); }
 }
