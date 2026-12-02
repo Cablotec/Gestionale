@@ -10666,23 +10666,34 @@ function semilavoratoRientro(o, ter, rientrati) {
     const q = fe ? Number(fe[ter]) || 0 : 0;
     if (!(q > 0)) return;
     const k = cod.toUpperCase();
-    if (!per.has(k)) per.set(k, { codice: cod, quota: 0, cons: 0, passato: 0, saldo: 0, inConto: false });
+    if (!per.has(k)) per.set(k, { codice: cod, quota: 0, cons: 0, passato: 0, saldo: 0, inConto: false, mosso: false,
+      mac: tipoMaterialeTerzista(r) === 'MAC' });
     per.get(k).quota += q;
   });
   state.movimenti.forEach(m => {
-    if (m.operazione_id !== o.id || m.presso_id !== ter || m.fuori_giacenza) return;
+    if (m.operazione_id !== o.id || m.presso_id !== ter) return;
     const x = per.get(String(m.codice || '').trim().toUpperCase());
     if (!x) return;
+    x.mosso = true;
+    if (m.fuori_giacenza) return;
     const q = Number(m.qta) || 0;
     x.inConto = true;
     x.saldo += q;
     if (m.documento_tipo === 'PRODUZIONE') x.cons -= q;
     if (m.documento_tipo === 'SEMILAVORATO') x.passato -= q;
   });
-  return [...per.values()].filter(x => x.inConto).map(x => {
+  // ⚠ ANCHE I CODICI MAI MANDATI (2 dic, Nico sulla 00492/0030: rientro di 200 pz accettato
+  // in silenzio con i 200 pz di 20 080 2455 tutti «mancanti» nella lista a Botturi). Fuori
+  // restano solo i MAC e i codici mandati SOLO fuori giacenza (non contati qui).
+  // E solo se a quella fase e' gia' partita una lista confermata per la commessa: senza, il
+  // materiale passa ancora da Alnus e ogni rientro darebbe avvisi su tutto.
+  const conLista = (state.inviiTerzista || []).some(x => x.terzista_id === ter && x.stato === 'inviato'
+    && (x.righe || []).some(r => opDiRigaTerzista(x, r) === o.id));
+  return [...per.values()].filter(x => x.inConto || (conLista && !x.mosso && !x.mac)).map(x => {
     const serve = Math.max(0, x.quota * (Number(rientrati) || 0) - x.cons);
     const disp = x.passato + Math.max(0, x.saldo);
-    return { codice: x.codice, serve: +serve.toFixed(4), disp: +disp.toFixed(4), manca: +Math.max(0, serve - disp).toFixed(4) };
+    return { codice: x.codice, serve: +serve.toFixed(4), disp: +disp.toFixed(4), manca: +Math.max(0, serve - disp).toFixed(4),
+      maiMandato: !x.mosso };
   });
 }
 // L'AVVISO (2 dic, Nico: "procedi con l'avviso", niente blocco): i codici per cui il rientro
@@ -10694,13 +10705,13 @@ function avvisoSemilavorato(o, ter, primaPz, dopoPz) {
   const pr = new Map(prima.map(x => [x.codice, x]));
   const scarsi = dopo.map(x => {
     const p = pr.get(x.codice) || { serve: 0, manca: 0 };
-    return { codice: x.codice, servono: +(x.serve - p.serve).toFixed(4),
+    return { codice: x.codice, maiMandato: x.maiMandato, servono: +(x.serve - p.serve).toFixed(4),
       restano: +Math.max(0, x.disp - p.serve).toFixed(4), mancano: +(x.manca - p.manca).toFixed(4) };
   }).filter(z => z.mancano > 0.0005);
   if (!scarsi.length) return null;
   return nomeAziendaDi(ter) + ' · ' + etiOpTerzista(o) + ': non risulta avere tutto il materiale usato nei pezzi rientrati.\n'
-    + scarsi.slice(0, 10).map(z => '• ' + z.codice + ': servono ' + nfIT(z.servono) + ', presso di lui ' + nfIT(z.restano)
-      + ' → mancano ' + nfIT(z.mancano)).join('\n')
+    + scarsi.slice(0, 10).map(z => '• ' + z.codice + ': servono ' + nfIT(z.servono) + ', presso di lui '
+      + (z.maiMandato ? 'nessuno (mai mandato)' : nfIT(z.restano)) + ' → mancano ' + nfIT(z.mancano)).join('\n')
     + (scarsi.length > 10 ? '\n… e altri ' + (scarsi.length - 10) : '');
 }
 const CODA_AVVISO_SEMILAVORATO = 'Passa in ' + NOME_REPARTO + ' quello che c’è. Il resto va sistemato (invio non registrato, '
