@@ -6948,12 +6948,12 @@ function ofBloccato() { if (OF_DAL_GESTIONALE) return false; toast(MSG_OF_BLOCCA
 
 // Serie (20 nov): «OFS» nostri, «OF»/«OL» ordini di Alnus caricati col loro numero.
 function numeroOrdineFornitore(of) { return of ? (of.serie || 'OF') + ' ' + of.numero + '/' + of.anno : ''; }
-// ✎ Modifica di un ordine emesso (19 nov): la finestra del suo tipo, precompilata.
+// ✎ Modifica di un ordine emesso: dal 2 dic l'ordine intero gia' sbloccato (si modifica
+// dove si legge, `apriDettaglioOf`), non piu' la finestra di creazione precompilata.
 function modificaOrdineFornitore(of, poi) {
   if (!of || of.stato !== 'emesso') return toast('Un ordine annullato non si modifica.', 'err');
   if (of.origine === 'alnus') return toast('È un ordine di Alnus: si modifica in Alnus e si riaggiorna importando gli OF aperti.', 'err', 9000);
-  if (of.tipo === 'acquisto') apriOrdineAcquisto(poi, of);
-  else apriOrdineTerzista(null, of.fornitore_id, poi, of);
+  apriDettaglioOf(of, poi, { sblocca: true });
 }
 // L'ordine a questo terzista per la commessa, o null. Due strade:
 //   1. un ordine fatto nel gestionale (tipo terzista) che contiene la commessa;
@@ -7618,12 +7618,10 @@ function renderOrdiniFornitore(root) {
       el('td', { style:'max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;', title: contenuto }, contenuto),
       el('td', { class:'mono', style:'text-align:right;white-space:nowrap;' }, totOf(of) ? cartaEuro(totOf(of)) : '—'),
       el('td', { class:'mono', style:'font-size:11px;white-space:nowrap;' }, consegneOfInBreve(of).replace('da concordare', '—')),
+      // UN TASTO SOLO (2 dic): stampa, annulla e modifica stanno nell'ordine intero.
       el('td', { style:'white-space:nowrap;text-align:right;' },
-        el('button', { type:'button', class:'btnsm', title:'Stampa l’ordine', onclick: () => stampaOrdineFornitore(of) }, '🖨'),
-        (eAdminOra() && !ann && !daAlnus) ? el('button', { type:'button', class:'btnsm', style:'margin-left:4px;', title:'Annulla l’ordine',
-          onclick: () => annullaOrdineFornitore(of, ridisegna) }, '✕') : '',
-        (eAdminOra() && !ann && !daAlnus) ? el('button', { type:'button', class:'btnsm', style:'margin-left:4px;', title:'Modifica l’ordine: stesso numero, nuova revisione',
-          onclick: () => modificaOrdineFornitore(of, ridisegna) }, '✎') : '')));
+        el('button', { type:'button', class:'btnsm', title:'Testata, righe, stampa, modifica e annullo',
+          onclick: () => apriDettaglioOf(of, ridisegna) }, '↗ Apri'))));
   });
   tbl.append(tb);
   root.append(el('div', { style:'overflow-x:auto;' }, tbl));
@@ -8836,19 +8834,32 @@ function disegnaGiacenzaParallela(box, G) {
   if (vis.length > 300) box.append(el('div', { class: 'sub', style: 'font-size:12px;margin-top:6px;' }, 'Primi 300 di ' + vis.length + ': usa la ricerca.'));
 }
 
-// ── IL DETTAGLIO DI UN ORDINE (20 nov, Nico: "invece della sola stampa vorrei cliccare
-// sulla riga intera per aprire un OF e vedere le varie informazioni") ───────────────
+// ── L'ORDINE INTERO (20 nov, Nico: "invece della sola stampa vorrei cliccare sulla riga
+// intera per aprire un OF e vedere le varie informazioni") ─────────────────────────────
 // Testata (fornitore, date, stato, origine), righe con ordinato / residuo / arrivato,
 // gli arrivi registrati dopo l'ultimo import, le commesse che lo hanno come «n. OF»
-// e i totali. Sola lettura; da qui si stampa e (ordini del gestionale) si modifica.
-async function apriDettaglioOf(of, poi) {
+// e i totali. Piede: 🖨 Stampa, ✕ Annulla ordine, saldo a mano, 🔓 Sblocca.
+// ⚠⚠ SI MODIFICA DOVE SI LEGGE (2 dic, Nico: principio "non cambiare layout nelle
+// modifiche"). Prima «✎ Modifica» chiudeva il dettaglio e apriva la finestra di creazione
+// precompilata. Ora «🔓 Sblocca» (admin, ordini del gestionale emessi) trasforma in caselle
+// le colonne che si correggono, nella stessa tabella: acquisto = Ordinato, Consegna,
+// €/unità (+ ✕ sulla riga, «+ Riga» in fondo, codice/descrizione/UM solo sulle righe
+// nuove); terzista = Pezzi, Consegna, €/pz (+ ✕, «＋ Commesse libere» in fondo); Note in
+// testata. Un solo «💾 Salva» (`salvaOrdineFornitore`: stesso numero, revisione + 1), poi la
+// vista si ridisegna bloccata e «🖨 Stampa rev. N» e' in evidenza. «🔒 Blocca» butta le
+// modifiche. `opts.sblocca` apre gia' sbloccato (il ✎ del Ciclo produttivo).
+async function apriDettaglioOf(of, poi, opts, v0) {
   if (!of) return;
+  opts = opts || {};
   if (state.alnus === undefined && of.origine === 'alnus') { try { await caricaAlnus(); } catch (e) {} }
-  const v = veloTerzista('Ordine ' + numeroOrdineFornitore(of) + ' · ' + nomeAziendaDi(of.fornitore_id), 1180);
+  const v = veloRiusa(v0, 'Ordine ' + numeroOrdineFornitore(of) + ' · ' + nomeAziendaDi(of.fornitore_id), 1180);
   const oggi = toLocalISO(new Date());
   const daAlnus = of.origine === 'alnus';
   const righe = of.righe || [];
   const terz = of.tipo === 'terzista';
+  const admin = eAdminOra();
+  const modificabile = admin && !daAlnus && of.stato === 'emesso';
+  const riapri = (o2, op) => apriDettaglioOf(o2, poi, op, v);
   // Righe e arrivi dal motore (27 nov): per un OF di Alnus partenza al punto zero e i
   // NOSTRI DDT dopo lo zero; per gli altri residuo/ordinato e i carichi dopo l'import.
   const calc = terz ? { dalZero: false, righe: [], arrivi: [] } : righeApertoOfOra(of);
@@ -8868,33 +8879,52 @@ async function apriDettaglioOf(of, poi) {
     el('div', { style: 'font-size:13px;font-weight:600;margin-top:2px;' }, valore == null || valore === '' ? '—' : valore));
   const statoTxt = testoStatoOf(of) + (of.saldato_il ? ' il ' + fmtQuando(of.saldato_il) + (of.saldo_nota ? ' · ' + of.saldo_nota : '') : '');
   const tot = righe.reduce((s2, r) => s2 + (Number(r.totale) || 0), 0);
-  v.corpo.append(el('div', { style: 'display:flex;flex-wrap:wrap;gap:14px 24px;margin-bottom:12px;' },
-    scheda('Numero', numeroOrdineFornitore(of) + (of.revisione ? ' · rev. ' + of.revisione : '')),
-    scheda('Fornitore', nomeAziendaDi(of.fornitore_id)),
-    scheda('Data', of.data ? fmtIT(String(of.data).slice(0, 10)) : ''),
-    scheda('Consegna', consegneOfInBreve(of)),
-    scheda('Stato', statoTxt),
-    scheda('Origine', daAlnus ? 'Alnus' + (of.sincronizzato_il ? ' · aggiornato il ' + fmtQuando(of.sincronizzato_il) : '') : 'gestionale'),
-    scheda('Totale', tot ? cartaEuro(tot) : '')));
-  if (of.note) v.corpo.append(el('div', { class: 'sub', style: 'font-size:12px;margin-bottom:10px;' }, 'Note: ' + of.note));
+  const totVal = el('span', {}, tot ? cartaEuro(tot) : '—');
+  const statoEl = el('span', { class:'sub', style:'margin-left:auto;font-size:11px;' });
+  const disegnaStato = (sbl) => {
+    statoEl.textContent = sbl ? '🔓 Sbloccato: si modifica qui, stesso numero e revisione ' + ((of.revisione || 0) + 1)
+      : modificabile ? '🔒 Bloccato: «Sblocca per modificare» per correggerlo' : '🔒 Sola lettura';
+    statoEl.style.color = sbl ? 'var(--or)' : '';
+  };
+  disegnaStato(false);
+  v.corpo.append(el('div', { style:'display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;' },
+      el('span', { class:'badge ' + (terz ? 'bvio' : 'bblu') }, terz ? 'terzista' : 'acquisto'),
+      el('span', { style:'font-weight:700;' }, 'Ordine fornitore'), statoEl),
+    el('div', { style: 'display:flex;flex-wrap:wrap;gap:14px 24px;margin-bottom:12px;' },
+      scheda('Numero', numeroOrdineFornitore(of) + (of.revisione ? ' · rev. ' + of.revisione : '')),
+      scheda('Fornitore', nomeAziendaDi(of.fornitore_id)),
+      scheda('Data', of.data ? fmtIT(String(of.data).slice(0, 10)) : ''),
+      scheda('Consegna', consegneOfInBreve(of)),
+      scheda('Stato', statoTxt),
+      scheda('Origine', daAlnus ? 'Alnus' + (of.sincronizzato_il ? ' · aggiornato il ' + fmtQuando(of.sincronizzato_il) : '') : 'gestionale'),
+      scheda('Totale', totVal)));
+  const boxNote = el('div', { class: 'sub', style: 'font-size:12px;margin-bottom:10px;' }, of.note ? 'Note: ' + of.note : '');
+  v.corpo.append(boxNote);
 
   // Le righe.
   const tbl = el('table', { class: 'rt' });
   const th = (t, dx) => el('th', { style: dx ? 'text-align:right;' : '' }, t);
   const td = (x, dx, extra) => el('td', { class: dx ? 'mono' : '', style: (dx ? 'text-align:right;white-space:nowrap;' : '') + (extra || '') }, x == null || x === '' ? '—' : x);
+  const tb = el('tbody');
+  const celle = [];   // le td di ogni riga, per la modifica in linea
+  let nCol = 0;
   if (terz) {
-    tbl.append(el('thead', {}, el('tr', {}, th('Commessa'), th('Prodotto'), th('Pezzi', 1), th('Consegna'), th('€/pz', 1), th('Totale', 1))));
-    const tb = el('tbody');
-    righe.forEach(r => tb.append(el('tr', {}, td(r.etichetta), td((r.articolo || '') + (r.descrizione ? ' · ' + r.descrizione : '')),
-      td(r.pezzi ? nfIT(r.pezzi) : '', 1), td(consegnaRigaOf(of, r) ? fmtIT(consegnaRigaOf(of, r)) : ''),
-      td(r.prezzo_pz != null ? cartaEuro(r.prezzo_pz, 5) : '', 1), td(r.totale != null ? cartaEuro(r.totale) : '', 1))));
-    tbl.append(tb);
+    const cols = [th('Commessa'), th('Prodotto'), th('Pezzi', 1), th('Consegna'), th('€/pz', 1), th('Totale', 1)];
+    nCol = cols.length;
+    tbl.append(el('thead', {}, el('tr', {}, ...cols)));
+    righe.forEach(r => {
+      const tds = [td(r.etichetta), td((r.articolo || '') + (r.descrizione ? ' · ' + r.descrizione : '')),
+        td(r.pezzi ? nfIT(r.pezzi) : '', 1), td(consegnaRigaOf(of, r) ? fmtIT(consegnaRigaOf(of, r)) : ''),
+        td(r.prezzo_pz != null ? cartaEuro(r.prezzo_pz, 5) : '', 1), td(r.totale != null ? cartaEuro(r.totale) : '', 1)];
+      celle.push(tds); tb.append(el('tr', {}, ...tds));
+    });
   } else {
     const z = calc.dalZero;
-    tbl.append(el('thead', {}, el('tr', {}, th('Riga'), th('Codice'), th('Descrizione'), th('UM'), th('Ordinato', 1),
+    const cols = [th('Riga'), th('Codice'), th('Descrizione'), th('UM'), th('Ordinato', 1),
       th(z ? 'Al punto zero' : daAlnus ? 'Residuo all’import' : 'Ordinato', 1), th(z ? 'Arrivato (nostri DDT)' : 'Arrivato', 1), th('Da arrivare', 1),
-      daAlnus ? th('Residuo in Alnus', 1) : '', th('Consegna'), th('€/unità', 1), th('Totale', 1), th('Cod. fornitore'))));
-    const tb = el('tbody');
+      daAlnus ? th('Residuo in Alnus', 1) : '', th('Consegna'), th('€/unità', 1), th('Totale', 1), th('Cod. fornitore')].filter(Boolean);
+    nCol = cols.length;
+    tbl.append(el('thead', {}, el('tr', {}, ...cols)));
     const chiusoAMano = of.stato === 'chiuso' || of.stato === 'annullato';
     righe.forEach((r, i) => {
       const x = calc.righe[i] || { partenza: 0, arrivato: 0, aperto: 0, residuoAlnus: null };
@@ -8905,7 +8935,7 @@ async function apriDettaglioOf(of, poi) {
       const evasa = !(aperto > 0);
       // Paragone con Alnus: il suo residuo diverso dal nostro aperto si vede in arancio.
       const diversoAlnus = daAlnus && x.residuoAlnus != null && Math.abs(x.residuoAlnus - x.aperto) >= 0.0005;
-      tb.append(el('tr', { style: evasa ? 'opacity:.6;' : '' },
+      const tds = [
         td(r.riga != null ? String(r.riga) : ''),
         el('td', { class: 'mono', style: 'font-weight:700;cursor:pointer;white-space:nowrap;', title: 'Scheda del codice',
           onclick: () => apriSchedaCodice(String(r.codice || '').trim()) }, r.codice || '—'),
@@ -8915,14 +8945,15 @@ async function apriDettaglioOf(of, poi) {
         td(nfIT(x.partenza), 1),
         td(x.arrivato ? nfIT(x.arrivato) : '', 1),
         td(aperto > 0 ? nfIT(aperto) : chiusoAMano && x.aperto > 0 ? 'chiusa' : '✓', 1, aperto > 0 ? 'font-weight:700;' : chiusoAMano && x.aperto > 0 ? 'color:var(--mut);' : 'color:var(--grn);'),
-        daAlnus ? td(x.residuoAlnus != null ? nfIT(x.residuoAlnus) : '', 1, diversoAlnus ? 'color:var(--or);font-weight:700;' : 'color:var(--mut);') : '',
+        daAlnus ? td(x.residuoAlnus != null ? nfIT(x.residuoAlnus) : '', 1, diversoAlnus ? 'color:var(--or);font-weight:700;' : 'color:var(--mut);') : null,
         td(cons ? fmtIT(cons) + (scaduta ? ' ⚠' : '') : '', 0, 'white-space:nowrap;' + (scaduta ? 'color:var(--or);font-weight:700;' : '')),
         td(r.prezzo != null ? cartaEuro(r.prezzo, 5) : '', 1),
         td(r.totale != null ? cartaEuro(r.totale) : '', 1),
-        td(r.codice_fornitore, 0, 'font-size:11px;')));
+        td(r.codice_fornitore, 0, 'font-size:11px;')].filter(Boolean);
+      celle.push(tds); tb.append(el('tr', { style: evasa ? 'opacity:.6;' : '' }, ...tds));
     });
-    tbl.append(tb);
   }
+  tbl.append(tb);
   const aperteN = terz ? 0 : calc.righe.filter(x => x.aperto > 0).length;
   v.corpo.append(el('div', { class: 'sub', style: 'font-size:12px;margin:4px 0 6px;' },
     plAlnus(righe.length, 'riga', 'righe') + (terz ? '' : ' · ' + plAlnus(aperteN, 'aperta', 'aperte') + ' · ' + plAlnus(righe.length - aperteN, 'evasa', 'evase'))
@@ -8936,22 +8967,215 @@ async function apriDettaglioOf(of, poi) {
     el('div', { style: 'font-weight:700;font-size:13px;margin-bottom:4px;' }, 'Arrivi registrati' + (calc.dalZero ? ' dal punto zero' : daAlnus ? ' dopo l’ultimo import' : '')),
     ...arrivi.slice().sort((a, b) => String(a.data).localeCompare(String(b.data))).map(m => el('div', { class: 'mono', style: 'font-size:12px;padding:1px 0;' },
       fmtIT(String(m.data || '').slice(0, 10)) + ' · ' + (m.documento_tipo === 'DDT' && m.documento_numero ? 'DDT ' + m.documento_numero + ' · ' : '') + m.codice + ' · ' + nfIT(m.qta)))));
+  let ed = null;   // la modifica in linea, da sbloccato
+  const modificata = () => !!(ed && ed.modificata());
+  const lascia = () => !modificata() || confirm('Hai modifiche non salvate.\n\nUscire e perderle?');
+  const chiudi = () => { if (lascia()) v.chiudi(); };
+  window.__confermaChiudi = chiudi;
+  v.guardia = chiudi;   // ✕
   v.corpo.append(el('div', { style: 'margin-top:12px;' },
     el('div', { style: 'font-weight:700;font-size:13px;margin-bottom:4px;' }, 'Commesse collegate'),
     commesse.length ? el('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;' }, ...commesse.map(o => el('button', { type: 'button', class: 'btnsm',
-      title: 'Apri la commessa', onclick: () => { v.chiudi(); openOperazioneModal(o, { scheda: 'mat' }); } },
+      title: 'Apri la commessa', onclick: () => { if (!lascia()) return; v.chiudi(); openOperazioneModal(o, { scheda: 'mat' }); } },
       (o.numero_ordine || '') + (o.pos ? '/' + o.pos : '') + (o.stato && o.stato !== 'aperta' ? ' · ' + o.stato : ''))))
       : el('div', { class: 'sub', style: 'font-size:12px;' }, 'Nessuna commessa ha questo numero nel «n. OF» del terzista.')));
 
-  v.piede.append(
-    el('button', { class: 'btng', onclick: () => stampaOrdineFornitore(of) }, '🖨 Stampa'),
-    (eAdminOra() && !daAlnus && of.stato === 'emesso') ? el('button', { class: 'btng', onclick: () => { v.chiudi(); modificaOrdineFornitore(of, poi); } }, '✎ Modifica') : '',
-    // Saldo a mano (27 nov): il fornitore non manda il resto. Solo OF d'acquisto.
-    (eAdminOra() && !terz && of.stato === 'emesso' && aperteN > 0) ? el('button', { class: 'btng',
-      title: 'Il fornitore non manderà il resto: l’ordine si chiude e non conta più come in arrivo',
-      onclick: () => { v.chiudi(); saldaOrdineFornitore(of, true, poi); } }, '✓ Chiudi (saldo)') : '',
-    (eAdminOra() && !terz && of.stato === 'chiuso') ? el('button', { class: 'btng', onclick: () => { v.chiudi(); saldaOrdineFornitore(of, false, poi); } }, '↺ Riapri') : '',
-    el('button', { class: 'btnp', onclick: v.chiudi }, 'Chiudi'));
+  // ── La modifica in linea ──
+  const casella = (val, attr) => el('input', Object.assign({ type:'text', value: val == null ? '' : val,
+    style:'font-size:12px;padding:3px 6px;box-sizing:border-box;width:100%;' }, attr || {}));
+  const numCasella = (val, w) => casella(val, { inputmode:'decimal', class:'mono', style:'font-size:12px;padding:3px 6px;box-sizing:border-box;text-align:right;width:' + (w || 90) + 'px;' });
+  const dataCasella = (val) => casella(val || '', { type:'date', style:'font-size:12px;padding:3px 6px;box-sizing:border-box;width:138px;' });
+  const tastoVia = (x, tr, cambia) => {
+    const b = el('button', { type:'button', class:'btnsm', style:'padding:0 6px;margin-left:6px;', title:'Togli la riga dall’ordine' }, '✕');
+    tr.firstChild.style.whiteSpace = 'nowrap';
+    b.onclick = (e) => { e.stopPropagation(); x.via = !x.via; tr.style.opacity = x.via ? '.4' : ''; tr.style.textDecoration = x.via ? 'line-through' : '';
+      b.textContent = x.via ? '↺' : '✕'; b.title = x.via ? 'Rimetti la riga' : 'Togli la riga dall’ordine'; cambia(); };
+    return b;
+  };
+  const sbloccaRighe = (cambia) => {
+    const inNote = el('textarea', { rows:'2', style:'width:100%;font-size:12px;box-sizing:border-box;', placeholder:'Note dell’ordine (facoltative): imballo, certificati, riferimenti…' });
+    inNote.value = of.note || '';
+    inNote.addEventListener('input', cambia);
+    boxNote.replaceChildren(el('div', { style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;margin-bottom:2px;' }, 'Note'), inNote);
+    const fmtP = (n) => n != null && !isNaN(n) ? String(n).replace('.', ',') : '';
+    const xs = [];   // { r (riga di partenza o null), nuova, via, scelta, campi…, celle }
+    const totale = () => xs.filter(x => x.scelta && !x.via).reduce((s, x) => s + (x.totale() || 0), 0);
+    const aggiornaTot = () => { const t = totale(); totVal.textContent = t ? cartaEuro(t) : '—'; cambia(); };
+    if (terz) {
+      // Una riga d'ordine al terzista: pezzi, consegna, €/pz; totale dal vivo.
+      const rendi = (r, tds, tr, scelta) => {
+        const x = { r, via: false, scelta, pezzi: Number(r.pezzi) || 0, consegna: consegnaRigaOf(of, r) || r.consegna || null,
+          prezzo: r.prezzo_pz == null ? null : Number(r.prezzo_pz), totale: null };
+        x.totale = () => (x.prezzo != null && !isNaN(x.prezzo) && x.pezzi > 0) ? Math.round(x.pezzi * x.prezzo * 100) / 100 : null;
+        const inPz = numCasella(x.pezzi ? nfIT(x.pezzi) : '', 70);
+        const inD = dataCasella(x.consegna);
+        const inP = numCasella(fmtP(x.prezzo), 96); inP.placeholder = 'da definire';
+        const segna = () => { const t = x.totale(); tds[5].textContent = t == null ? '—' : cartaEuro(t); aggiornaTot(); };
+        inPz.oninput = () => { const n = numeroDaTesto(inPz.value); x.pezzi = n == null || isNaN(n) ? 0 : n; inPz.style.color = n != null && isNaN(n) ? 'var(--red)' : ''; segna(); };
+        inP.oninput = () => { const n = numeroDaTesto(inP.value); x.prezzo = n; inP.style.color = n != null && isNaN(n) ? 'var(--red)' : ''; segna(); };
+        inD.onchange = () => { x.consegna = inD.value || null; cambia(); };
+        tds[2].replaceChildren(inPz); tds[3].replaceChildren(inD); tds[4].replaceChildren(inP);
+        x.cambiata = () => x.via || x.scelta !== !!scelta || x.pezzi !== (Number(r.pezzi) || 0) || (x.consegna || null) !== (consegnaRigaOf(of, r) || r.consegna || null)
+          || (x.prezzo == null ? null : x.prezzo) !== (r.prezzo_pz == null ? null : Number(r.prezzo_pz));
+        x.riga = () => Object.assign({}, r, { pezzi: x.pezzi, consegna: x.consegna, prezzo_pz: x.prezzo, totale: x.totale(),
+          fonte: (x.prezzo == null ? null : x.prezzo) !== (r.prezzo_pz == null ? null : Number(r.prezzo_pz)) ? 'manuale' : r.fonte });
+        xs.push(x);
+        return x;
+      };
+      righe.forEach((r, i) => { const tr = celle[i][0].parentElement; const x = rendi(r, celle[i], tr, true); celle[i][0].append(tastoVia(x, tr, aggiornaTot)); });
+      // Le commesse libere del terzista, dietro un bottone: «＋» le mette nell'ordine.
+      const libere = commesseOrdinabiliTerzista(of.fornitore_id).filter(c => !righe.some(r => r.operazione_id === c.id));
+      if (libere.length) {
+        const trs = [];
+        const btn = el('button', { type:'button', class:'btnsm', onclick: () => {
+          const ap = trs[0].style.display === 'none';
+          trs.forEach(t => { t.style.display = ap ? '' : 'none'; });
+          btn.textContent = (ap ? '− Nascondi' : '＋ Aggiungi') + ' commesse libere di ' + nomeAziendaDi(of.fornitore_id) + ' (' + libere.length + ')';
+        } }, '＋ Aggiungi commesse libere di ' + nomeAziendaDi(of.fornitore_id) + ' (' + libere.length + ')');
+        tb.append(el('tr', {}, el('td', { colspan: String(nCol), style:'padding:8px 6px;' }, btn)));
+        libere.forEach(c => {
+          const r = rigaOrdineTerzista(c, of.fornitore_id);
+          const tds = [td(r.etichetta), td((r.articolo || '') + (r.descrizione ? ' · ' + r.descrizione : '')), td('', 1), td(''), td('', 1), td('', 1)];
+          const tr = el('tr', { style:'display:none;opacity:.5;' }, ...tds);
+          tb.append(tr); trs.push(tr);
+          const x = rendi(r, tds, tr, false);
+          const b = el('button', { type:'button', class:'btnsm', style:'padding:0 6px;margin-left:6px;', title:'Metti la commessa nell’ordine' }, '＋');
+          b.onclick = () => { x.scelta = !x.scelta; tr.style.opacity = x.scelta ? '' : '.5'; b.textContent = x.scelta ? '✕' : '＋';
+            b.title = x.scelta ? 'Togli la commessa dall’ordine' : 'Metti la commessa nell’ordine'; aggiornaTot(); };
+          tds[0].append(b);
+        });
+      }
+    } else {
+      // Una riga d'acquisto: ordinato, consegna, €/unità; per le righe nuove anche codice, descrizione e UM.
+      const iQ = 4, iC = nCol - 4, iP = nCol - 3, iT = nCol - 2;
+      const rendi = (r, tds, nuova) => {
+        const x = { r, nuova, via: false, scelta: true, codice: r.codice || '', descrizione: r.descrizione || '', um: r.um || '',
+          qta: Number(r.qta) || 0, consegna: nuova ? r.consegna : consegnaRigaOf(of, r), prezzo: r.prezzo == null ? null : Number(r.prezzo) };
+        x.totale = () => (x.qta > 0 && x.prezzo != null && !isNaN(x.prezzo)) ? Math.round(x.qta * x.prezzo * 100) / 100 : null;
+        const inQ = numCasella(x.qta ? nfIT(x.qta) : '', 90);
+        const inD = dataCasella(x.consegna);
+        const inP = numCasella(fmtP(x.prezzo), 96); inP.placeholder = 'da scrivere';
+        const segna = () => { const t = x.totale(); tds[iT].textContent = t == null ? '—' : cartaEuro(t); aggiornaTot(); };
+        inQ.oninput = () => { const n = numeroDaTesto(inQ.value); x.qta = n == null || isNaN(n) ? 0 : n; inQ.style.color = n != null && isNaN(n) ? 'var(--red)' : ''; segna(); };
+        inP.oninput = () => { const n = numeroDaTesto(inP.value); x.prezzo = n; inP.style.color = n != null && isNaN(n) ? 'var(--red)' : ''; segna(); };
+        inD.onchange = () => { x.consegna = inD.value || null; cambia(); };
+        tds[iQ].replaceChildren(inQ); tds[iC].replaceChildren(inD); tds[iP].replaceChildren(inP);
+        if (nuova) {
+          const nota = el('div', { class:'sub', style:'font-size:10.5px;margin-top:2px;' });
+          const inCod = casella('', { class:'mono', placeholder:'codice', style:'font-size:12px;padding:3px 6px;box-sizing:border-box;width:150px;' });
+          const inDesc = casella('', { placeholder:'descrizione' });
+          const inUm = casella('', { style:'font-size:12px;padding:3px 6px;box-sizing:border-box;width:52px;' });
+          inCod.onchange = async () => {
+            x.codice = inCod.value.trim().toUpperCase(); inCod.value = x.codice;
+            const ul = ultimoPrezzoAcquisto(of.fornitore_id, x.codice, of.id);
+            if ((x.prezzo == null || isNaN(x.prezzo)) && ul) { x.prezzo = ul.prezzo; inP.value = fmtP(ul.prezzo); }
+            nota.textContent = ul ? 'ultimo prezzo ' + cartaEuro(ul.prezzo, 5) + ' (' + ul.numero + ' del ' + fmtIT(String(ul.data).slice(0, 10)) + ')' : '';
+            const d = await descrizioneCodiceOf(x.codice);
+            if (!x.descrizione && d.descrizione) { x.descrizione = d.descrizione; inDesc.value = d.descrizione; }
+            if (!x.um && d.um) { x.um = d.um; inUm.value = d.um; }
+            segna();
+          };
+          inDesc.oninput = () => { x.descrizione = inDesc.value; cambia(); };
+          inUm.oninput = () => { x.um = inUm.value.trim(); cambia(); };
+          tds[1].replaceChildren(inCod, nota); tds[2].replaceChildren(inDesc); tds[3].replaceChildren(inUm);
+        }
+        x.cambiata = () => x.nuova ? !!x.codice : x.via || x.qta !== (Number(r.qta) || 0) || (x.consegna || null) !== (consegnaRigaOf(of, r) || null)
+          || (x.prezzo == null ? null : x.prezzo) !== (r.prezzo == null ? null : Number(r.prezzo));
+        x.riga = () => Object.assign({}, nuova ? {} : r, { codice: x.codice, descrizione: x.descrizione || '', um: x.um || '', qta: x.qta,
+          consegna: x.consegna || null, prezzo: x.prezzo == null ? null : x.prezzo, totale: x.totale() });
+        xs.push(x);
+        return x;
+      };
+      righe.forEach((r, i) => { const tr = celle[i][0].parentElement; tr.style.opacity = '';
+        const x = rendi(r, celle[i], false); celle[i][0].append(tastoVia(x, tr, aggiornaTot)); });
+      const trPiu = el('tr', {}, el('td', { colspan: String(nCol), style:'padding:8px 6px;' },
+        el('button', { type:'button', class:'btnsm', onclick: () => {
+          const tds = Array.from({ length: nCol }, (_, j) => td('', j === iQ || j === iP || j === iT));
+          const tr = el('tr', {}, ...tds);
+          tb.insertBefore(tr, trPiu);
+          const x = rendi({ codice:'', qta: 0, consegna: null, prezzo: null }, tds, true);
+          tds[0].append(tastoVia(x, tr, aggiornaTot));
+          tds[1].querySelector('input').focus();
+        } }, '+ Riga')));
+      tb.append(trPiu);
+    }
+    const scelte = () => xs.filter(x => x.scelta && !x.via && (!x.nuova || x.codice));
+    return {
+      modificata: () => xs.some(x => x.cambiata()) || (inNote.value.trim() || null) !== (of.note || null),
+      errore: () => {
+        const s = scelte();
+        if (!s.length) return 'Senza righe l’ordine non resta: annullalo con «✕ Annulla ordine»';
+        if (terz && s.some(x => !(x.pezzi > 0))) return 'Ogni commessa vuole i pezzi';
+        if (!terz && s.some(x => !(x.qta > 0))) return 'Ogni riga vuole una quantità maggiore di zero';
+        if (s.some(x => x.prezzo != null && (isNaN(x.prezzo) || x.prezzo < 0))) return 'C’è un prezzo che non è un numero';
+        return null;
+      },
+      campi: () => { const r = scelte().map(x => x.riga());
+        return { tipo: of.tipo, fornitore: of.fornitore_id, consegna: primaConsegnaRighe(r), note: inNote.value.trim() || null, righe: r }; },
+    };
+  };
+
+  // ── Piede ──
+  const btnStampa = el('button', { class: opts.appenaSalvato ? 'btnp' : 'btng', onclick: () => stampaOrdineFornitore(of) },
+    opts.appenaSalvato ? '🖨 Stampa rev. ' + (of.revisione || 0) : '🖨 Stampa');
+  const btnSalva = el('button', { class:'btng' }, '💾 Salva');
+  const segna = () => { const m = modificata(); btnSalva.textContent = m ? '💾 Salva *' : '💾 Salva'; btnSalva.className = m ? 'btnp' : 'btng';
+    btnStampa.disabled = m; btnStampa.title = m ? 'Salva prima di stampare: la stampa è quella salvata' : ''; };
+  btnSalva.onclick = async () => {
+    const err = ed.errore();
+    if (err) return toast(err, 'err', 8000);
+    if (!modificata()) return toast('Nessuna modifica da salvare', 'err');
+    btnSalva.disabled = true; btnSalva.textContent = 'Salvataggio…';
+    try {
+      const nuovo = await salvaOrdineFornitore(of, ed.campi());
+      toast('Ordine ' + numeroOrdineFornitore(nuovo) + ' modificato (revisione ' + nuovo.revisione + '): ristampalo per il fornitore', 'ok', 8000);
+      if (typeof poi === 'function') poi();
+      riapri(nuovo, { appenaSalvato: true });
+    } catch (e) {
+      btnSalva.disabled = false; segna();
+      toast('Ordine non modificato: ' + (e.message || e), 'err', 9000);
+    }
+  };
+  const azioni = el('span', { style:'display:flex;gap:8px;' });
+  const extra = el('span', { style:'display:flex;gap:8px;margin-right:auto;' });
+  const bloccata = () => {
+    disegnaStato(false);
+    extra.replaceChildren(
+      (admin && !daAlnus && of.stato === 'emesso') ? el('button', { class: 'btng', title:'L’ordine resta in archivio come annullato, il numero non si riusa',
+        onclick: () => { v.chiudi(); annullaOrdineFornitore(of, poi); } }, '✕ Annulla ordine') : '',
+      // Saldo a mano (27 nov): il fornitore non manda il resto. Solo OF d'acquisto.
+      (admin && !terz && of.stato === 'emesso' && aperteN > 0) ? el('button', { class: 'btng',
+        title: 'Il fornitore non manderà il resto: l’ordine si chiude e non conta più come in arrivo',
+        onclick: () => { v.chiudi(); saldaOrdineFornitore(of, true, poi); } }, '✓ Chiudi (saldo)') : '',
+      (admin && !terz && of.stato === 'chiuso') ? el('button', { class: 'btng', onclick: () => { v.chiudi(); saldaOrdineFornitore(of, false, poi); } }, '↺ Riapri') : '');
+    azioni.replaceChildren(modificabile ? el('button', { class:'btnp', title:'Rende modificabili righe, consegne, prezzi e note qui, così come sono',
+      onclick: sbloccata }, '🔓 Sblocca per modificare') : '');
+  };
+  const sbloccata = () => {
+    disegnaStato(true);
+    ed = sbloccaRighe(segna);
+    extra.replaceChildren();
+    segna();
+    azioni.replaceChildren(
+      el('button', { class:'btng', title:'Torna in sola lettura: le modifiche non salvate si perdono',
+        onclick: () => { if (lascia()) riapri(of, {}); } }, '🔒 Blocca'),
+      btnSalva);
+  };
+  v.piede.append(extra, el('button', { class: 'btng', onclick: chiudi }, 'Chiudi'), btnStampa, azioni);
+  bloccata();
+  if (opts.sblocca && modificabile) sbloccata();
+}
+// Descrizione e UM di un codice scritto a mano in un OF: prima i mancanti, poi l'anagrafica.
+async function descrizioneCodiceOf(codice) {
+  const c = String(codice || '').trim().toUpperCase();
+  if (!c) return {};
+  const m = (state.mancanti || []).find(x => String(x.codice || '').trim().toUpperCase() === c);
+  if (m) return { descrizione: m.descrizione || '', um: m.um || '' };
+  try {
+    const { data } = await sb.from('materiali').select('descrizione,um').eq('codice', c).limit(1);
+    if (data && data[0]) return { descrizione: data[0].descrizione || '', um: data[0].um || '' };
+  } catch (e) { /* resta da scrivere a mano */ }
+  return {};
 }
 
 function stampaOrdineFornitore(of, finestra) {
@@ -9123,7 +9347,8 @@ function documentiRegistro() {
 // `cfg.sblocca(ui)` → { modificata(), errore() (testo o null), salva() → false | true | { crea } }
 // con ui = { voce(etichetta) → nodo del valore, cella(riga, colonna) → td, tbody, td(x, col), cambia() }.
 // La stampa usa i valori a schermo (stampare non salva). `crea()` rilegge lo stato a ogni disegno.
-async function apriDocumento(crea, v0) {
+async function apriDocumento(crea, v0, opts) {
+  opts = opts || {};
   const cfg = crea();
   if (!cfg) { if (v0) v0.chiudi(); return toast('Documento non trovato: premi ⟳ Aggiorna', 'err'); }
   const v = veloRiusa(v0, cfg.titolo, 1180);
@@ -9144,7 +9369,7 @@ async function apriDocumento(crea, v0) {
   const stato = el('span', { class:'sub', style:'margin-left:auto;font-size:11px;' });
   const puoSbloccare = admin && !!(cfg.sblocca || cfg.testata);
   const disegnaStato = (sbl) => {
-    stato.textContent = sbl ? '🔓 Sbloccato: ' + (cfg.sblocca ? (cfg.testata ? 'testata e righe' : 'il documento') : 'la testata') + ' si modificano qui'
+    stato.textContent = sbl ? '🔓 Sbloccato: ' + (cfg.sblocca ? (cfg.testata ? 'testata e righe si modificano' : 'il documento si modifica') : 'la testata si modifica') + ' qui'
       : puoSbloccare ? '🔒 Bloccato: «Sblocca per modificare» per correggerlo' : '🔒 Sola lettura';
     stato.style.color = sbl ? 'var(--or)' : '';
   };
@@ -9197,7 +9422,8 @@ async function apriDocumento(crea, v0) {
         if (r.crea) dopo = r.crea;
       }
       if (state.currentTab === 'documenti') renderTab('documenti');
-      apriDocumento(dopo, v);   // di nuovo bloccato, coi dati salvati
+      if (typeof opts.poi === 'function') opts.poi();
+      apriDocumento(dopo, v, { poi: opts.poi });   // di nuovo bloccato, coi dati salvati
     } finally { btnSalva.disabled = false; }
   };
   const ui = { voce: (et) => vociVal.get(et), cella: (i, j) => celle[i] && celle[i][j], tbody: tb, td, cambia: () => segna() };
@@ -9215,8 +9441,8 @@ async function apriDocumento(crea, v0) {
     segna();
     azioni.replaceChildren(
       el('button', { class:'btng', title:'Torna in sola lettura: le modifiche non salvate si perdono', onclick: () => {
-        if (!modificata()) { if (!ed) return bloccata(); return apriDocumento(crea, v); }
-        if (lascia()) apriDocumento(crea, v);
+        if (!modificata()) { if (!ed) return bloccata(); return apriDocumento(crea, v, { poi: opts.poi }); }
+        if (lascia()) apriDocumento(crea, v, { poi: opts.poi });
       } }, '🔒 Blocca'),
       btnSalva);
   };
@@ -9224,7 +9450,7 @@ async function apriDocumento(crea, v0) {
     ...(cfg.extra || []).map(b => el('button', { class:'btng', title: b.title || '', onclick: () => { if (!lascia()) return; v.chiudi(); b.fn(); } }, b.t)),
     btnStampa, azioni);
   bloccata();
-  if (!cfg.testata) return;
+  if (!cfg.testata) { if (opts.sblocca && puoSbloccare) sbloccata(); return; }
   const p = await pannelloTestataDdt(cfg.testata.chiave, cfg.testata.def);
   if (v.giro !== giro || !v.finestra.isConnected) return;   // finestra ridisegnata o chiusa nel frattempo
   pan = p;
@@ -11719,7 +11945,7 @@ function sezioneCicloProduttivo(o, art, poi, opts) {
       docRientri.forEach(r => docs.append(rigaDoc('📥',
         'DDT di rientro' + (r.ddt_numero ? ' n. ' + r.ddt_numero : '') + ' del ' + fmtIT(String(r.data || '').slice(0, 10)),
         nfIT(r.pezzi) + ' pz' + (r.nota ? ' · ' + r.nota : ''),
-        eAdminOra() ? bt('✎', () => apriRientroTerzista(o, r.terzista_id, poi, r), 'Correggi data, DDT, pezzi o nota di questo rientro') : null,
+        eAdminOra() ? bt('✎', () => apriDocumento(() => docRientro(r.id), null, { sblocca: true, poi }), 'Correggi data, DDT, pezzi o nota di questo rientro') : null,
         eAdminOra() ? bt('🗑', () => eliminaRientroTerzista(r, poi), 'Elimina questo rientro (registrato per errore)') : null)));
       card.append(docs);
     }
