@@ -5192,6 +5192,11 @@ function datoFuoriDi(opId) {
       if (op && q > 0) somma(op, r.codice, q);
     }));
     (M || []).forEach(m => {
+      // SPOSTAMENTO fra commesse nello stesso posto (2 dic, 00433/0020 → 00492/0060 da Botturi):
+      // il dato passa da una commessa all'altra, nei due sensi.
+      if (m.documento_tipo === 'SPOSTAMENTO' && m.presso_id && m.operazione_id && !m.fuori_giacenza) {
+        somma(m.operazione_id, m.codice, Number(m.qta) || 0); return;
+      }
       if (!m.presso_id || !m.operazione_id || !(Number(m.qta) < 0)) return;
       if (m.documento_tipo !== 'RIENTRO' && m.documento_tipo !== 'RESO' && m.documento_tipo !== 'USCITA') return;
       if (per.has(m.operazione_id) && per.get(m.operazione_id).has(chiaveCodice(m.codice))) somma(m.operazione_id, m.codice, Number(m.qta));
@@ -5511,7 +5516,12 @@ function giaRichiestoTerzista(opId, terzistaId, codice) {
     .filter(m => m.presso_id === terzistaId && m.operazione_id === opId && String(m.codice || '').trim() === codice
       && Number(m.qta) < 0 && (m.documento_tipo === 'RIENTRO' || m.documento_tipo === 'RESO' || m.documento_tipo === 'USCITA'))
     .reduce((a, m) => a - Number(m.qta), 0);
-  return Math.max(0, +(chiesto - tornato).toFixed(4));
+  // Spostato da/verso un'altra commessa nello stesso posto (SPOSTAMENTO, col segno).
+  const spostato = (Array.isArray(state.movimenti) ? state.movimenti : [])
+    .filter(m => m.documento_tipo === 'SPOSTAMENTO' && !m.fuori_giacenza && m.presso_id === terzistaId
+      && m.operazione_id === opId && String(m.codice || '').trim() === codice)
+    .reduce((a, m) => a + (Number(m.qta) || 0), 0);
+  return Math.max(0, +(chiesto - tornato + spostato).toFixed(4));
 }
 
 // MATERIALE IN PIU' IN UNA FASE (25 nov, Nico su TS-342010003: TS-515000019
@@ -5541,6 +5551,11 @@ function eccedenzeFase(o, ter) {
   if (!dato.size) return [];
   const tornato = new Map();
   (Array.isArray(state.movimenti) ? state.movimenti : []).forEach(m => {
+    if (m.documento_tipo === 'SPOSTAMENTO' && !m.fuori_giacenza && m.presso_id === ter && m.operazione_id === o.id) {
+      const c = String(m.codice || '').trim();   // spostato fra commesse: col segno, come un tornato al contrario
+      tornato.set(c, (tornato.get(c) || 0) - (Number(m.qta) || 0));
+      return;
+    }
     if (m.presso_id !== ter || m.operazione_id !== o.id || !(Number(m.qta) < 0)) return;
     if (!['RIENTRO', 'RESO', 'USCITA'].includes(m.documento_tipo)) return;
     const c = String(m.codice || '').trim();
