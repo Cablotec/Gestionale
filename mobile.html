@@ -10,12 +10,12 @@
 <title>Cablotec Mobile</title>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="core/db.js?v=2026-12-02.07"></script>
+<script src="core/db.js?v=2026-12-02.08"></script>
 <!-- Il MOTORE (30 set): il telefono usa le regole del gestionale invece di copiarle. -->
-<script src="domain/calendario.js?v=2026-12-02.07"></script>
-<script src="domain/mezzi.js?v=2026-12-02.07"></script>
-<script src="domain/scheduling.js?v=2026-12-02.07"></script>
-<script src="core/timbri.js?v=2026-12-02.07"></script>
+<script src="domain/calendario.js?v=2026-12-02.08"></script>
+<script src="domain/mezzi.js?v=2026-12-02.08"></script>
+<script src="domain/scheduling.js?v=2026-12-02.08"></script>
+<script src="core/timbri.js?v=2026-12-02.08"></script>
 
 <style>
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap');
@@ -472,6 +472,9 @@ async function loadData() {
   state.operazioni = op.data || [];
   state.aziende = az.data || [];
   state.articoli = ar.data || [];
+  // Righe di RIVENDITA (2 dic): articolo che compriamo, niente produzione, non si timbra.
+  // Stessa regola del gestionale: `eRigaRivendita` (domain/scheduling.js).
+  state.tipiArticoli = await caricaTipiArticoli(state.articoli);
   state.tipiLav = tl.data || [];
   state.opFasi = fs.data || [];
   state.opAddetti = ad.data || [];
@@ -1539,7 +1542,7 @@ function renderHome() {
   root.innerHTML = '';
   const q = (state.search || '').toLowerCase();
 
-  const aperte = state.operazioni.slice().sort(cmpCommessa);
+  const aperte = state.operazioni.filter(o => !eRigaRivendita(o, state.articoli, state.tipiArticoli)).sort(cmpCommessa);
   const mieIds = new Set(state.opAddetti.filter(r => r.utente_id === u.id).map(r => r.operazione_id));
   // Rete di sicurezza: commessa con MIA sessione aperta sempre tra le mie.
   const conMiaSessione = new Set(state.sessioni

@@ -799,6 +799,8 @@ async function loadAllData() {
   state.spedizioni = spedizioni.data || [];
   // Fuori dal Promise.all: le tabelle possono non esistere ancora (migrazione)
   // e un loro errore non deve far cadere tutto il caricamento.
+  // Il tipo dei prodotti (2 dic): decide le righe di RIVENDITA (`eRivendita`).
+  state.tipiArticoli = await caricaTipiArticoli(state.articoli);
   await caricaOreEsterne();
   await caricaMancanti();
   await caricaMovimenti();
@@ -943,6 +945,8 @@ function applyChange(tabella, payload) {
   } else if (tabella === 'articoli') {
     if (ev === 'INSERT') {
       if (!state.articoli.find(x => x.id === row.id)) state.articoli.push(row);
+      // Il tipo del codice nuovo (riga di rivendita o no): si chiede all'anagrafica.
+      caricaTipiArticoli([row]).then(m => { if (state.tipiArticoli instanceof Map) m.forEach((t, k) => state.tipiArticoli.set(k, t)); });
     } else if (ev === 'UPDATE') {
       state.articoli = state.articoli.map(x => x.id === row.id ? row : x);
     } else if (ev === 'DELETE') {
@@ -1144,8 +1148,27 @@ function materialeDalCliente(clienteId) {
   return !!(c && c.materiale_dal_cliente);
 }
 
+// RIGA DI RIVENDITA (2 dic): l'articolo non lo costruiamo (ACQ, C/L, MAC). Niente
+// produzione: niente avvisi di pianificazione, niente materiale, niente kiosk; si spedisce
+// da magazzino. La regola e' `eRigaRivendita` (domain/scheduling.js).
+function eRivendita(op) { return eRigaRivendita(op, state.articoli, state.tipiArticoli); }
+// Per `righeOrdiniDaSpedire`: i pezzi a magazzino (in sede, in conto) di una riga di
+// rivendita, `undefined` per le altre, null se i movimenti non sono letti. Come il database
+// (`ddt_uscita_da_ordini`). `piu(id)` = pezzi da ridare (la bolla che si sta correggendo).
+function disponibiliRivenditaFn(piu) {
+  let sede = null;
+  return (o) => {
+    if (!eRivendita(o)) return undefined;
+    if (!Array.isArray(state.movimenti)) return null;
+    if (!sede) sede = giacenzaDaMovimentiReali();
+    const a = (state.articoli || []).find(x => x.id === o.articolo_id);
+    const g = a ? sede.get(String(a.codice || '').trim()) : null;
+    return (g ? g.totale : 0) + (piu ? Number(piu(o.id)) || 0 : 0);
+  };
+}
 function opCampiMancanti(op) {
   if (!op) return [];
+  if (eRivendita(op)) return op.scadenza ? [] : ['Scadenza'];
   const mancanti = [];
   const fasi = opFasiOf(op);
 
@@ -1224,6 +1247,7 @@ function distintaMancante(op) {
   if (!op) return null;
   if (!senzaDistintaDichiarabile()) return null;   // non si sa: non si accusa
   if (op.senza_distinta) return null;
+  if (typeof eRivendita === 'function' && eRivendita(op)) return null;   // una rivendita non ha distinta
   const art = (state.articoli || []).find(a => a.id === op.articolo_id);
   if (!art) return null;
   if (Array.isArray(art.distinta) && art.distinta.length) return null;
@@ -4257,7 +4281,10 @@ function renderArticoli(root) {
     const k = chiaveCodice(x.codice); if (!codForn.has(k)) codForn.set(k, []);
     codForn.get(k).push(String(x.codice_fornitore || '').toUpperCase());
   });
-  const rivenduto = (r) => !!r.prodotto && TIPI_NON_COSTRUITI.includes(String(r.tipo || '').toUpperCase());
+  // Una scheda prodotto su un codice che non costruiamo (ACQ, C/L, MAC) e' solo il legame
+  // tecnico di una riga d'ordine di rivendita: non si mostra (2 dic, Nico: "non voglio
+  // nessuna etichetta rivenduto").
+  const tecnica = (r) => !!r.prodotto && TIPI_NON_COSTRUITI.includes(String(r.tipo || '').toUpperCase());
   const etTipo = (r) => r.tipo || (r.prodotto ? 'prodotto' : '');
 
   const numCella = (v, forte) => el('span', { class:'mono', style:'font-size:12px;'
@@ -4271,11 +4298,7 @@ function renderArticoli(root) {
     { k:'tipo', t:'Tipo', ord: r => etTipo(r),
       cella: r => el('span', { style:'display:inline-flex;gap:4px;white-space:nowrap;' },
         r.tipo ? el('span', { class:'mono', style:'font-size:11px;' }, r.tipo) : '',
-        // Una scheda prodotto su un codice che non costruiamo (ACQ, C/L, MAC) c'e' solo perche'
-        // e' stato venduto su un ordine: «rivenduto», non «prodotto» (2 dic, Nico).
-        r.prodotto ? (rivenduto(r)
-          ? el('span', { class:'badge bgry', title:'Lo compriamo e l’abbiamo rivenduto su un ordine cliente: ha la scheda prodotto solo per quello' }, 'rivenduto')
-          : el('span', { class:'badge bok', title:'Nostro prodotto: ha la scheda prodotto (distinta, lavorazioni, prezzi)' }, 'prodotto')) : '',
+        r.prodotto && !tecnica(r) ? el('span', { class:'badge bok', title:'Nostro prodotto: ha la scheda prodotto (distinta, lavorazioni, prezzi)' }, 'prodotto') : '',
         r.attivo ? '' : el('span', { class:'badge bgry' }, 'disatt.')) },
     { k:'um', t:'UM', ord: r => r.um, cella: r => el('span', { class:'sub', style:'font-size:11px;' }, r.um || '') },
     { k:'fornitore', t:'Fornitore abituale', ord: r => String(r.fornitore).toUpperCase(),
@@ -4304,7 +4327,7 @@ function renderArticoli(root) {
   const filtrate = () => {
     let r = tutte;
     if (!artDisattivi) r = r.filter(x => x.attivo);
-    if (artTipo === '§prodotti') r = r.filter(x => x.prodotto && !rivenduto(x));
+    if (artTipo === '§prodotti') r = r.filter(x => x.prodotto && !tecnica(x));
     else if (artTipo) r = r.filter(x => x.tipo === artTipo);
     if (artSoloGiac) r = r.filter(x => { const t = tre(x).totale; return t != null && Math.abs(t) > 1e-9; });
     if (artCerca.trim()) {
@@ -4492,7 +4515,7 @@ async function apriNuovoArticolo() {
 // Voci: { id, codice, descrizione, tipo, prodotto } — id dell'`articoli` o 'mat:<CODICE>'.
 // L'elenco e' lo STESSO array che il campo tiene: se l'anagrafica non e' ancora letta si
 // riempie dopo, e il campo la vede gia'.
-const TIPI_NON_COSTRUITI = ['ACQ', 'C/L', 'MAC'];
+// TIPI_NON_COSTRUITI sta in domain/scheduling.js (regola della riga di rivendita).
 function vociArticoloOrdine() {
   const voci = [];
   const riempi = () => {
@@ -4531,6 +4554,7 @@ async function idArticoloPerOrdine(id) {
     descrizione: (m && m.descrizione) || null, attivo: true }).select().single();
   if (error) throw new Error('articolo ' + k + ': ' + error.message);
   if (!state.articoli.some(a => a.id === data.id)) state.articoli.push(data);
+  if (m && m.tipo_parte && state.tipiArticoli instanceof Map) state.tipiArticoli.set(k, m.tipo_parte);
   return data.id;
 }
 
@@ -9158,7 +9182,8 @@ function apriModificaDdtCliente(speds) {
   const qui = new Map();   // commessa -> pezzi su questa bolla
   speds.forEach(s => qui.set(s.operazione_id, (qui.get(s.operazione_id) || 0) + (Number(s.quantita) || 0)));
   const ops = (state.operazioni || []).map(o => qui.has(o.id) && o.stato === 'spedita' ? Object.assign({}, o, { stato: 'completata' }) : o);
-  const righe = righeOrdiniDaSpedire(ops, cli, quantitaConsegnata, (id) => quantitaSpedita(id) - (qui.get(id) || 0))
+  const righe = righeOrdiniDaSpedire(ops, cli, quantitaConsegnata, (id) => quantitaSpedita(id) - (qui.get(id) || 0),
+    disponibiliRivenditaFn((id) => qui.get(id) || 0))
     .sort((a, b) => (qui.has(b.op.id) ? 1 : 0) - (qui.has(a.op.id) ? 1 : 0));
   const v = veloTerzista('✎ Modifica DDT ' + numero + ' · ' + (nomeAziendaDi(cli) || ''), 900);
   v.corpo.append(el('div', { class:'sub', style:'font-size:12px;margin-bottom:10px;' },
@@ -10115,7 +10140,7 @@ function apriResoCliente(poi, causaleIniziale) {
     const cli = selCli.value;
     if (!CAUSALI_DDT_DA_ORDINI.includes(selCau.value) || !cli) { aggiorna(); return; }
     const art = (id) => (state.articoli || []).find(a => a.id === id) || {};
-    const lista = righeOrdiniDaSpedire(state.operazioni || [], cli, quantitaConsegnata, quantitaSpedita);
+    const lista = righeOrdiniDaSpedire(state.operazioni || [], cli, quantitaConsegnata, quantitaSpedita, disponibiliRivenditaFn());
     if (!lista.length) {
       boxOrdini.append(el('div', { class:'sub', style:'font-size:12px;' },
         'Nessuna riga d’ordine da spedire per questo cliente: niente di pronto sugli OC e nessun OD aperto.'));
@@ -10124,7 +10149,7 @@ function apriResoCliente(poi, causaleIniziale) {
     boxOrdini.append(
       el('div', { style:'font-weight:700;font-size:12px;margin-bottom:4px;' }, 'Dagli ordini del cliente'),
       el('div', { class:'sub', style:'font-size:11px;margin-bottom:6px;' },
-        'Scrivi i pezzi che partono. OC: al massimo i pronti. OD: fino al residuo, i pezzi non ancora prodotti li produce la spedizione.'),
+        'Scrivi i pezzi che partono. OC: al massimo i pronti. OD: fino al residuo, i pezzi non ancora prodotti li produce la spedizione. Rivendita: al massimo quelli a magazzino.'),
       cercaO,
       el('div', { style: COL_O + 'padding-bottom:4px;border-bottom:1px solid var(--brd);' },
         et('Ordine / pos'), et('Rif. cliente'), et('Articolo'), et('Ordinati', 1), et('Spediti', 1), et('Pronti', 1), et('Pezzi', 1), el('span')));
@@ -10156,7 +10181,9 @@ function apriResoCliente(poi, causaleIniziale) {
           el('span', { class:'mono' }, a.codice || '—'), a.descrizione ? ' ' + a.descrizione : ''),
         el('span', { class:'mono', style:'text-align:right;font-size:12px;' }, nfIT(r.ordinati)),
         el('span', { class:'mono', style:'text-align:right;font-size:12px;' }, nfIT(r.spediti)),
-        el('span', { class:'mono', style:'text-align:right;font-size:12px;' }, nfIT(r.pronti)),
+        el('span', { class:'mono', style:'text-align:right;font-size:12px;', title: r.rivendita
+            ? 'Rivendita: pezzi a magazzino' + (r.disponibili == null ? ' (movimenti non letti: decide il database)' : ' ' + nfIT(r.disponibili)) : '' },
+          nfIT(r.pronti)),
         inp, el('div', { style:'display:flex;flex-direction:column;gap:2px;min-width:0;' }, nota, btnMat), boxMat);
       // La ricerca nasconde le righe, non le toglie: i pezzi gia' scritti restano.
       riga.dataset.cerca = [r.op.numero_ordine, r.op.pos, rif, a.codice, a.descrizione].join(' ').toLowerCase();
@@ -11919,12 +11946,15 @@ async function apriSchedaCodice(codice) {
   // Un nostro PRODOTTO (2 dic, scheda Articoli): la sua scheda prodotto (distinta,
   // lavorazioni, fasi, prezzi) si apre da qui, solo admin come la vecchia «Prodotti».
   const prodotto = (state.articoli || []).find(a => chiaveCodice(a.codice) === cod) || null;
+  // Su un codice che compriamo la scheda prodotto e' solo il legame tecnico delle righe
+  // d'ordine di rivendita: niente «nostro prodotto», niente «⚙ Scheda prodotto».
+  const schedaTecnica = !!prodotto && !!m && TIPI_NON_COSTRUITI.includes(String(m.tipo_parte || '').toUpperCase());
   info.replaceChildren(
     el('div', { style:'font-size:14px;color:var(--txt);font-weight:600;' }, (m && m.descrizione) || (prodotto && prodotto.descrizione) || (movD && movD.descrizione) || 'Descrizione non nota'),
     el('div', {}, [m && m.um ? 'UM ' + m.um : '', m && m.tipo_parte ? 'tipo ' + m.tipo_parte : '',
-      prodotto ? (m && TIPI_NON_COSTRUITI.includes(String(m.tipo_parte || '').toUpperCase()) ? 'rivenduto su un ordine' : 'nostro prodotto') : '',
+      prodotto && !schedaTecnica ? 'nostro prodotto' : '',
       m || prodotto ? '' : 'non in anagrafica materiali'].filter(Boolean).join(' · ') || ' '),
-    prodotto && admin ? el('button', { type:'button', class:'btnp', style:'margin-top:8px;',
+    prodotto && admin && !schedaTecnica ? el('button', { type:'button', class:'btnp', style:'margin-top:8px;',
       onclick: () => { v.chiudi(); openArticoloModal(prodotto); } }, '⚙ Scheda prodotto (distinta, lavorazioni, prezzi)') : '');
 
   // ── TIPO (2 dic, Nico): si BATTEZZA UNA VOLTA. «eviterei di poterlo cambiare cosi' in
@@ -18489,7 +18519,10 @@ function renderPianificazione(root) {
 
     // Prep. materiale — menu a tendina inline per gli admin, badge in sola lettura per gli utenti
     const prepCell = el('td', { class:'tc' });
-    if (isAdmin) {
+    if (eRivendita(o)) {
+      prepCell.append(el('span', { class:'sub', style:'font-size:11px;',
+        title:'Riga di rivendita: nessun materiale da preparare, si spedisce da magazzino' }, '—'));
+    } else if (isAdmin) {
       const prepSel = el('select', {
         class: 'prep-select',
         style: 'font-size:11px;padding:3px 6px;border-radius:3px;cursor:pointer;font-family:inherit;background:var(--sur);border:1px solid var(--brd);color:var(--txt);',
@@ -18925,6 +18958,9 @@ function openOperazioneModal(o, opts) {
   // minuti unitari dal valore dell'articolo SOLO se il campo è vuoto o = 0
   // (cioè non già impostato manualmente dall'utente, in tal caso rispetto la
   // sua scelta). Aggiorna anche l'indicatore di divergenza '*'.
+  // RIGA DI RIVENDITA (2 dic): le linguette di produzione si spengono quando l'articolo
+  // scelto e' uno che compriamo. Assegnata dopo la barra delle linguette.
+  let aggiornaRivendita = null, boxSumRef = null;
   const acArticolo = makeAutocompleteCreate({
     items: vociArticoloOrdine(),
     getLabel: a => a.codice, getSub: sottoVoceArticolo, getEsito: esitoVoceArticolo,
@@ -18933,6 +18969,7 @@ function openOperazioneModal(o, opts) {
     initialId: o.articolo_id || null,
     entityLabel: 'articolo',
     onChange: (val) => {
+      if (typeof aggiornaRivendita === 'function') aggiornaRivendita();
       // Safe-guard: questo callback può essere chiamato durante l'init
       // dell'autocomplete (recompute iniziale), prima che `form` o le funzioni
       // helper esistano. In quel caso non facciamo nulla — verrà chiamato
@@ -20500,6 +20537,10 @@ function openOperazioneModal(o, opts) {
     ),
   );
 
+  // MINUTI UNITARI IN LAVORAZIONE (2 dic, Nico: "alcuni campi come minuti unitari andrebbero
+  // spostati"): sono il tempo pagato della produzione, i Dati restano dati d'ordine. I pannelli
+  // stanno dentro il form, quindi il campo si salva come prima (FormData, #minuti-input).
+  { const mi = form.querySelector('#minuti-input'); const campo = mi && mi.closest('.field'); if (campo) pLav.prepend(campo); }
   // Confronto fasi ↔ pagato: aggiorna quando cambi i minuti pagati, e una volta all'avvio.
   (function () {
     const mi = form.querySelector('#minuti-input');
@@ -21466,6 +21507,7 @@ function openOperazioneModal(o, opts) {
     // La sezione ore esterne ridisegna anche questa barra.
     aggiornaBarraOre = renderSum;
     body.append(boxSum);
+    boxSumRef = boxSum;
   }
 
   // ── Barra schede ──
@@ -21496,6 +21538,30 @@ function openOperazioneModal(o, opts) {
   });
   body.append(tabBar);
   if (schedaIniziale !== 'dati') switchTab(schedaIniziale);
+  // ── RIGA DI RIVENDITA (2 dic, Nico: "se vendo un ACQ non servono tutte le schede come
+  // ciclo produttivo, lavorazione e consuntivo") ── Articolo che non costruiamo (ACQ, C/L,
+  // MAC): restano solo i Dati d'ordine; spariscono Ciclo produttivo, Lavorazione (coi minuti)
+  // e Consuntivo, e la barra delle ore. Si ricalcola cambiando articolo.
+  const notaRivendita = el('div', { class:'sub', style:'display:none;margin:0 0 12px;font-size:12px;color:var(--blu);' },
+    'Riga di rivendita: articolo che compriamo. Niente produzione: alla bolla (DDT dagli ordini) scala la giacenza.');
+  pDati.prepend(notaRivendita);
+  const rivenditaScelta = () => {
+    const v = acArticolo.getValue();
+    if (v.mode !== 'existing' || !v.id) return false;
+    if (String(v.id).startsWith('mat:')) {
+      const m = artAnag instanceof Map ? artAnag.get(String(v.id).slice(4)) : null;
+      return !!m && tipoNonCostruito(m.tipo_parte);
+    }
+    return eRigaRivendita({ articolo_id: v.id }, state.articoli, state.tipiArticoli);
+  };
+  aggiornaRivendita = () => {
+    const r = rivenditaScelta();
+    ['mat', 'lav', 'cons'].forEach(id => { if (tabBtns[id]) tabBtns[id].style.display = r ? 'none' : ''; });
+    if (r && tabs.some(t => t.id !== 'dati' && t.panel.classList.contains('on'))) switchTab('dati');
+    notaRivendita.style.display = r ? '' : 'none';
+    if (boxSumRef) boxSumRef.style.display = r ? 'none' : '';
+  };
+  aggiornaRivendita();
 
   // Quanti codici mancano, scritto sulla linguetta: cosi si sa se andare a
   // guardare senza doverci andare. Arriva dopo, col calcolo, perche la
@@ -23807,6 +23873,7 @@ async function kioskLoadAll() {
   state.utentiById = Object.fromEntries(state.utenti.map(u => [u.id, u]));
   state.aziende = (clienti.data || []).filter(a => !(a && a.is_reparto));
   state.articoli = articoli.data || [];
+  state.tipiArticoli = await caricaTipiArticoli(state.articoli);   // righe di rivendita fuori dal kiosk
   state.tipiLav = tipiLav.data || [];
   state.operazioni = operazioni.data || [];
   state.sessioni = sessioni.data || [];
@@ -25255,7 +25322,7 @@ function kioskRenderOpList() {
   // Ordinamento: priorità admin, poi scadenza crescente (urgenti in cima),
   // commesse senza scadenza in fondo
   const aperte = state.operazioni
-    .filter(o => o.stato !== 'spedita' && o.stato !== 'completata')
+    .filter(o => o.stato !== 'spedita' && o.stato !== 'completata' && !eRivendita(o))
     .slice()
     .sort(cmpCommessaKiosk);
   // Set degli id operazione dove questo utente è tra gli addetti previsti

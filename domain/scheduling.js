@@ -2789,13 +2789,31 @@ function descrizioneTimbro(testo) {
 //   * Tutto o niente: lo fa la funzione `ddt_uscita_da_ordini` a database.
 // Queste sono le stesse regole viste dal browser, per proporre e avvisare
 // prima di chiamarla: il database le ricontrolla da se'.
+// ══ RIGA DI RIVENDITA (2 dic 2026) ══
+// Nico: "se vendo un ACQ non servono tutte le schede come ciclo produttivo, lavorazione e
+// consuntivo [...] inserisco l'articolo, metto il prezzo a cui lo rivendo e mi scala dalla
+// disponibilita' quando emetto il DDT". Una riga d'ordine il cui articolo NON lo costruiamo
+// (tipo ACQ, C/L o MAC in anagrafica) e' una riga di rivendita: niente produzione, niente
+// lotto; si spedisce da quello che c'e' a magazzino. Il tipo viene dall'anagrafica
+// `materiali` (`tipi`: Map CODICE MAIUSCOLO -> tipo, da `caricaTipiArticoli` in core/db.js).
+// ⚠ La stessa regola sta nel database (`ddt_uscita_da_ordini`, `mov_carica_prodotto`).
+const TIPI_NON_COSTRUITI = ['ACQ', 'C/L', 'MAC'];
+function tipoNonCostruito(tipo) { return TIPI_NON_COSTRUITI.includes(String(tipo || '').trim().toUpperCase()); }
+function eRigaRivendita(op, articoli, tipi) {
+  if (!op || !op.articolo_id || !tipi || typeof tipi.get !== 'function') return false;
+  const a = (articoli || []).find(x => x && x.id === op.articolo_id);
+  return !!a && tipoNonCostruito(tipi.get(String(a.codice || '').trim().toUpperCase()));
+}
 function ordineDaSpedireOD(numeroOrdine) {
   return /\/OD\//i.test(String(numeroOrdine || ''));
 }
 // Le righe d'ordine del cliente che questo DDT puo' portare via.
 // `prodottiDi(id)` e `speditiDi(id)` danno i pezzi della commessa.
 // Una OC entra solo con dei pronti; un OD con del residuo.
-function righeOrdiniDaSpedire(operazioni, clienteId, prodottiDi, speditiDi) {
+// `disponibiliDi(op)` (facoltativo, 2 dic): per una riga di RIVENDITA ritorna i pezzi a
+// magazzino (numero, o null se non si sa); per le altre righe `undefined`. Una rivendita
+// non produce: i suoi pronti sono quelli a magazzino (null = li decide il database).
+function righeOrdiniDaSpedire(operazioni, clienteId, prodottiDi, speditiDi, disponibiliDi) {
   if (!clienteId) return [];
   return (operazioni || [])
     .filter(o => o && o.cliente_id === clienteId && o.stato !== 'spedita')
@@ -2804,8 +2822,14 @@ function righeOrdiniDaSpedire(operazioni, clienteId, prodottiDi, speditiDi) {
       const prodotti = Number(prodottiDi(o.id)) || 0;
       const spediti = Number(speditiDi(o.id)) || 0;
       const residuo = Math.max(0, ordinati - spediti);
-      const pronti = Math.min(residuo, Math.max(0, prodotti - spediti));
       const od = ordineDaSpedireOD(o.numero_ordine);
+      const disp = typeof disponibiliDi === 'function' ? disponibiliDi(o) : undefined;
+      if (disp !== undefined) {
+        const d = disp == null ? null : Math.max(0, Number(disp) || 0);
+        const pr = d == null ? residuo : Math.min(residuo, d);
+        return { op: o, od, rivendita: true, disponibili: d, ordinati, prodotti, spediti, residuo, pronti: pr, max: pr };
+      }
+      const pronti = Math.min(residuo, Math.max(0, prodotti - spediti));
       return { op: o, od, ordinati, prodotti, spediti, residuo, pronti, max: od ? residuo : pronti };
     })
     .filter(r => r.max > 0)
@@ -2820,6 +2844,8 @@ function controllaRigaDdtOrdine(riga, testo) {
   const n = Number(s.replace(',', '.'));
   if (!Number.isInteger(n) || n <= 0) return { pezzi: 0, lotto: 0, errore: 'pezzi interi maggiori di zero' };
   if (n > riga.residuo) return { pezzi: n, lotto: 0, errore: 'da spedire ' + riga.residuo };
+  if (riga.rivendita) return riga.disponibili != null && n > riga.disponibili
+    ? { pezzi: n, lotto: 0, errore: 'a magazzino ' + riga.disponibili } : { pezzi: n, lotto: 0, errore: '' };
   if (!riga.od && n > riga.pronti) return { pezzi: n, lotto: 0, errore: 'pronti ' + riga.pronti + ': prima la produzione' };
   return { pezzi: n, lotto: riga.od ? Math.max(0, n - riga.pronti) : 0, errore: '' };
 }

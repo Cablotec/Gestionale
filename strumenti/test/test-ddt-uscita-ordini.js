@@ -62,5 +62,33 @@ t('vuoto = nessuna riga', mt('').length === 0 && mt(null).length === 0);
 t('matricole corte e tante: in colonne', col(['1062686022','1062686023','1062686024','1062686025']));
 t('una frase: non in colonne', !col(['Consegnare entro venerdi al magazzino 3']));
 
+console.log('\nrighe di rivendita (2 dic)');
+{
+  const art = [{ id: 'p1', codice: '30 010 0615' }, { id: 'p2', codice: '05 095 0155' }, { id: 'p3', codice: 'NOSTRO-1' }];
+  const tipi = new Map([['30 010 0615', 'PRD'], ['05 095 0155', 'ACQ']]);
+  const riv = sandbox.eRigaRivendita;
+  t('ACQ = rivendita', riv({ articolo_id: 'p2' }, art, tipi));
+  t('PRD = no', !riv({ articolo_id: 'p1' }, art, tipi));
+  t('senza tipo in anagrafica = no', !riv({ articolo_id: 'p3' }, art, tipi));
+  t('tipi non letti = no', !riv({ articolo_id: 'p2' }, art, null));
+  t('C/L e MAC non costruiti, minuscole comprese', sandbox.tipoNonCostruito('c/l') && sandbox.tipoNonCostruito(' MAC '));
+  const opsR = [
+    { id: 'r1', cliente_id: 'X', numero_ordine: '2026/OC/00999', pos: '0010', quantita: 10, stato: 'aperta', articolo_id: 'p2' },
+    { id: 'r2', cliente_id: 'X', numero_ordine: '2026/OC/00999', pos: '0020', quantita: 10, stato: 'aperta', articolo_id: 'p2' },
+    { id: 'r3', cliente_id: 'X', numero_ordine: '2026/OC/00999', pos: '0030', quantita: 5, stato: 'aperta', articolo_id: 'p1' },
+  ];
+  const disp = { r1: 4, r2: null };
+  const RR = righe(opsR, 'X', () => 0, id => (id === 'r1' ? 2 : 0), o => (o.articolo_id === 'p2' ? disp[o.id] : undefined));
+  const pr = id => RR.find(r => r.op.id === id);
+  t('rivendita senza produzione: c\'e\'', !!pr('r1') && pr('r1').rivendita);
+  t('pronti = a magazzino (4), non oltre il residuo (8)', pr('r1').max === 4);
+  t('movimenti non letti: fino al residuo, decide il database', pr('r2').max === 10 && pr('r2').disponibili === null);
+  t('PRD senza pronti: resta fuori come prima', !pr('r3'));
+  t('oltre il magazzino: errore', controlla(pr('r1'), '5').errore === 'a magazzino 4');
+  t('entro il magazzino: nessun lotto', controlla(pr('r1'), '4').lotto === 0 && !controlla(pr('r1'), '4').errore);
+  const vecchio = righe(opsR, 'X', () => 0, () => 0);
+  t('senza la funzione dei disponibili: come prima', !vecchio.some(r => r.rivendita));
+}
+
 console.log('\n' + ok + ' ok, ' + ko + ' KO');
 process.exit(ko ? 1 : 0);

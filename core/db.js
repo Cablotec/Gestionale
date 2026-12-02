@@ -268,3 +268,19 @@ function erroreAccessoInItaliano(err) {
   }
   return (err && err.message) || 'Accesso non riuscito';
 }
+
+// IL TIPO DEI PRODOTTI (2 dic, righe di rivendita): Map CODICE MAIUSCOLO -> tipo_parte
+// dell'anagrafica `materiali`, solo per i codici degli `articoli` passati. Blocchi da 80
+// con `.in()` (codici con la virgola: niente filtro scritto a mano), in parallelo.
+// Un blocco che fallisce lascia fuori i suoi codici: per loro nessuna rivendita (si
+// comportano come prima). La regola che lo usa e' `eRigaRivendita` (domain/scheduling.js).
+async function caricaTipiArticoli(articoli) {
+  const codici = [...new Set((articoli || []).map(a => String((a && a.codice) || '').trim()).filter(Boolean))];
+  const out = new Map();
+  const blocchi = [];
+  for (let i = 0; i < codici.length; i += 80)
+    blocchi.push(sb.from('materiali').select('codice,tipo_parte').in('codice', codici.slice(i, i + 80)));
+  (await Promise.all(blocchi.map(b => Promise.resolve(b).catch(() => ({ data: null })))))
+    .forEach(r => (r && r.data || []).forEach(x => { if (x.tipo_parte) out.set(String(x.codice).trim().toUpperCase(), x.tipo_parte); }));
+  return out;
+}
