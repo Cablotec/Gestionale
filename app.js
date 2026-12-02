@@ -4238,7 +4238,7 @@ function renderArticoli(root) {
       el('input', { type:'file', accept:'.xlsx,.xls', style:'position:absolute;inset:0;opacity:0;cursor:pointer;',
         onchange: (e) => articoliImportExcel(e.target.files[0]) })),
     el('button', { class:'btng', onclick: articoliExportExcel, title:'Esporta i prodotti in Excel' }, '⬇ Esporta prodotti'),
-    el('button', { class:'btnp', onclick: () => openArticoloModal() }, '+ Nuovo prodotto'));
+    el('button', { class:'btnp', onclick: () => apriNuovoArticolo() }, '+ Nuovo articolo'));
   root.append(toolbar);
 
   if (artAnag === undefined) {
@@ -4350,6 +4350,127 @@ function renderArticoli(root) {
     spunta('Solo con giacenza', artSoloGiac, v => { artSoloGiac = v; }),
     spunta('Anche i disattivati', artDisattivi, v => { artDisattivi = v; })), tabWrap);
   disegna();
+}
+
+// ── TIPO DELL'ARTICOLO e NUOVO ARTICOLO (2 dic, Nico: "procedi col nuovo articolo e il tipo") ──
+// Il tipo sta in `materiali.tipo_parte`, come lo scrive Alnus. NON e' un'etichetta: liste,
+// lotti e richieste lo leggono (`tipoMaterialeTerzista`, `mov_scarica_lotto`): MAC parte
+// fuori giacenza, un C/L che Alnus non conosce ha la giacenza nel gestionale, ecc.
+// Scrive solo un admin (strumenti/migrazione-articoli-scrivibili.sql).
+const TIPI_ARTICOLO = [
+  { v:'PRD', d:'lo produciamo noi (prodotto o semilavorato)' },
+  { v:'ACQ', d:'lo compriamo noi' },
+  { v:'C/L', d:'ce lo manda il cliente (conto lavoro)' },
+  { v:'MAC', d:'materiale di consumo' },
+  { v:'FAN', d:'tipo di Alnus' }, { v:'INT', d:'tipo di Alnus' }, { v:'MIN', d:'tipo di Alnus' },
+];
+function selectTipoArticolo(valore) {
+  const s = el('select', { style:'min-width:300px;' }, el('option', { value:'' }, '— scegli —'),
+    ...TIPI_ARTICOLO.map(t => el('option', { value: t.v }, t.v + ' · ' + t.d)));
+  if (valore && !TIPI_ARTICOLO.some(t => t.v === valore)) s.append(el('option', { value: valore }, valore));
+  s.value = valore || '';
+  return s;
+}
+// Dove un codice e' gia' usato: commesse non spedite/annullate con quel codice in lista, e movimenti.
+function usiArticolo(codice) {
+  const k = chiaveCodice(codice);
+  const commesse = (state.operazioni || []).filter(o => o.stato !== 'spedita' && o.stato !== 'annullata'
+    && Array.isArray(o.materiali) && o.materiali.some(r => chiaveCodice(r.codice) === k));
+  const movimenti = (Array.isArray(state.movimenti) ? state.movimenti : []).filter(m => chiaveCodice(m.codice) === k).length;
+  return { commesse, movimenti };
+}
+// Allinea le copie in memoria dopo una scrittura su `materiali`.
+function ricordaArticoloAnagrafica(riga) {
+  const k = chiaveCodice(riga.codice);
+  if (artAnag instanceof Map) artAnag.set(k, Object.assign({}, artAnag.get(k) || {}, riga));
+  if (alnusTipi instanceof Map && riga.tipo_parte) alnusTipi.set(String(riga.codice).trim(), riga.tipo_parte);
+  if (codiciAnagrafica instanceof Set) codiciAnagrafica.add(k);
+}
+// Scrive il tipo di un codice: aggiorna la riga dell'anagrafica o, se il codice non c'e'
+// (un prodotto nato solo nel gestionale, un TS- dai DDT), la crea.
+async function scriviTipoArticolo(codice, tipo, dati) {
+  const cod = String(codice).trim();
+  const { data, error } = dati && dati.nuovo
+    ? await sb.from('materiali').insert({ codice: cod, descrizione: dati.descrizione || null, um: dati.um || null,
+        tipo_parte: tipo, attivo: true }).select().single()
+    : await sb.from('materiali').update({ tipo_parte: tipo }).eq('codice', cod).select().single();
+  if (error) throw new Error(/row-level|permission|0 rows|JSON object requested/i.test(error.message || '')
+    ? 'non autorizzato: serve un admin' : error.message);
+  ricordaArticoloAnagrafica(data);
+  return data;
+}
+async function apriNuovoArticolo() {
+  if (artAnag === undefined) await caricaAnagraficaArticoli();
+  const v = veloTerzista('Nuovo articolo', 640);
+  const riga = (et, campo, nota) => el('div', { style:'display:grid;grid-template-columns:150px 1fr;gap:10px;align-items:center;margin:0 0 10px;' },
+    el('label', { class:'sub', style:'font-size:12px;' }, et), el('div', {}, campo, nota || ''));
+  const inCod = el('input', { type:'text', class:'mono', style:'min-width:300px;', placeholder:'es. 05 135 0725' });
+  const inDesc = el('input', { type:'text', style:'width:100%;' });
+  const ums = [...new Set([...(artAnag instanceof Map ? artAnag.values() : [])].map(r => String(r.um || '').trim()).filter(Boolean))].sort();
+  const dl = el('datalist', { id:'art-um-elenco' }, ...ums.map(u => el('option', { value: u })));
+  const inUm = el('input', { type:'text', list:'art-um-elenco', style:'max-width:120px;', placeholder:'es. NR' });
+  const selTipo = selectTipoArticolo('');
+  const fornitori = (state.aziende || []).filter(a => a.attivo !== false && a.is_fornitore)
+    .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'it'));
+  const selForn = el('select', { style:'min-width:300px;' }, el('option', { value:'' }, '— nessuno —'),
+    ...fornitori.map(a => el('option', { value: a.nome }, a.nome)));
+  const chkProd = el('input', { type:'checkbox' }); chkProd.checked = true;
+  const rigaProd = el('label', { class:'sub', style:'display:none;gap:6px;align-items:center;font-size:12px;margin:0 0 10px 160px;cursor:pointer;' },
+    chkProd, 'Crea anche la scheda prodotto (distinta, lavorazioni, fasi, prezzi)');
+  selTipo.onchange = () => { rigaProd.style.display = selTipo.value === 'PRD' ? 'flex' : 'none'; };
+  const avvisoCod = el('div', { class:'sub', style:'font-size:11px;margin-top:3px;' });
+  const giaEsiste = () => {
+    const k = chiaveCodice(inCod.value);
+    if (!k) return null;
+    const a = artAnag instanceof Map ? artAnag.get(k) : null;
+    if (a) return a.codice + ' è già in anagrafica' + (a.descrizione ? ': ' + a.descrizione : '');
+    const p = (state.articoli || []).find(x => chiaveCodice(x.codice) === k);
+    return p ? p.codice + ' è già un nostro prodotto: il tipo si dà dal suo dettaglio' : null;
+  };
+  inCod.oninput = () => { const g = giaEsiste(); avvisoCod.textContent = g ? '⚠ ' + g : ''; avvisoCod.style.color = g ? 'var(--red)' : ''; };
+  v.corpo.append(dl,
+    riga('Codice *', inCod, avvisoCod),
+    riga('Descrizione *', inDesc),
+    riga('UM *', inUm),
+    riga('Tipo *', selTipo),
+    rigaProd,
+    riga('Fornitore abituale', selForn),
+    el('div', { class:'sub', style:'font-size:11px;margin-top:6px;' },
+      'Il codice nasce solo nel gestionale: in Alnus va creato a parte finché Alnus resta il riferimento.'));
+  const msg = el('span', { class:'sub', style:'margin-right:auto;font-size:12px;color:var(--red);' });
+  const ok = el('button', { class:'btnp' }, '💾 Crea articolo');
+  v.piede.append(msg, el('button', { class:'btng', onclick: v.chiudi }, 'Annulla'), ok);
+  ok.onclick = async () => {
+    const codice = inCod.value.trim().replace(/\s+/g, ' ');
+    const err = !codice ? 'Manca il codice' : giaEsiste() ? giaEsiste()
+      : !inDesc.value.trim() ? 'Manca la descrizione' : !inUm.value.trim() ? 'Manca l’UM'
+      : !selTipo.value ? 'Scegli il tipo' : null;
+    if (err) { msg.textContent = err; return; }
+    ok.disabled = true; ok.textContent = 'Salvataggio…'; msg.textContent = '';
+    try {
+      const { data, error } = await sb.from('materiali').insert({ codice, descrizione: inDesc.value.trim(),
+        um: inUm.value.trim().toUpperCase(), tipo_parte: selTipo.value, fornitore: selForn.value || null, attivo: true }).select().single();
+      if (error) throw new Error(/duplicate|unique/i.test(error.message || '') ? codice + ' è già in anagrafica'
+        : /row-level|permission/i.test(error.message || '') ? 'non autorizzato: serve un admin' : error.message);
+      ricordaArticoloAnagrafica(data);
+      if (selForn.value && typeof matAbituali !== 'undefined' && matAbituali) matAbituali.set(codice, selForn.value);
+      let prodotto = null;
+      if (selTipo.value === 'PRD' && chkProd.checked) {
+        const r = await sb.from('articoli').insert({ codice, descrizione: inDesc.value.trim(), attivo: true }).select().single();
+        if (r.error) toast('Articolo creato, ma la scheda prodotto no: ' + r.error.message, 'err', 9000);
+        else { prodotto = r.data; if (!state.articoli.some(a => a.id === prodotto.id)) state.articoli.push(prodotto); }
+      }
+      v.chiudi();
+      toast('Articolo ' + codice + ' creato', 'ok');
+      artCerca = codice; artQuante = 400;
+      if (state.currentTab === 'articoli') renderTab('articoli');
+      if (prodotto) openArticoloModal(prodotto);
+    } catch (e) {
+      ok.disabled = false; ok.textContent = '💾 Crea articolo';
+      msg.textContent = e.message || String(e);
+    }
+  };
+  inCod.focus();
 }
 
 // ═══ GESTIONE → CODIFICA ARTICOLI (20 caratteri) ═══
@@ -11728,7 +11849,7 @@ async function apriSchedaCodice(codice) {
   // ── ANAGRAFICA (sola lettura) ──
   let m = null, abOk = true;
   try {
-    const { data, error } = await sb.from('materiali').select('descrizione,um,tipo_parte,fornitore').eq('codice', cod).limit(1);
+    const { data, error } = await sb.from('materiali').select('codice,descrizione,um,tipo_parte,fornitore').eq('codice', cod).limit(1);
     if (error) abOk = false;
     m = (data && data[0]) || null;
   } catch (e) { abOk = false; }
@@ -11743,6 +11864,13 @@ async function apriSchedaCodice(codice) {
       prodotto ? 'nostro prodotto' : '', m || prodotto ? '' : 'non in anagrafica materiali'].filter(Boolean).join(' · ') || ' '),
     prodotto && admin ? el('button', { type:'button', class:'btnp', style:'margin-top:8px;',
       onclick: () => { v.chiudi(); openArticoloModal(prodotto); } }, '⚙ Scheda prodotto (distinta, lavorazioni, prezzi)') : '');
+
+  // ── TIPO (2 dic, Nico): solo admin. Un codice fuori anagrafica entra in anagrafica col tipo. ──
+  const tipoPrima = (m && m.tipo_parte) || '';
+  const selTipoArt = selectTipoArticolo(tipoPrima);
+  if (admin && abOk) v.corpo.append(titoloSez('Tipo'), el('div', { style:'display:flex;gap:10px;align-items:center;flex-wrap:wrap;' }, selTipoArt,
+    el('span', { class:'sub', style:'font-size:11px;' }, m ? 'Decide come il codice si comporta in liste, lotti e giacenza.'
+      : 'Il codice non è in anagrafica: scegliendo il tipo ce lo aggiungo.')));
 
   // ── FORNITORE ABITUALE (19 nov, Nico: si imposta QUI, non piu' dal menu sullo stato) ──
   // `materiali.fornitore` (nome come lo scrive Alnus), scritto da `materiali_imposta_fornitore`.
@@ -11844,6 +11972,22 @@ async function apriSchedaCodice(codice) {
   if (!admin && !puoAb) return;
   const ok = el('button', { class:'btnp' }, '💾 Salva');
   ok.onclick = async () => {
+    // Il TIPO prima di tutto: cambiarlo su un codice gia' usato si conferma.
+    const tipoNuovo = admin && abOk ? selTipoArt.value : tipoPrima;
+    if (tipoNuovo !== tipoPrima) {
+      if (!tipoNuovo) { msg.textContent = 'Il tipo non si può togliere: scegline uno'; msg.style.color = 'var(--red)'; return; }
+      const u = usiArticolo(cod);
+      if (u.commesse.length || u.movimenti) {
+        const scelta = await chiediConferma({ titolo: 'Cambiare il tipo di ' + cod + '?',
+          testo: (tipoPrima || 'nessun tipo') + ' → ' + tipoNuovo + '\n\n'
+            + (u.commesse.length ? 'È nella lista di ' + u.commesse.length + (u.commesse.length === 1 ? ' commessa aperta' : ' commesse aperte') + ': '
+              + u.commesse.slice(0, 6).map(o => (o.numero_ordine || '') + '/' + (o.pos || '')).join(', ') + (u.commesse.length > 6 ? '…' : '') + '.\n' : '')
+            + (u.movimenti ? 'Ha ' + u.movimenti + (u.movimenti === 1 ? ' movimento' : ' movimenti') + ' di magazzino.\n' : '')
+            + '\nListe, lotti e giacenza lo tratteranno da ' + tipoNuovo + ' da adesso (per esempio un MAC non va in giacenza).',
+          conferma: 'Cambia tipo' });
+        if (scelta !== 'conferma') return;
+      }
+    }
     const valide = righe.filter(r => r.azienda_id || String(r.codice_fornitore || '').trim());
     const chiave = (r) => r.azienda_id + '|' + chiaveCodice(r.codice_fornitore);
     const doppia = valide.find((r, i) => valide.findIndex(z => chiave(z) === chiave(r)) !== i);
@@ -11859,6 +12003,8 @@ async function apriSchedaCodice(codice) {
     if (err) { msg.textContent = err; msg.style.color = 'var(--red)'; return; }
     ok.disabled = true; ok.textContent = 'Salvataggio…';
     try {
+      if (tipoNuovo !== tipoPrima) await scriviTipoArticolo(m ? m.codice : cod, tipoNuovo, m ? null
+        : { nuovo: true, descrizione: (prodotto && prodotto.descrizione) || (movD && movD.descrizione) || null, um: (movD && movD.um) || null });
       if (puoAb && selAb.value !== abValoreIniziale) {
         await impostaFornitoreAbituale([cod], selAb.value, false);
         if (matAbituali) { if (selAb.value) matAbituali.set(cod, selAb.value); else matAbituali.delete(cod); }
