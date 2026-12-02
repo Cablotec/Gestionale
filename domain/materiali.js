@@ -1249,11 +1249,49 @@ function distintaConVarianti(distinta, varianti) {
   return { distinta: righe, applicate, saltate };
 }
 
+// OF RICREATI O CORRETTI QUI CONTRO ALNUS (2 dic, Nico: "voglio essere sempre allineato ad
+// Alnus, ma ricreando i suoi ordini qui"; se diversi: "segnala le differenze"). `nostro` e
+// `alnus` = { fornitore_id, righe:[{ codice, qta, consegna, prezzo }] }. Le righe si
+// confrontano per codice (maiuscole, spazi in fondo; righe dello stesso codice sommate, la
+// prima consegna e il primo prezzo). Ritorna l'elenco delle differenze in parole: [] = uguali.
+function differenzeOfAlnus(nostro, alnus) {
+  const out = [];
+  if (!nostro || !alnus) return out;
+  if ((nostro.fornitore_id || null) !== (alnus.fornitore_id || null)) out.push('fornitore diverso');
+  const perCodice = (righe) => {
+    const m = new Map();
+    (righe || []).forEach(r => {
+      const c = String(r.codice || '').trim().toUpperCase();
+      if (!c) return;
+      if (!m.has(c)) m.set(c, { codice: String(r.codice).trim(), qta: 0, consegna: null, prezzo: null });
+      const x = m.get(c);
+      x.qta = _r4(x.qta + (Number(r.qta) || 0));
+      const d = r.consegna ? String(r.consegna).slice(0, 10) : null;
+      if (d && (!x.consegna || d < x.consegna)) x.consegna = d;
+      if (x.prezzo == null && r.prezzo != null && r.prezzo !== '') x.prezzo = Number(r.prezzo);
+    });
+    return m;
+  };
+  const a = perCodice(nostro.righe), b = perCodice(alnus.righe);
+  const n = (v) => String(v).replace('.', ',');
+  const g = (d) => d ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4) : 'nessuna';
+  a.forEach((x, c) => {
+    const y = b.get(c);
+    if (!y) { out.push(x.codice + ': solo qui (' + n(x.qta) + ')'); return; }
+    if (Math.abs(x.qta - y.qta) >= 0.0005) out.push(x.codice + ': q.tà ' + n(x.qta) + ' qui, ' + n(y.qta) + ' in Alnus');
+    if (x.prezzo != null && y.prezzo != null && Math.abs(x.prezzo - y.prezzo) >= 0.000005)
+      out.push(x.codice + ': prezzo ' + n(x.prezzo) + ' qui, ' + n(y.prezzo) + ' in Alnus');
+    if (x.consegna && y.consegna && x.consegna !== y.consegna) out.push(x.codice + ': consegna ' + g(x.consegna) + ' qui, ' + g(y.consegna) + ' in Alnus');
+  });
+  b.forEach((y, c) => { if (!a.has(c)) out.push(y.codice + ': solo in Alnus (' + n(y.qta) + ')'); });
+  return out;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { applicaVarianti, variantiDaConfronto, quotaInFase, modificaInFase, DISTINTA_PROFONDITA_MAX, MATERIALI_SEGNAPOSTO, eSegnaposto, carichiCodiceSconosciuto, chiaviCodiceFornitore, trovaCodiceNostro, voceCodiceFornitore, candidatiRicevimento,
     esplodiDistinta, fabbisognoPerCodice, ripartisciGiacenza,
     applicaDistinteProdotti, disponibilePerNoi, eLavorazione,
     fabbisognoDaListe, materialiCommessa, arriviDaDdt, righeGiacenzaGestionale, mancaSuDomanda,
     ripartisciOrdinato, pressoTerzisti, saldoInSede, inConto, quoteFasiEsterne, ripartoFasiEsterne, assegnaPerServizio, terzistiDellaCommessa,
-    chiaveOfDaRif, chiaveOf, ordinatoApertoOf, puntoZeroMovimenti, chiaveOfDaNotaAlnus, indiceArriviOf, righeApertoOf, collaudoOf, codiciFuoriRepartoAlLotto, distintaConVarianti };
+    chiaveOfDaRif, chiaveOf, ordinatoApertoOf, puntoZeroMovimenti, chiaveOfDaNotaAlnus, indiceArriviOf, righeApertoOf, collaudoOf, codiciFuoriRepartoAlLotto, distintaConVarianti, differenzeOfAlnus };
 }

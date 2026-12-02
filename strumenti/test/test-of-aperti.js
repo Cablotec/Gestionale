@@ -131,5 +131,20 @@ sez('27 nov: gli OF di Alnus li chiudiamo noi (partenza al punto zero, scalano i
   t('punto zero = ultima apertura',M.puntoZeroMovimenti([ap, { documento_tipo: 'APERTURA', creato_il: '2026-11-20T09:33:11Z' }]) === Date.parse('2026-11-23T11:04:35Z'));
 }
 
+sez('OF ricreati o corretti qui contro Alnus (2 dic)');
+{
+  const al = { fornitore_id: 'f', righe: [{ codice: 'A ', qta: 100, consegna: '2026-12-10', prezzo: 0.42 }, { codice: 'B', qta: 50, prezzo: 1.1 }] };
+  t('uguali (maiuscole, spazi) = nessuna differenza', M.differenzeOfAlnus({ fornitore_id: 'f', righe: [{ codice: 'a', qta: 100, consegna: '2026-12-10', prezzo: 0.42 }, { codice: 'B', qta: 50, prezzo: 1.1 }] }, al).length === 0);
+  const d = M.differenzeOfAlnus({ fornitore_id: 'f', righe: [{ codice: 'A', qta: 120, consegna: '2026-12-15', prezzo: 0.4 }, { codice: 'C', qta: 5 }] }, al);
+  t('quantità diversa', d.includes('A: q.tà 120 qui, 100 in Alnus'));
+  t('prezzo diverso', d.includes('A: prezzo 0,4 qui, 0,42 in Alnus'));
+  t('consegna diversa', d.includes('A: consegna 15/12/2026 qui, 10/12/2026 in Alnus'));
+  t('codice solo qui', d.includes('C: solo qui (5)'));
+  t('codice solo in Alnus', d.includes('B: solo in Alnus (50)'));
+  t('righe dello stesso codice sommate', M.differenzeOfAlnus({ fornitore_id: 'f', righe: [{ codice: 'B', qta: 20, prezzo: 1.1 }, { codice: 'B', qta: 30 }, { codice: 'A', qta: 100, prezzo: 0.42, consegna: '2026-12-10' }] }, al).length === 0);
+  t('fornitore diverso', M.differenzeOfAlnus({ fornitore_id: 'g', righe: al.righe }, al)[0] === 'fornitore diverso');
+  t('prezzo mancante da una parte: non è una differenza', M.differenzeOfAlnus({ fornitore_id: 'f', righe: [{ codice: 'A', qta: 100, consegna: '2026-12-10' }, { codice: 'B', qta: 50 }] }, al).length === 0);
+}
+
 console.log('\n' + ok + ' ok, ' + ko + ' KO');
 process.exit(ko ? 1 : 0);

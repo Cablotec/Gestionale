@@ -6932,8 +6932,12 @@ async function caricaOrdiniFornitore() {
 // restano al loro posto, col lucchetto, e premuti spiegano perche'. Un ordine creato qui
 // prenderebbe un numero OF che Alnus usera' il giorno dopo. Il giorno del cambio:
 // OF_DAL_GESTIONALE = true e si sbloccano tutti (tasti e funzioni).
+// ⚠ DAL 2 DIC IL LUCCHETTO RESTA SOLO SU «⚡ GENERA OF» (Nico: "voglio essere sempre allineato
+// ad Alnus, ma ricreando i suoi ordini qui. il nuovo OF può essere sbloccato. Il genera OF sul
+// fabbisogno non ancora"). «＋ Nuovo OF d'acquisto» e «＋ Crea OF» al terzista sono aperti e
+// RICREANO l'ordine emesso in Alnus col suo numero (`ricrea_ordine_fornitore`).
 const OF_DAL_GESTIONALE = false;
-const MSG_OF_BLOCCATO = '🔒 Si sblocca il giorno del cambio: fino ad allora gli OF si fanno in Alnus e si importano (Specchio Alnus → Importa OF aperti).';
+const MSG_OF_BLOCCATO = '🔒 Si sblocca il giorno del cambio: fino ad allora gli OF nascono in Alnus e qui si ricreano col loro numero («＋ Nuovo OF d’acquisto», «＋ Crea OF»).';
 function tastoOf(b) {
   if (OF_DAL_GESTIONALE || !b || !b.tagName) return b;
   const t = b.cloneNode(true);   // il clone NON porta i click del tasto vero
@@ -7018,15 +7022,24 @@ function rigaOrdineTerzista(o, terzistaId) {
 // MODIFICA (19 nov, Nico: "possibilita' di modificare OFS"): stesso numero,
 // `revisione` + 1 (la stampa la mostra), solo ordini emessi, solo admin
 // (`modifica_ordine_fornitore`). Ritorna l'ordine salvato o lancia l'errore.
+// ORDINI RICREATI DA ALNUS (2 dic): un ordine nuovo prende il numero di Alnus (`campi.serie`,
+// `campi.anno`, `campi.numero`, `campi.data`) con `ricrea_ordine_fornitore`; il «⚡ Genera OF»
+// (numerazione propria, `crea_ordine_fornitore`) resta col lucchetto.
 async function salvaOrdineFornitore(of, campi) {
-  if (!of && !OF_DAL_GESTIONALE) throw new Error('gli OF nuovi si fanno in Alnus fino al giorno del cambio');
+  if (!of && !campi.numero && !OF_DAL_GESTIONALE) throw new Error('scrivi il numero dell’ordine di Alnus');
   const { data, error } = of
     ? await sb.rpc('modifica_ordine_fornitore', { p_id: of.id, p_consegna: campi.consegna, p_note: campi.note, p_righe: campi.righe })
-    : await sb.rpc('crea_ordine_fornitore', { p_tipo: campi.tipo, p_fornitore: campi.fornitore,
-      p_data: toLocalISO(new Date()), p_consegna: campi.consegna, p_note: campi.note, p_righe: campi.righe });
+    : campi.numero
+      ? await sb.rpc('ricrea_ordine_fornitore', { p_tipo: campi.tipo, p_serie: campi.serie, p_anno: campi.anno, p_numero: campi.numero,
+          p_fornitore: campi.fornitore, p_data: campi.data || toLocalISO(new Date()), p_consegna: campi.consegna, p_note: campi.note, p_righe: campi.righe })
+      : await sb.rpc('crea_ordine_fornitore', { p_tipo: campi.tipo, p_fornitore: campi.fornitore,
+          p_data: toLocalISO(new Date()), p_consegna: campi.consegna, p_note: campi.note, p_righe: campi.righe });
   if (error) {
-    if (of && /modifica_ordine_fornitore/.test(error.message || '') && /(could not find|does not exist|schema cache)/i.test(error.message || ''))
+    const manca = /(could not find|does not exist|schema cache)/i.test(error.message || '');
+    if (manca && /ricrea_ordine_fornitore/.test(error.message || '')) throw new Error('non ancora attivo: manca lo SQL migrazione-of-ricreati.sql');
+    if (of && manca && /modifica_ordine_fornitore/.test(error.message || ''))
       throw new Error('la modifica non è ancora attiva: manca lo SQL migrazione-modifica-ordini-fornitore.sql');
+    if (of && /si modifica in Alnus/i.test(error.message || '')) throw new Error('per correggere qui gli OF di Alnus manca lo SQL migrazione-of-ricreati.sql');
     throw new Error(error.message);
   }
   const nuovo = Array.isArray(data) ? data[0] : data;
@@ -7036,24 +7049,41 @@ async function salvaOrdineFornitore(of, campi) {
   if (i >= 0) state.ordiniFornitore[i] = nuovo; else state.ordiniFornitore.push(nuovo);
   return nuovo;
 }
-// Il bottone «Crea / Salva» delle due finestre: apre la stampa DENTRO il clic
-// (dopo l'await il browser la bloccherebbe), salva, stampa.
-async function confermaOrdineFornitore(of, campi, ok, chiudi, poi) {
+// Il bottone «Crea» delle due finestre: salva e apre l'ordine intero (2 dic: la stampa
+// non parte piu' da sola, l'ordine valido e' quello di Alnus; si stampa da li' se serve).
+async function confermaOrdineFornitore(campi, ok, chiudi, poi) {
   const testoOk = ok.textContent;
-  const w = window.open('', '_blank');
-  if (w) w.document.write('<p style="font-family:sans-serif">' + (of ? 'Salvataggio' : 'Creazione') + ' dell’ordine…</p>');
-  ok.disabled = true; ok.textContent = of ? 'Salvataggio…' : 'Creazione…';
+  ok.disabled = true; ok.textContent = 'Creazione…';
   try {
-    const nuovo = await salvaOrdineFornitore(of, campi);
+    const nuovo = await salvaOrdineFornitore(null, campi);
     chiudi();
-    toast('Ordine ' + numeroOrdineFornitore(nuovo) + (of ? ' modificato (revisione ' + nuovo.revisione + ')' : ' a ' + nomeAziendaDi(nuovo.fornitore_id) + ' creato'), 'ok');
-    stampaOrdineFornitore(nuovo, w);
+    toast('Ordine ' + numeroOrdineFornitore(nuovo) + ' a ' + nomeAziendaDi(nuovo.fornitore_id) + ' ricreato qui', 'ok');
     if (typeof poi === 'function') poi();
+    apriDettaglioOf(nuovo, poi);
   } catch (e) {
-    if (w) w.close();
     ok.disabled = false; ok.textContent = testoOk;
-    toast('Ordine non ' + (of ? 'modificato' : 'creato') + ': ' + (e.message || e), 'err', 9000);
+    toast('Ordine non creato: ' + (e.message || e), 'err', 9000);
   }
+}
+// I campi del NUMERO DI ALNUS nelle finestre di creazione: serie (OF acquisto, OL conto
+// lavoro), numero, data dell'ordine. `leggi()` → { serie, anno, numero, data } o un errore.
+function campiNumeroAlnus(serieDi) {
+  const selSerie = el('select', {}, ...['OF', 'OL'].map(x => el('option', { value: x }, x)));
+  selSerie.value = serieDi;
+  const inNum = segnaObbligatorio(el('input', { type:'text', inputmode:'numeric', class:'mono', placeholder:'es. 845' }));
+  const inData = el('input', { type:'date', value: toLocalISO(new Date()) });
+  const campo = (etichetta, input) => el('div', { class:'field' }, el('label', {}, etichetta), input);
+  const nodo = el('div', { class:'frow' }, campo('Serie (come in Alnus)', selSerie), campo('Numero dell’ordine in Alnus *', inNum), campo('Data dell’ordine', inData));
+  const leggi = () => {
+    const n = Number(String(inNum.value).trim());
+    if (!(Number.isInteger(n) && n > 0)) return { errore: 'Scrivi il numero dell’ordine di Alnus' };
+    if (!inData.value) return { errore: 'Manca la data dell’ordine' };
+    const anno = Number(inData.value.slice(0, 4));
+    const gia = (state.ordiniFornitore || []).find(o => String(o.serie || 'OF').toUpperCase() === selSerie.value && Number(o.anno) === anno && Number(o.numero) === n);
+    if (gia) return { errore: numeroOrdineFornitore(gia) + ' c’è già nel gestionale' + (gia.origine === 'alnus' ? ' (importato da Alnus)' : '') + ': aprilo dalla lista e correggilo lì' };
+    return { serie: selSerie.value, anno, numero: n, data: inData.value };
+  };
+  return { nodo, leggi, fuoco: () => inNum.focus() };
 }
 
 // La finestra dell'ordine al terzista: nuovo (da una commessa) o MODIFICA di
@@ -7062,24 +7092,24 @@ async function confermaOrdineFornitore(of, campi, ok, chiudi, poi) {
 // prezzo concordato puo' essere un altro, e «da definire» si scrive qui.
 // In modifica: le commesse dell'ordine spuntate con i valori salvati, sotto
 // le altre commesse libere di quel terzista non spuntate (si aggiungono).
-function apriOrdineTerzista(o, terzistaId, poi, of) {
+// 2 dic: solo per CREARE (ricreare l'OL di Alnus); un ordine emesso si corregge
+// nell'ordine intero (`apriDettaglioOf` → Sblocca).
+function apriOrdineTerzista(o, terzistaId, poi) {
   if (state.ordiniFornitore == null) return toast('Gli ordini fornitore non sono attivi: manca la tabella (migrazione-ordini-fornitore.sql).', 'err', 9000);
-  if (of) terzistaId = of.fornitore_id;
-  if (!of && o) {
+  if (o) {
     const gia = ordineTerzistaDi(o.id, terzistaId);
-    if (gia && gia.id) return stampaOrdineFornitore(gia);
+    if (gia && gia.id) return apriDettaglioOf(gia, poi);
     if (gia) return toast('La commessa è abbinata a ' + numeroOrdineFornitore(gia) + ' di Alnus.', 'ok');
   }
-  if (!of && ofBloccato()) return;
   const nome = nomeAziendaDi(terzistaId);
-  const v = veloTerzista((of ? 'Modifica ' + numeroOrdineFornitore(of) : 'Ordine al terzista') + ' · ' + nome, 1020);
+  const v = veloTerzista('Ordine al terzista · ' + nome, 1020);
+  const numAlnus = campiNumeroAlnus('OL');
   // voci: { id, riga, scelta, questa }
   const voci = [];
-  if (of) (of.righe || []).forEach(r => voci.push({ id: r.operazione_id, riga: { ...r, consegna: consegnaRigaOf(of, r) }, scelta: true }));
   commesseOrdinabiliTerzista(terzistaId).forEach(c => {
-    if (!voci.some(x => x.id === c.id)) voci.push({ id: c.id, riga: rigaOrdineTerzista(c, terzistaId), scelta: !of });
+    if (!voci.some(x => x.id === c.id)) voci.push({ id: c.id, riga: rigaOrdineTerzista(c, terzistaId), scelta: true });
   });
-  if (!of && o && !voci.some(x => x.id === o.id)) voci.unshift({ id: o.id, riga: rigaOrdineTerzista(o, terzistaId), scelta: true });
+  if (o && !voci.some(x => x.id === o.id)) voci.unshift({ id: o.id, riga: rigaOrdineTerzista(o, terzistaId), scelta: true });
   voci.forEach(x => { x.questa = !!(o && x.id === o.id); });
   const tabella = el('div');
   const totEl = el('span', { style:'font-weight:700;' });
@@ -7112,7 +7142,7 @@ function apriOrdineTerzista(o, terzistaId, poi, of) {
     const inD = el('input', { type:'date', value: r.consegna || '', style:'font-size:12px;' });
     inD.onchange = () => { r.consegna = inD.value || null; };
     dateRighe.push({ x, inp: inD });
-    const noteRiga = [x.questa ? 'questa commessa' : '', (of && !x.scelta) ? 'libera' : '',
+    const noteRiga = [x.questa ? 'questa commessa' : '',
       r.scadenza ? 'scade ' + fmtIT(String(r.scadenza).slice(0, 10)) : '',
       r.fonte === 'commessa' ? 'prezzo da «€ ordine»' : r.fonte === 'prodotto' ? 'prezzo da scheda prodotto' : ''].filter(Boolean).join(' · ');
     tabella.append(el('div', { style: C + 'padding:4px 0;border-bottom:1px solid var(--brd);font-size:12px;' },
@@ -7130,27 +7160,27 @@ function apriOrdineTerzista(o, terzistaId, poi, of) {
     dateRighe.forEach(d => { if (d.x.scelta) { d.x.riga.consegna = inCons.value; d.inp.value = inCons.value; } }); };
   const campo = (etichetta, input) => el('div', { class:'field' }, el('label', {}, etichetta), input);
   v.corpo.append(
-    el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' }, of
-      ? 'Correggi pezzi, prezzi e consegna, togli o aggiungi commesse (sotto quelle libere di ' + nome + '). '
-        + 'Il numero resta ' + numeroOrdineFornitore(of) + ', la stampa porta la revisione ' + ((of.revisione || 0) + 1) + '.'
-      : 'Ordine di prova: esce con la scritta FAC SIMILE. Sono già spuntate tutte le commesse aperte di ' + nome
-        + ' non ancora ordinate: togli quelle da non ordinare adesso, restano libere per il prossimo ordine. '
+    el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
+      'Ricrea qui l’ordine emesso in Alnus, col suo numero (di solito OL). Sono già spuntate tutte le commesse aperte di ' + nome
+        + ' non ancora ordinate: togli quelle che non sono in quell’ordine, restano libere per il prossimo. '
         + 'Prezzo proposto dal «€ ordine» della commessa o dalla scheda prodotto: si può correggere.'),
+    numAlnus.nodo,
     tabella,
     el('div', { style:'display:flex;justify-content:flex-end;margin:8px 0 12px;font-size:12px;' }, totEl),
     el('div', { class:'frow' }, campo('Stessa consegna per tutte le righe spuntate', inCons)));
   ridisegnaTot();
   const msg = el('span', { class:'sub', style:'margin-right:auto;font-size:12px;' });
-  const ok = el('button', { class:'btnp' }, of ? '💾 Salva e ristampa' : '🖨 Crea e stampa OF');
+  const ok = el('button', { class:'btnp' }, '＋ Crea l’ordine');
   ok.onclick = () => {
     const sel = voci.filter(x => x.scelta).map(x => x.riga);
-    const err = !sel.length ? (of ? 'Senza commesse l’ordine non resta: annullalo con ✕' : 'Spunta almeno una commessa')
+    const num = numAlnus.leggi();
+    const err = num.errore ? num.errore : !sel.length ? 'Spunta almeno una commessa'
       : sel.some(r => !(r.pezzi > 0)) ? 'Ogni commessa vuole i pezzi'
       : sel.some(r => r.prezzo_pz != null && (isNaN(r.prezzo_pz) || r.prezzo_pz < 0)) ? 'C’è un prezzo che non è un numero'
       : null;
-    if (err) { msg.textContent = err; msg.style.color = 'var(--red)'; return; }
-    confermaOrdineFornitore(of, { tipo: 'terzista', fornitore: terzistaId, consegna: primaConsegnaRighe(sel),
-      note: of ? of.note : null, righe: sel }, ok, v.chiudi, poi);
+    if (err) { msg.textContent = err; msg.style.color = 'var(--red)'; if (num.errore) numAlnus.fuoco(); return; }
+    confermaOrdineFornitore(Object.assign({ tipo: 'terzista', fornitore: terzistaId, consegna: primaConsegnaRighe(sel),
+      note: null, righe: sel }, num), ok, v.chiudi, poi);
   };
   v.piede.append(msg, el('button', { class:'btng', onclick: v.chiudi }, 'Annulla'), ok);
 }
@@ -7265,15 +7295,15 @@ function numeroDaTesto(s) {
   return Number.isFinite(n) ? n : NaN;
 }
 
-// `of`: un ordine d'acquisto emesso da MODIFICARE (19 nov): stessa finestra,
-// fornitore fisso, righe/consegna/note precompilate; salva con la revisione.
-async function apriOrdineAcquisto(poi, of) {
-  if (!of && ofBloccato()) return;
+// 2 dic: solo per CREARE (ricreare l'OF emesso in Alnus col suo numero); un ordine
+// emesso si corregge nell'ordine intero (`apriDettaglioOf` → Sblocca).
+async function apriOrdineAcquisto(poi) {
   if (state.ordiniFornitore == null) return toast('Gli ordini fornitore non sono attivi: manca la tabella.', 'err', 9000);
   if (!matAbituali) await caricaFornitoriAbituali();
-  const escludi = of ? of.id : null;
+  const escludi = null;
   const { per, senza, coperti } = daOrdinarePerFornitore(escludi);
-  const v = veloTerzista(of ? 'Modifica ' + numeroOrdineFornitore(of) + ' · ' + nomeAziendaDi(of.fornitore_id) : 'Nuovo ordine d’acquisto', 1110);
+  const v = veloTerzista('Nuovo ordine d’acquisto', 1110);
+  const numAlnus = campiNumeroAlnus('OF');
   // Fornitori: prima chi ha codici da ordinare (i piu' carichi in alto), poi gli altri.
   const fornitori = (state.aziende || []).filter(a => a.attivo !== false && a.is_fornitore);
   const conDaOrd = fornitori.filter(a => per.has(a.id)).sort((a, b) => per.get(b.id).length - per.get(a.id).length);
@@ -7363,47 +7393,36 @@ async function apriOrdineAcquisto(poi, of) {
   const inNote = el('textarea', { rows:'2', style:'width:100%;font-size:12px;', placeholder:'Facoltative: imballo, certificati, riferimenti…' });
   const campo = (etichetta, input) => el('div', { class:'field' }, el('label', {}, etichetta), input);
   v.corpo.append(
-    el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' }, of
-      ? 'Correggi, togli o aggiungi righe, consegna e note. Il numero resta ' + numeroOrdineFornitore(of)
-        + ', la stampa porta la revisione ' + ((of.revisione || 0) + 1) + '.'
-      : 'Ordine di prova: esce con la scritta FAC SIMILE. '
+    el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
+      'Ricrea qui l’ordine emesso in Alnus, col suo numero. '
       + 'Scegliendo il fornitore compaiono i codici «da ordinare» di Materiali che hanno lui come fornitore abituale, col prezzo dell’ultimo ordine, '
       + 'meno quanto è già negli OF emessi qui e non ancora arrivato.'
       + (coperti.length ? ' ' + coperti.length + (coperti.length === 1 ? ' codice da ordinare è' : ' codici da ordinare sono') + ' già tutti in un OF aperto.' : '')
       + (senza.length ? ' ' + senza.length + (senza.length === 1 ? ' codice da ordinare non ha' : ' codici da ordinare non hanno')
         + ' un fornitore abituale con la scheda in Aziende: si aggiungono a mano.' : '')),
+    numAlnus.nodo,
     campo('Fornitore', selForn),
     corpoRighe, piu,
     el('div', { style:'display:flex;justify-content:flex-end;margin:8px 0 12px;font-size:12px;' }, totEl),
     el('div', { class:'frow' }, campo('Stessa consegna per tutte le righe', inCons)),
     campo('Note', inNote));
-  if (of) {
-    // Il fornitore di un ordine non cambia (sarebbe un altro ordine): fisso.
-    if (![...selForn.options].some(op => op.value === of.fornitore_id))
-      selForn.append(el('option', { value: of.fornitore_id }, nomeAziendaDi(of.fornitore_id)));
-    selForn.value = of.fornitore_id;
-    selForn.disabled = true;
-    righe = (of.righe || []).map(r => ({ codice: r.codice || '', descrizione: r.descrizione || '', um: r.um || '',
-      qta: Number(r.qta) || 0, consegna: consegnaRigaOf(of, r), prezzo: r.prezzo == null ? null : Number(r.prezzo),
-      ultimo: ultimoPrezzoAcquisto(of.fornitore_id, r.codice, escludi) }));
-    inNote.value = of.note || '';
-  }
   disegna();
   const msg = el('span', { class:'sub', style:'margin-right:auto;font-size:12px;' });
-  const ok = el('button', { class:'btnp' }, of ? '💾 Salva e ristampa' : '🖨 Crea e stampa OF');
+  const ok = el('button', { class:'btnp' }, '＋ Crea l’ordine');
   ok.onclick = () => {
     const fid = selForn.value;
     const valide = righe.filter(r => r.codice);
-    const err = !fid ? 'Scegli il fornitore'
+    const num = numAlnus.leggi();
+    const err = num.errore ? num.errore : !fid ? 'Scegli il fornitore'
       : !valide.length ? 'Aggiungi almeno una riga'
       : valide.some(r => !(r.qta > 0)) ? 'Ogni riga vuole una quantità maggiore di zero'
       : valide.some(r => r.prezzo != null && (isNaN(r.prezzo) || r.prezzo < 0)) ? 'C’è un prezzo che non è un numero'
       : null;
-    if (err) { msg.textContent = err; msg.style.color = 'var(--red)'; return; }
+    if (err) { msg.textContent = err; msg.style.color = 'var(--red)'; if (num.errore) numAlnus.fuoco(); return; }
     const payload = valide.map(r => ({ codice: r.codice, descrizione: r.descrizione || '', um: r.um || '', qta: r.qta,
       consegna: r.consegna || null, prezzo: r.prezzo == null ? null : r.prezzo, totale: r.prezzo == null ? null : Math.round(r.qta * r.prezzo * 100) / 100 }));
-    confermaOrdineFornitore(of, { tipo: 'acquisto', fornitore: fid, consegna: primaConsegnaRighe(payload),
-      note: inNote.value.trim() || null, righe: payload }, ok, v.chiudi, poi);
+    confermaOrdineFornitore(Object.assign({ tipo: 'acquisto', fornitore: fid, consegna: primaConsegnaRighe(payload),
+      note: inNote.value.trim() || null, righe: payload }, num), ok, v.chiudi, poi);
   };
   v.piede.append(msg, el('button', { class:'btng', onclick: v.chiudi }, 'Annulla'), ok);
 }
@@ -7556,9 +7575,9 @@ function renderOrdiniFornitore(root) {
     (eAdminOra() && state.ordiniFornitore != null) ? tastoOf(el('button', { class:'btng', style:'margin-left:auto;',
       title:'Una bozza per ogni fornitore abituale coi codici da ordinare di tutte le commesse, da rivedere ed emettere insieme',
       onclick: () => apriOfMassivi(ridisegna) }, '⚡ Genera OF da ordinare')) : '',
-    (eAdminOra() && state.ordiniFornitore != null) ? tastoOf(el('button', { class:'btnp',
-      title:'Ordine d’acquisto a un fornitore: propone i codici da ordinare di cui è fornitore abituale',
-      onclick: () => apriOrdineAcquisto(ridisegna) }, '＋ Nuovo OF d’acquisto')) : ''));
+    (eAdminOra() && state.ordiniFornitore != null) ? el('button', { class:'btnp',
+      title:'Ricrea qui un ordine d’acquisto emesso in Alnus, col suo numero: propone i codici da ordinare di cui il fornitore è abituale',
+      onclick: () => apriOrdineAcquisto(ridisegna) }, '＋ Nuovo OF d’acquisto') : ''));
   if (state.ordiniFornitore == null) {
     root.append(el('div', { class:'empty' }, 'Gli ordini fornitore non si sono potuti leggere. Premi ⟳ Aggiorna; '
       + 'se resta così, la tabella `ordini_fornitore` non è raggiungibile.'));
@@ -7610,8 +7629,10 @@ function renderOrdiniFornitore(root) {
         of.revisione ? el('span', { class:'sub', style:'margin-left:6px;font-size:11px;', title: of.modificato_il
           ? 'Modificato il ' + fmtIT(String(of.modificato_il).slice(0, 10)) : '' }, 'rev. ' + of.revisione) : '',
         ann ? el('span', { class:'badge ' + (sv === 'evaso' ? 'bok' : 'bgry'), style:'margin-left:6px;' }, sv === 'evaso' ? 'evaso' : sv === 'chiuso' ? 'chiuso a mano' : 'annullato') : '',
-        daAlnus ? el('span', { class:'badge bor', style:'margin-left:6px;', title:'Ordine fatto in Alnus e caricato col suo numero: si modifica in Alnus, lo chiudono i nostri DDT'
-          + (of.sincronizzato_il ? ' · aggiornato il ' + fmtIT(String(of.sincronizzato_il).slice(0, 10)) : '') }, 'Alnus') : ''),
+        daAlnus ? el('span', { class:'badge bor', style:'margin-left:6px;', title:'Ordine fatto in Alnus e caricato col suo numero: lo aggiorna l’import, lo chiudono i nostri DDT'
+          + (of.modificato_il ? ' · corretto qui: l’import non lo riscrive, segnala le differenze' : '')
+          + (of.sincronizzato_il ? ' · aggiornato il ' + fmtIT(String(of.sincronizzato_il).slice(0, 10)) : '') }, of.modificato_il ? 'Alnus · corretto qui' : 'Alnus')
+        : /^(OF|OL)$/i.test(String(of.serie || '')) ? el('span', { class:'badge bgry', style:'margin-left:6px;', title:'Ricreato qui col numero di Alnus: l’import non lo riscrive, segnala le differenze' }, 'ricreato qui') : ''),
       el('td', { class:'mono', style:'font-size:11px;white-space:nowrap;' }, fmtIT(String(of.data || '').slice(0, 10))),
       el('td', {}, el('span', { class:'badge ' + (of.tipo === 'terzista' ? 'bvio' : 'bblu') }, of.tipo === 'terzista' ? 'terzista' : 'acquisto')),
       el('td', {}, nomeAziendaDi(of.fornitore_id)),
@@ -7901,7 +7922,60 @@ async function sincronizzaOfAlnus(righe, presoIl) {
   toast('OF di Alnus nel gestionale (' + plAlnus(ordini.length, 'ordine', 'ordini') + ', ' + nAperti + ' aperti in Alnus): ' + plAlnus(e.nuovi || 0, 'nuovo', 'nuovi') + ', ' + plAlnus(e.aggiornati || 0, 'aggiornato', 'aggiornati')
     + (vecchia ? ', ' + plAlnus(e.chiusi || 0, 'chiuso', 'chiusi') + ' (⚠ manca lo SQL migrazione-of-chiusi-da-noi.sql: Alnus chiude ancora gli OF)'
       : (e.assenti ? ', ' + plAlnus(e.assenti, 'aperto non nel file', 'aperti non nel file') + ' (restano come sono)' : '') + ' · lo stato lo decidono i nostri DDT')
-    + (Array.isArray(e.conflitti) && e.conflitti.length ? ' · ⚠ stesso numero di un ordine fatto nel gestionale, non toccati: ' + e.conflitti.join(', ') : '') + (fuori.size ? ' · ' + plAlnus(fuori.size, 'ordine saltato', 'ordini saltati') + ' (fornitore senza scheda)' : ''), 'ok', 12000);
+    + (fuori.size ? ' · ' + plAlnus(fuori.size, 'ordine saltato', 'ordini saltati') + ' (fornitore senza scheda)' : ''), 'ok', 12000);
+  // ORDINI FATTI O CORRETTI QUI (2 dic, Nico: se diversi da Alnus "segnala le differenze"):
+  // l'import non li ha toccati; si confrontano col file e si decide ordine per ordine.
+  const protetti = Array.isArray(e.protetti) ? e.protetti : (Array.isArray(e.conflitti) ? e.conflitti : []);
+  if (protetti.length) differenzeOfAlnusDopoImport(ordini);
+}
+// La finestra delle differenze: per ogni ordine del file che nel gestionale e' fatto qui
+// (origine gestionale) o corretto qui (`modificato_il`), le differenze in parole
+// (`differenzeOfAlnus`, domain/materiali.js). «Prendi da Alnus» = la modifica con righe e
+// consegna del file (revisione + 1; solo OF d'acquisto: le righe di un ordine al terzista
+// sono commesse, si correggono a mano); «↗ Apri» = l'ordine intero.
+function differenzeOfAlnusDopoImport(ordini) {
+  const chiave = (o) => String(o.serie || 'OF').toUpperCase() + ' ' + o.anno + '/' + o.numero;
+  const nostri = new Map((state.ordiniFornitore || []).filter(o => o.origine === 'gestionale' || o.modificato_il).map(o => [chiave(o), o]));
+  // Un ordine al terzista ha per riga la commessa: si confronta col prodotto e i pezzi.
+  const perConfronto = (o) => o.tipo === 'terzista'
+    ? { fornitore_id: o.fornitore_id, righe: (o.righe || []).map(r => ({ codice: r.articolo, qta: r.pezzi, prezzo: r.prezzo_pz, consegna: consegnaRigaOf(o, r) })) }
+    : { fornitore_id: o.fornitore_id, righe: (o.righe || []).map(r => Object.assign({}, r, { consegna: consegnaRigaOf(o, r) })) };
+  const casi = ordini.map(g => ({ g, o: nostri.get(chiave(g)) })).filter(x => x.o)
+    .map(x => Object.assign(x, { diff: differenzeOfAlnus(perConfronto(x.o), x.g) }));
+  const diversi = casi.filter(x => x.diff.length);
+  if (!diversi.length) {
+    if (casi.length) toast(plAlnus(casi.length, 'ordine fatto o corretto qui è uguale', 'ordini fatti o corretti qui sono uguali') + ' ad Alnus', 'ok', 8000);
+    return;
+  }
+  const v = veloTerzista('Ordini diversi da Alnus · ' + diversi.length, 900);
+  v.corpo.append(el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
+    'Questi ordini sono fatti o corretti nel gestionale e nell’estrazione di Alnus sono diversi. L’import non li ha toccati: '
+    + 'per ognuno scegli se prendere i dati di Alnus o tenere quelli del gestionale.'
+    + (casi.length > diversi.length ? ' Altri ' + (casi.length - diversi.length) + ' sono uguali ad Alnus.' : '')));
+  diversi.forEach(x => {
+    const esito = el('span', { class:'sub', style:'font-size:12px;margin-left:auto;' });
+    const prendi = x.o.tipo === 'acquisto' ? el('button', { type:'button', class:'btng', title:'Righe e consegna come in Alnus: stesso numero, revisione + 1' }, '⇐ Prendi da Alnus') : '';
+    if (prendi) prendi.onclick = async () => {
+      prendi.disabled = true;
+      try {
+        await salvaOrdineFornitore(x.o, { consegna: x.g.consegna || primaConsegnaRighe(x.g.righe), note: x.o.note, righe: x.g.righe });
+        esito.textContent = '✓ preso da Alnus'; esito.style.color = 'var(--grn)';
+        tieni.remove(); prendi.remove();
+      } catch (err) { prendi.disabled = false; esito.textContent = err.message || String(err); esito.style.color = 'var(--red)'; }
+    };
+    const tieni = el('button', { type:'button', class:'btng', title:'Resta com’è nel gestionale', onclick: () => {
+      esito.textContent = 'tenuto il gestionale'; esito.style.color = ''; tieni.remove(); if (prendi) prendi.remove(); } }, 'Tieni il gestionale');
+    v.corpo.append(el('div', { class:'card', style:'padding:10px 12px;margin-bottom:8px;' },
+      el('div', { style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap;' },
+        el('span', { class:'mono', style:'font-weight:700;' }, numeroOrdineFornitore(x.o)),
+        el('span', {}, nomeAziendaDi(x.o.fornitore_id)),
+        el('span', { class:'badge bgry' }, x.o.origine === 'alnus' ? 'corretto qui' : 'ricreato qui'),
+        esito,
+        el('button', { type:'button', class:'btnsm', onclick: () => apriDettaglioOf(x.o, () => {}) }, '↗ Apri'), prendi, tieni),
+      el('div', { style:'font-size:12px;margin-top:6px;' }, ...x.diff.map(t => el('div', {}, '· ' + t))),
+      x.o.tipo === 'terzista' ? el('div', { class:'sub', style:'font-size:11px;margin-top:4px;' }, 'Ordine al terzista: le righe sono commesse, si correggono a mano dall’ordine intero.') : ''));
+  });
+  v.piede.append(el('button', { class:'btnp', onclick: () => { v.chiudi(); if (state.currentTab) renderTab(state.currentTab); } }, 'Chiudi'));
 }
 
 async function importaMovimentiAlnus(f, poi) {
@@ -8858,7 +8932,10 @@ async function apriDettaglioOf(of, poi, opts, v0) {
   const righe = of.righe || [];
   const terz = of.tipo === 'terzista';
   const admin = eAdminOra();
-  const modificabile = admin && !daAlnus && of.stato === 'emesso';
+  // 2 dic: anche gli OF importati da Alnus si correggono qui; da quel momento l'import
+  // non li riscrive piu' (`modificato_il`) e segnala le differenze (`sincronizzaOfAlnus`).
+  const modificabile = admin && of.stato === 'emesso';
+  const correttoQui = daAlnus && !!of.modificato_il;
   const riapri = (o2, op) => apriDettaglioOf(o2, poi, op, v);
   // Righe e arrivi dal motore (27 nov): per un OF di Alnus partenza al punto zero e i
   // NOSTRI DDT dopo lo zero; per gli altri residuo/ordinato e i carichi dopo l'import.
@@ -8883,6 +8960,7 @@ async function apriDettaglioOf(of, poi, opts, v0) {
   const statoEl = el('span', { class:'sub', style:'margin-left:auto;font-size:11px;' });
   const disegnaStato = (sbl) => {
     statoEl.textContent = sbl ? '🔓 Sbloccato: si modifica qui, stesso numero e revisione ' + ((of.revisione || 0) + 1)
+        + (daAlnus && !correttoQui ? ' · dopo il salvataggio l’import da Alnus non lo riscrive più: ti segnala le differenze' : '')
       : modificabile ? '🔒 Bloccato: «Sblocca per modificare» per correggerlo' : '🔒 Sola lettura';
     statoEl.style.color = sbl ? 'var(--or)' : '';
   };
@@ -8896,7 +8974,9 @@ async function apriDettaglioOf(of, poi, opts, v0) {
       scheda('Data', of.data ? fmtIT(String(of.data).slice(0, 10)) : ''),
       scheda('Consegna', consegneOfInBreve(of)),
       scheda('Stato', statoTxt),
-      scheda('Origine', daAlnus ? 'Alnus' + (of.sincronizzato_il ? ' · aggiornato il ' + fmtQuando(of.sincronizzato_il) : '') : 'gestionale'),
+      scheda('Origine', daAlnus ? 'Alnus' + (correttoQui ? ', corretto qui il ' + fmtQuando(of.modificato_il) : '')
+        + (of.sincronizzato_il ? ' · aggiornato il ' + fmtQuando(of.sincronizzato_il) : '')
+        : /^(OF|OL)$/i.test(String(of.serie || '')) ? 'ricreato qui da Alnus' : 'gestionale'),
       scheda('Totale', totVal)));
   const boxNote = el('div', { class: 'sub', style: 'font-size:12px;margin-bottom:10px;' }, of.note ? 'Note: ' + of.note : '');
   v.corpo.append(boxNote);
@@ -9082,7 +9162,9 @@ async function apriDettaglioOf(of, poi, opts, v0) {
         x.cambiata = () => x.nuova ? !!x.codice : x.via || x.qta !== (Number(r.qta) || 0) || (x.consegna || null) !== (consegnaRigaOf(of, r) || null)
           || (x.prezzo == null ? null : x.prezzo) !== (r.prezzo == null ? null : Number(r.prezzo));
         x.riga = () => Object.assign({}, nuova ? {} : r, { codice: x.codice, descrizione: x.descrizione || '', um: x.um || '', qta: x.qta,
-          consegna: x.consegna || null, prezzo: x.prezzo == null ? null : x.prezzo, totale: x.totale() });
+          consegna: x.consegna || null, prezzo: x.prezzo == null ? null : x.prezzo, totale: x.totale() },
+          // Riga di Alnus con l'ordinato cambiato: il residuo di Alnus si sposta della stessa differenza.
+          !nuova && r.qta_residua != null ? { qta_residua: Math.max(0, +(Number(r.qta_residua) + x.qta - (Number(r.qta) || 0)).toFixed(6)) } : {});
         xs.push(x);
         return x;
       };
@@ -11333,8 +11415,8 @@ function passiFase(o, f, poi) {
       ? { nome:'Ordine (OF)', stato:'fatto', dett: numeroOrdineFornitore(of) + (of.data ? ' del ' + giorno(of.data) : '')
           + (of.origine === 'alnus' ? ' · Alnus' + (of.nonImportato ? ' (non ancora fra gli OF importati)' : '') : '') }
       : { nome:'Ordine (OF)', stato: viva ? 'avviso' : 'poi', dett: viva ? (OF_DAL_GESTIONALE ? 'manca: senza OF non parte il materiale'
-            : 'manca: scrivi il «n. OF» di Alnus nella scheda del terzista') : '',
-          azione: viva ? tastoOf(btn('＋ Crea OF', () => apriOrdineTerzista(o, f.id, poi), 'Ordine fac simile a ' + nomeAziendaDi(f.id))) : '' });
+            : 'manca: ricrea qui l’ordine di Alnus con «＋ Crea OF»') : '',
+          azione: viva ? btn('＋ Crea OF', () => apriOrdineTerzista(o, f.id, poi), 'Ricrea qui l’ordine di Alnus a ' + nomeAziendaDi(f.id) + ', col suo numero') : '' });
   }
 
   // TERZISTA SENZA MATERIALI (18 nov): solo prezzo, nessuna lista da fare
@@ -11917,8 +11999,8 @@ function sezioneCicloProduttivo(o, art, poi, opts) {
             eAdminOra() ? bt('✕', () => annullaOrdineFornitore(of, poi), 'Annulla l’ordine: le sue commesse tornano libere') : null));
         } else {
           docs.append(rigaDoc('📑', 'Ordine al terzista', 'non ancora emesso · senza OF non partono lista né DDT',
-            eAdminOra() ? tastoOf(bt('＋ Crea OF', () => apriOrdineTerzista(o, f.id, poi), 'Ordine fac simile a ' + nomeAziendaDi(f.id)
-              + ', con le sue altre commesse aperte')) : null));
+            eAdminOra() ? bt('＋ Crea OF', () => apriOrdineTerzista(o, f.id, poi), 'Ricrea qui l’ordine di Alnus a ' + nomeAziendaDi(f.id)
+              + ', col suo numero e le sue altre commesse aperte') : null));
         }
       }
       docVive.forEach(x => {
