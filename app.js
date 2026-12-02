@@ -16456,6 +16456,7 @@ async function operazioniImportEseguiOra(piano) {
         scadenza: v.scadenza,
         prezzo_unitario: v.prezzo > 0 ? v.prezzo : null,
         riferimento_cliente: v.riferimento || null,
+        ...(dataOrdineAttiva() && v.dataOrdine ? { data_ordine: v.dataOrdine } : {}),
         stato: 'aperta',
         stato_preparazione: 'vuoto',
       };
@@ -17487,10 +17488,15 @@ function openNuovoOrdineModal(pre) {
   // (margin-top:6px come .util-dropwrap + spaziatore alto quanto l'hint),
   // così i due input sono sovrapponibili al pixel (misurato: 121→153 entrambi).
   inpOC.style.marginTop = '6px';
-  body.append(el('div', { style:'display:grid;grid-template-columns:1fr 300px;gap:14px;align-items:start;' },
+  // Data dell'ordine del cliente (2 dic): di serie oggi, o quella dell'ordine a cui si aggiungono righe.
+  const inpData = el('input', { type:'date', class:'ord-inp', value: (pre && pre.clienteId && dataOrdineDi(pre.clienteId, pre.numeroOrdine)) || toLocalISO(new Date()) });
+  inpData.style.marginTop = '6px';
+  body.append(el('div', { style:'display:grid;grid-template-columns:1fr 300px' + (dataOrdineAttiva() ? ' 170px' : '') + ';gap:14px;align-items:start;' },
     el('div', { class:'field' }, el('label', { style:'white-space:nowrap;' }, 'Cliente *'), acCliente.container),
     el('div', { class:'field' }, el('label', { style:'white-space:nowrap;' }, 'Numero ordine (OC) *'), inpOC,
       el('div', { style:'min-height:14px;margin-top:4px;' })),
+    dataOrdineAttiva() ? el('div', { class:'field' }, el('label', { style:'white-space:nowrap;' }, 'Data ordine'), inpData,
+      el('div', { style:'min-height:14px;margin-top:4px;' })) : '',
   ));
 
   const clienteId = () => { const v = acCliente.getValue(); return (v.mode==='existing' && v.id) ? v.id : null; };
@@ -17682,6 +17688,7 @@ function openNuovoOrdineModal(pre) {
         const art = state.articoli.find(a => a.id === artId);
         const p = {
           cliente_id: cId, articolo_id: artId, numero_ordine: oc,
+          ...(dataOrdineAttiva() ? { data_ordine: inpData.value || null } : {}),
           pos: d.pos, numero_op: d.numero_op, riferimento_cliente: d.riferimento_cliente, quantita: d.quantita,
           minuti_unitari: (art && art.minuti_unitari != null) ? Number(art.minuti_unitari) : 0,
           scadenza: d.scadenza, stato:'aperta', stato_preparazione:'vuoto',
@@ -17759,12 +17766,20 @@ function openNuovoOrdineModal(pre) {
 // (4) «↗ Spedisci»: il DDT in uscita col cliente e le righe di questo ordine.
 // ↗ sulla riga di un nostro prodotto apre la sua commessa; la riga di rivendita non ne ha
 // bisogno (`eRivendita`).
+// DATA DELL'ORDINE (2 dic, `operazioni.data_ordine`, strumenti/migrazione-data-ordine.sql):
+// la stessa su tutte le righe di cliente + numero. Senza colonna non si scrive niente.
+function dataOrdineAttiva() { return (state.operazioni || []).some(o => o && 'data_ordine' in o); }
+// La data di un ordine gia' esistente (la prima scritta fra le sue righe), o null.
+function dataOrdineDi(clienteId, numeroOrdine) {
+  return (state.operazioni || []).filter(o => o.cliente_id === clienteId && o.numero_ordine === numeroOrdine && o.data_ordine)
+    .map(o => o.data_ordine).sort()[0] || null;
+}
 function statoOrdineIntero(righe) {
   const vive = righe.filter(o => o.stato !== 'annullata');
   const sped = (o) => quantitaSpedita(o.id);
   if (vive.length && vive.every(o => o.stato === 'spedita' || (Number(o.quantita) > 0 && sped(o) >= Number(o.quantita))))
     return { label:'spedito', badge:'bgry' };
-  if (vive.some(o => sped(o) > 0)) return { label:'in parte spedito', badge:'byel' };
+  if (vive.some(o => o.stato === 'spedita' || sped(o) > 0)) return { label:'in parte spedito', badge:'byel' };
   return { label:'aperto', badge:'bok' };
 }
 function openOrdineClienteModal(clienteId, numeroOrdine) {
@@ -17782,6 +17797,11 @@ function openOrdineClienteModal(clienteId, numeroOrdine) {
   const mod = new Map();
   const modifica = (o, campo, valore) => {
     const m = Object.assign({}, mod.get(o.id) || {}); m[campo] = valore; mod.set(o.id, m);
+    aggiornaPiede();
+  };
+  const togli = (o, campo) => {
+    const m = Object.assign({}, mod.get(o.id) || {}); delete m[campo];
+    if (Object.keys(m).length) mod.set(o.id, m); else mod.delete(o.id);
     aggiornaPiede();
   };
   const chiudi = async () => {
@@ -17810,10 +17830,24 @@ function openOrdineClienteModal(clienteId, numeroOrdine) {
   const st = statoOrdineIntero(righe);
   const voce = (et, val) => el('div', {}, el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' }, et),
     el('div', { style:'font-size:13px;font-weight:600;margin-top:2px;' }, val));
+  // DATA ORDINE (2 dic): la stessa su tutte le righe; si scrive qui e si salva su tutte.
+  // Senza data (righe di prima): «—» e il giorno in cui l'ordine e' entrato nel gestionale.
+  const dateRighe = [...new Set(righe.map(o => o.data_ordine).filter(Boolean))].sort();
+  const inserito = righe.map(o => String(o.created_at || '').slice(0, 10)).filter(Boolean).sort()[0] || null;
+  const notaData = dateRighe.length > 1 ? 'righe con date diverse' : (!dateRighe.length && inserito ? 'inserito il ' + fmtIT(inserito) : '');
+  let valData = dateRighe.length ? fmtIT(dateRighe[0]) : '—';
+  if (admin && dataOrdineAttiva()) {
+    const inD = el('input', { type:'date', value: dateRighe[0] || '', style:'font-size:12px;' });
+    inD.oninput = () => righe.forEach(o => { if ((o.data_ordine || '') !== inD.value) modifica(o, 'data_ordine', inD.value || null); else togli(o, 'data_ordine'); });
+    valData = inD;
+  }
+  const voceData = dataOrdineAttiva() ? voce('Data ordine', el('span', {}, valData,
+    notaData ? el('div', { class:'sub', style:'font-size:10px;font-weight:400;margin-top:2px;' }, notaData) : '')) : '';
   body.append(el('div', { style:'display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;padding:10px 12px;'
       + 'background:var(--sur2);border:1px solid var(--brd);border-radius:6px;margin-bottom:12px;' },
     voce('Cliente', cli?.nome || '—'),
     voce('Numero', el('span', { class:'mono' }, numeroOrdine || '—')),
+    voceData,
     voce('Rif. cliente', rif.length ? rif.join(' · ') : '—'),
     voce('Righe', String(righe.length)),
     voce('Totale', (totale > 0 ? fmtEuro(totale) : '—') + (senzaPrezzo ? ' ' : ''),
@@ -21900,6 +21934,8 @@ function openOperazioneModal(o, opts) {
         cliente_id: clienteId,
         articolo_id: articoloId,
         numero_ordine: numOrd,
+        // Data dell'ordine (2 dic): una riga nuova prende quella del suo ordine, o oggi.
+        ...(isNew && dataOrdineAttiva() ? { data_ordine: dataOrdineDi(clienteId, numOrd) || toLocalISO(new Date()) } : {}),
         numero_op: numOpFinale,
         riferimento_cliente: (fd.get('riferimento_cliente')||'').trim() || null,
         pos: posNormalizzata(fd.get('pos')),

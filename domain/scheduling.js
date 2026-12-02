@@ -2018,6 +2018,9 @@ const IMPORT_ORDINI_COLONNE = {
   rif2:       ['rifer. cliente'],
   prezzo:     ['prezzo netto riga', 'prezzo'],
   imponibile: ['impon. totale riga', 'imponibile'],
+  // Data dell'ordine del cliente (2 dic, `operazioni.data_ordine`). Facoltativa: se il
+  // foglio di Alnus non ce l'ha, le righe nuove entrano senza.
+  dataOrdine: ['data ordine', 'data ord.', 'data documento', 'data doc.', 'data doc'],
   // Stato della riga nell'ERP: 50 aperta, 80 evasa (28 nov). Facoltativa.
   stRig:      ['st. rig', 'stato riga'],
 };
@@ -2300,6 +2303,7 @@ function analizzaImportOrdini(righe, ctx) {
     const base = {
       nRiga, numeroOrdine, pos, clienteNome, scadenza, qta, prezzo, imponibile,
       riferimento: rif || null,
+      dataOrdine: out.mappa.dataOrdine ? importOrdiniData(r[out.mappa.dataOrdine]) : null,
       // La residua NON si importa: il gestionale la sa gia' calcolare da solo
       // (ordinato meno spedito) ed e' un derivato — regola di casa, derivati
       // live e mai materializzati. Si tiene solo per CONFRONTARLA: dove i due
