@@ -3869,22 +3869,39 @@ function apriImpostazioniPersonali() {
   modal.append(el('div', { class:'mhd' },
     el('h2', {}, 'Impostazioni personali' + (state.profile ? ' — ' + (state.profile.nome || state.profile.email || '') : '')),
     el('button', { class:'mclose', onclick:closeModal }, '✕')));
-  const titolo = (t) => el('div', { class:'sub', style:'margin:4px 0 6px;color:var(--mut);text-transform:uppercase;letter-spacing:.1em;font-size:11px;' }, t);
-  const nota = (t) => el('div', { class:'sub', style:'font-size:12px;margin-bottom:6px;' }, t);
+  const titolo = (t) => el('div', { class:'sub', style:'margin:14px 0 6px;color:var(--mut);text-transform:uppercase;letter-spacing:.1em;font-size:11px;' }, t);
+  const passi = (...v) => el('ol', { style:'margin:0 0 8px;padding-left:20px;font-size:12px;line-height:1.7;' }, ...v.map(t => el('li', {}, t)));
   modal.append(el('div', { class:'mbody' },
-    titolo('── Cartelle delle aziende in Esplora risorse ──'),
-    nota('La 📁 della lista Aziende apre in Esplora risorse la cartella del server dell’azienda: «RAGIONE SOCIALE - P.IVA» '
-      + '(es. FABBI IMOLA SRL - IT00574281200). Conta solo la P.IVA in fondo: il nome davanti è per chi cerca a occhio, '
-      + 'e valgono ancora le cartelle col solo nome della P.IVA. Se non esiste si apre la cartella principale: creala lì.'),
-    nota('Su ogni PC va preparato una volta: installa.cmd nella cartella apri-cartella (chiede l’amministratore), '
-      + 'poi chiudi e riapri il browser. Al primo clic il browser chiede se aprire Cablotec: «Consenti sempre».'),
-    titolo('── Cartella principale per salvare i file ──'),
-    nota('Serve al gestionale per SCRIVERE nella cartella dell’azienda (es. la conferma d’ordine trascinata su un OF). '
-      + 'Si sceglie una volta su questo PC: Z:\\GESTIONALE (\\\\SRV02\\Dati\\GESTIONALE). Solo Chrome, Edge o Brave.'),
+    el('div', { style:'margin-top:-10px;' }, titolo('Aprire le cartelle in Esplora risorse · una volta per PC')),
+    passi(el('span', {}, el('button', { type:'button', class:'btnsm', onclick: scaricaInstallaCartelle }, '⬇ Scarica installa.cmd'),
+        ' e aprilo: conferma la richiesta di amministratore'),
+      'Chiudi e riapri il browser',
+      'Al primo clic su una 📁 il browser chiede se aprire Cablotec: «Consenti sempre»'),
+    titolo('Cartella principale per salvare i file'),
+    el('div', { class:'sub', style:'font-size:12px;margin-bottom:6px;' }, 'Z:\\GESTIONALE · serve per salvare i PDF nella cartella dell’azienda'),
     statoRadice));
   modal.append(el('div', { class:'mfoot' }, el('button', { class:'btng', onclick:closeModal }, 'Chiudi')));
   disegnaStatoRadice();
   openModal(modal);
+}
+
+// INSTALLA.CMD SCARICABILE DALLA ⚙ (3 dic, Nico). Si genera qui: un lanciatore
+// che chiede l'amministratore e avvia l'installatore VERO dalla rete
+// (\\SRV02\Dati\SOFTWARE\MegaAPP\apri-cartella\installa-admin.ps1, che copia
+// lo script in C:\ProgramData\Cablotec e registra `cablotec:`). Lo script resta
+// uno solo, sul server: cambiato li', basta riscaricare e rilanciare.
+// Percorso \\server e non Z:, che da amministratore non si vede.
+const INSTALLA_CARTELLE = '\\\\SRV02\\Dati\\SOFTWARE\\MegaAPP\\apri-cartella\\installa-admin.ps1';
+function scaricaInstallaCartelle() {
+  const testo = ['@echo off',
+    'rem Cablotec - apre le cartelle delle aziende in Esplora risorse (collegamento cablotec:).',
+    'rem Chiede l\'amministratore e avvia l\'installatore dal server.',
+    'powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process powershell -Verb RunAs -ArgumentList \'-NoProfile -ExecutionPolicy Bypass -File \\"' + INSTALLA_CARTELLE + '\\"\'"',
+    'if errorlevel 1 pause', ''].join('\r\n');
+  const a = el('a', { href: URL.createObjectURL(new Blob([testo], { type:'application/octet-stream' })), download:'installa.cmd' });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  toast('Apri installa.cmd dai download (se il browser o Windows avvisano: «Mantieni» / «Esegui comunque»)', 'ok', 9000);
 }
 
 // La P.IVA nella lista Aziende, con ⚠ se manca o non passa il controllo.
