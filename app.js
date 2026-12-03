@@ -4985,25 +4985,35 @@ async function apriPortaInDistinta(o, art, poi) {
   v.piede.append(el('button', { class:'btng', onclick: v.chiudi }, 'Annulla'), salva);
   disegna();
 }
-async function apriModificaListaCommessa(o, art, pezzi, poi, opts) {
-  opts = opts || {};
-  const fase = opts.fase || null;
-  const P = Number(pezzi) || Number(o.quantita) || 0;
-  if (!(P > 0)) return toast('La commessa non ha pezzi: non si possono calcolare le quantità', 'err');
+// ✎ I MATERIALI DI UNA FASE (24 nov) — ⚠⚠ DAL 3 DIC SI MODIFICANO DOVE SI LEGGONO (Nico:
+// principio "non cambiare layout nelle modifiche"). Prima una finestra a parte; ora
+// «🔓 Sblocca materiali» nella fase del Ciclo produttivo monta QUESTO pannello al posto della
+// tabella dei materiali, con le stesse colonne (`COLONNE_MATERIALI_FASE`): Per pz in casella,
+// Da mandare e Da dare ricalcolati dal vivo, Tipo, ⇄ ✕ ↺ per riga, «+ Aggiungi codice», motivo
+// obbligatorio e «💾 Salva la lista» / «🔒 Blocca» sotto. Le modifiche toccano solo la quota di
+// questa fase (`modificaInFase`) e solo questa commessa: la distinta del prodotto non cambia.
+// `pezziVista` = i pezzi con cui la vista calcola «Da mandare» (senza quelli prodotti prima
+// della lista); le quantita' salvate restano per pezzo × pezzi della commessa.
+// Ritorna { nodo, modificata } o null (pezzi a zero).
+const COLONNE_MATERIALI_FASE = 'display:grid;grid-template-columns:minmax(140px,1fr) minmax(140px,1.5fr) 80px 80px 90px 44px 64px 84px;gap:8px;';
+function pannelloMaterialiFase(o, art, opts) {
+  const fase = opts.fase;
+  const P = Number(o.quantita) || 0;
+  if (!(P > 0)) { toast('La commessa non ha pezzi: non si possono calcolare le quantità', 'err'); return null; }
+  const PV = opts.pezziVista != null ? Number(opts.pezziVista) : P;
+  const rep = !!fase.reparto;
   const nf = (n) => Number(n || 0).toLocaleString('it-IT', { maximumFractionDigits: 4 });
   const num = (v) => { const t = String(v == null ? '' : v).trim().replace(',', '.'); return t === '' ? null : Number(t); };
-  const nomeFaseQui = fase ? (fase.reparto ? NOME_REPARTO : nomeAziendaDi(fase.id)) : null;
-  const v = veloTerzista('✎ ' + (fase ? 'Materiali · ' + nomeFaseQui : 'Modifica lista materiali') + ' · '
-    + (o.numero_ordine || '') + '/' + (o.pos || '') + ' · ' + P + ' pz', 1000);
+  const nomeFaseQui = rep ? NOME_REPARTO : nomeAziendaDi(fase.id);
   // Gia' partito per questa fase (richieste confermate a quel posto, questa commessa).
   const dato = new Map();
-  if (fase) (state.inviiTerzista || []).filter(x => x.stato === 'inviato' && x.terzista_id === fase.id).forEach(x => (x.righe || []).forEach(r => {
+  (state.inviiTerzista || []).filter(x => x.stato === 'inviato' && x.terzista_id === fase.id).forEach(x => (x.righe || []).forEach(r => {
     if (opDiRigaTerzista(x, r) !== o.id) return;
     const k = chiaveCodice(r.codice); dato.set(k, (dato.get(k) || 0) + (Number(r.qta_inviata != null ? r.qta_inviata : r.qta) || 0)); }));
-  // Lo stato della finestra: una voce per riga (della fase o di tutta la lista) + le nuove.
-  const qpzDi = (r) => fase ? quotaInFase(r, fase) : Number(r.qta_pz != null ? r.qta_pz : (Number(r.qta) || 0) / P);
-  const voci = (o.materiali || []).filter(r => !fase || quotaInFase(r, fase) > 1e-9).map(r => ({ r, codice: r.codice, qpz: qpzDi(r), q0: qpzDi(r),
-    tolto: false, nuovo: null, descr: r.descrizione || '', um: r.um || '', tipo: r.tipo || null, aggiunta: false }));
+  const voci = (o.materiali || []).filter(r => quotaInFase(r, fase) > 1e-9)
+    .sort((a, b) => String(a.codice).localeCompare(String(b.codice), 'it', { numeric: true }))
+    .map(r => ({ r, codice: r.codice, qpz: quotaInFase(r, fase), q0: quotaInFase(r, fase),
+      tolto: false, nuovo: null, descr: r.descrizione || '', um: r.um || '', tipo: r.tipo || null, aggiunta: false }));
   const anag = new Map();
   const cercaDescr = async (cod) => {
     const k = String(cod || '').trim().toUpperCase();
@@ -5016,31 +5026,40 @@ async function apriModificaListaCommessa(o, art, pezzi, poi, opts) {
     anag.set(k, m); return m;
   };
   const tab = el('div', {});
-  const inMotivo = el('input', { type:'text', placeholder:'Es. distinta dell’OP 2135 di Alnus, kit cavi da Elcotec, sostituito per mancanza…' });
+  const inMotivo = el('input', { type:'text', placeholder:'Es. distinta dell’OP 2135 di Alnus, kit cavi da Elcotec, sostituito per mancanza…',
+    style:'width:100%;box-sizing:border-box;' });
   const riepilogo = el('span', { class:'sub', style:'font-size:12px;margin-right:auto;' });
-  const COL = 'display:grid;grid-template-columns:minmax(150px,1.2fr) minmax(120px,2fr) 90px 80px' + (fase ? ' 80px' : '') + ' 50px 64px 70px;gap:8px;align-items:center;';
+  const COL = COLONNE_MATERIALI_FASE + 'align-items:center;';
   const et = (t, s) => el('span', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' + (s || '') }, t);
   const cambiate = () => voci.filter(x => x.tolto || x.nuovo || x.aggiunta || (x.r && Math.abs(x.qpz - x.q0) > 1e-9));
   const datoDi = (x) => x.r ? +(dato.get(chiaveCodice(x.codice)) || 0).toFixed(4) : 0;
   // Sotto il gia' dato: avviso, non blocco (a volte e' proprio quello che si vuole).
-  const sottoDato = (x) => fase && x.r && datoDi(x) > 0 && ((x.tolto || x.nuovo) ? 0 : x.qpz * P) < datoDi(x) - 1e-9;
+  const sottoDato = (x) => x.r && datoDi(x) > 0 && ((x.tolto || x.nuovo) ? 0 : x.qpz * P) < datoDi(x) - 1e-9;
+  const casella = 'padding:3px 6px;font-size:12px;box-sizing:border-box;width:100%;';
   const disegna = () => {
-    tab.replaceChildren(el('div', { style: COL + 'padding-bottom:4px;border-bottom:1px solid var(--brd);' },
-      et('Codice'), et('Descrizione'), et('Per pz', 'text-align:right;'), et(fase ? (fase.reparto ? 'In casa' : 'Da mandare') : 'Totale', 'text-align:right;'),
-      ...(fase ? [et(fase.reparto ? 'Già portato' : 'Già dato', 'text-align:right;')] : []), et('UM'), et('Tipo'), et('')));
+    tab.replaceChildren(el('div', { style: COL + 'padding-bottom:3px;border-bottom:1px solid var(--brd);' },
+      et('Codice'), et('Descrizione'), et('Per pz', 'text-align:right;'), et(rep ? 'In casa' : 'Da mandare', 'text-align:right;'),
+      et(rep ? 'Da portare' : 'Da dare', 'text-align:right;'), et('UM'), et('Tipo'), et('')));
     voci.forEach((x) => {
       const inQ = el('input', { type:'text', inputmode:'decimal', value: String(x.qpz).replace('.', ','), disabled: x.tolto,
-        style:'text-align:right;padding:3px 6px;font-size:12px;' });
-      const tot = el('span', { class:'mono', style:'font-size:12px;text-align:right;' }, nf(x.qpz * P));
-      const cDato = el('span', { class:'mono', style:'font-size:12px;text-align:right;' }, datoDi(x) ? nf(datoDi(x)) : '—');
-      const segnaDato = () => { cDato.style.color = sottoDato(x) ? 'var(--red)' : 'var(--mut)';
-        cDato.title = sottoDato(x) ? 'Ne è già partito di più: la differenza va fatta rientrare' : ''; };
-      segnaDato();
-      inQ.oninput = () => { const q = num(inQ.value); if (q != null && q >= 0) { x.qpz = q; tot.textContent = nf(q * P); segnaDato(); aggiorna(); } };
+        class:'mono', style: casella + 'text-align:right;' });
+      const tot = el('span', { class:'mono', style:'font-size:11px;text-align:right;color:var(--mut);' });
+      const resta = el('span', { class:'mono', style:'font-size:11px;text-align:right;font-weight:700;' });
+      const segna = () => {
+        const q = x.tolto ? 0 : x.qpz;
+        tot.textContent = nf(q * PV);
+        const r = +(q * PV - datoDi(x)).toFixed(4);
+        resta.textContent = sottoDato(x) ? '−' + nf(datoDi(x) - q * P) : r > 0 ? nf(r) : '✓ ' + (rep ? 'portato' : 'dato');
+        resta.style.color = sottoDato(x) ? 'var(--red)' : r > 0 ? 'var(--or)' : 'var(--grn)';
+        resta.title = sottoDato(x) ? 'Ne è già partito di più (' + nf(datoDi(x)) + '): la differenza va fatta rientrare'
+          : datoDi(x) ? (rep ? 'Portati ' : 'Consegnati ') + nf(datoDi(x)) : '';
+      };
+      segna();
+      inQ.oninput = () => { const q = num(inQ.value); if (q != null && q >= 0) { x.qpz = q; segna(); aggiorna(); } };
       let cellaCod;
       if (x.aggiunta || x.nuovo !== null) {
         const inCod = el('input', { type:'text', class:'mono', value: x.aggiunta ? x.codice : x.nuovo, placeholder: x.aggiunta ? 'Codice' : 'Nuovo codice',
-          style:'padding:3px 6px;font-size:11px;' });
+          style: casella + 'font-size:11px;' });
         inCod.onchange = async () => {
           const c = inCod.value.trim().toUpperCase();
           if (x.aggiunta) x.codice = c; else x.nuovo = c;
@@ -5053,7 +5072,7 @@ async function apriModificaListaCommessa(o, art, pezzi, poi, opts) {
             : el('span', { class:'sub', style:'font-size:10px;color:var(--or);' }, '⇄ al posto di ' + x.codice));
       } else {
         cellaCod = el('div', { style:'display:flex;flex-direction:column;gap:1px;' },
-          el('span', { class:'mono', style:'font-size:11px;' + (x.tolto ? 'text-decoration:line-through;color:var(--mut);' : '') }, x.codice),
+          el('span', { class:'mono', style:'font-size:11px;font-weight:700;' + (x.tolto ? 'text-decoration:line-through;color:var(--mut);' : '') }, x.codice),
           x.r && x.r.al_posto_di ? el('span', { class:'sub', style:'font-size:10px;color:var(--or);' }, 'al posto di ' + x.r.al_posto_di) : '');
       }
       const selTipo = el('select', { style:'padding:3px 4px;font-size:11px;', disabled: !(x.aggiunta || x.nuovo !== null) },
@@ -5066,10 +5085,10 @@ async function apriModificaListaCommessa(o, art, pezzi, poi, opts) {
         onclick: () => { x.nuovo = null; x.descr = x.r.descrizione || ''; x.um = x.r.um || ''; x.tipo = x.r.tipo || null; disegna(); } }, '↺'));
       azioni.append(el('button', { type:'button', class:'btnsm', title: x.tolto ? 'Rimetti' : (x.aggiunta ? 'Togli la riga aggiunta' : 'Togli dalla lista'),
         onclick: () => { if (x.aggiunta) voci.splice(voci.indexOf(x), 1); else x.tolto = !x.tolto; disegna(); } }, x.tolto ? '↺' : '✕'));
-      tab.append(el('div', { style: COL + 'padding:4px 0;border-bottom:1px solid var(--brd);' + (x.tolto ? 'opacity:.55;' : '') },
+      tab.append(el('div', { style: COL + 'padding:3px 0;border-bottom:1px solid var(--brd);' + (x.tolto ? 'opacity:.55;' : '') },
         cellaCod,
         el('span', { class:'sub', style:'font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', title: x.descr }, x.descr || '—'),
-        inQ, tot, ...(fase ? [cDato] : []), el('span', { class:'sub', style:'font-size:11px;' }, x.um || ''), selTipo, azioni));
+        inQ, tot, resta, el('span', { class:'sub', style:'font-size:11px;' }, x.um || ''), selTipo, azioni));
     });
     tab.append(el('button', { type:'button', class:'btnsm', style:'margin-top:8px;',
       onclick: () => { voci.push({ r: null, codice: '', qpz: 1, tolto: false, nuovo: null, descr: '', um: '', tipo: 'ACQ', aggiunta: true }); disegna(); } }, '+ Aggiungi codice'));
@@ -5081,11 +5100,13 @@ async function apriModificaListaCommessa(o, art, pezzi, poi, opts) {
     riepilogo.textContent = c.length ? [n(x => x.tolto) && n(x => x.tolto) + ' tolti', n(x => x.nuovo) && n(x => x.nuovo) + ' sostituiti',
       n(x => x.aggiunta) && n(x => x.aggiunta) + ' aggiunti', n(x => !x.tolto && !x.nuovo && !x.aggiunta) && n(x => !x.tolto && !x.nuovo && !x.aggiunta) + ' quantità cambiate']
       .filter(Boolean).join(' · ') : 'Nessuna modifica';
+    salva.className = c.length ? 'btnp' : 'btng';
+    salva.textContent = c.length ? '💾 Salva la lista *' : '💾 Salva la lista';
   };
-  const salva = el('button', { class:'btnp' }, 'Salva la lista');
+  const salva = el('button', { type:'button', class:'btng' }, '💾 Salva la lista');
   salva.onclick = async () => {
     const c = cambiate();
-    if (!c.length) return v.chiudi();
+    if (!c.length) return toast('Nessuna modifica da salvare', 'err');
     const motivo = inMotivo.value.trim();
     if (!motivo) { inMotivo.focus(); return toast('Scrivi il motivo della modifica', 'err'); }
     const vuoti = voci.filter(x => (x.aggiunta && !x.codice) || (x.nuovo !== null && !x.aggiunta && !x.nuovo));
@@ -5096,39 +5117,21 @@ async function apriModificaListaCommessa(o, art, pezzi, poi, opts) {
     if (doppi.length) return toast('Codice ripetuto nella lista: ' + doppi.join(', ') + '. Cambia la quantità della riga che c’è già.', 'err', 9000);
     const sotto = voci.filter(sottoDato);
     if (sotto.length && !confirm(sotto.length + (sotto.length === 1 ? ' materiale scende' : ' materiali scendono') + ' sotto quanto è già '
-      + (fase.reparto ? 'portato in reparto' : 'stato dato a ' + nomeFaseQui) + ' (' + sotto.map(x => x.codice).join(', ') + ').\n\n'
+      + (rep ? 'portato in reparto' : 'stato dato a ' + nomeFaseQui) + ' (' + sotto.map(x => x.codice).join(', ') + ').\n\n'
       + 'La differenza resta là finché non la fai rientrare in sede. Salvo lo stesso?')) return;
     salva.disabled = true; salva.textContent = 'Salvo…';
     try {
-      const r4 = (q) => +(+q).toFixed(6);
-      let lista, sostQui;
-      if (fase) {
-        // DALLA FASE: le modifiche toccano solo la quota di questa fase.
-        const modifiche = [];
-        voci.forEach(x => {
-          const m = { descrizione: x.descr || null, um: x.um || null, tipo_parte: x.tipo || null };
-          if (x.aggiunta) modifiche.push(Object.assign(m, { tipo: 'aggiunto', codice: x.codice, qta_pz: x.qpz }));
-          else if (x.tolto) modifiche.push({ tipo: 'tolto', codice: x.codice });
-          else if (x.nuovo) modifiche.push(Object.assign(m, { tipo: 'sostituito', codice: x.codice, nuovo: x.nuovo, qta_pz: x.qpz }));
-          else if (Math.abs(x.qpz - x.q0) > 1e-9) modifiche.push({ tipo: 'quantita', codice: x.codice, qta_pz: x.qpz });
-        });
-        const ris = modificaInFase(o.materiali || [], fase, modifiche, P);
-        lista = ris.righe; sostQui = ris.sostituzioni;
-      } else {
-        // LA LISTA INTERA: si salva quella vista. Una quantita' cambiata porta con
-        // se' le quote dei terzisti in proporzione (da 8 a 4/pz: 6 a Bellini → 3).
-        lista = voci.filter(x => !x.tolto).map(x => {
-          if (x.aggiunta) return { codice: x.codice, descrizione: x.descr || null, um: x.um || null, tipo: x.tipo || null, da: null,
-            qta_pz: r4(x.qpz), qta: +(x.qpz * P).toFixed(4), fasi_esterne: null, variante: 'aggiunto' };
-          const base = Object.assign({}, x.r, { qta_pz: r4(x.qpz), qta: +(x.qpz * P).toFixed(4) });
-          if (x.r.fasi_esterne && x.q0 > 0 && Math.abs(x.qpz - x.q0) > 1e-9)
-            base.fasi_esterne = Object.fromEntries(Object.entries(x.r.fasi_esterne).map(([k, q]) => [k, r4((Number(q) || 0) * x.qpz / x.q0)]));
-          if (x.nuovo) Object.assign(base, { codice: x.nuovo, descrizione: x.descr || null, um: x.um || null, tipo: x.tipo || null,
-            al_posto_di: x.r.al_posto_di || x.codice, variante: 'sostituito' });
-          return base;
-        });
-        sostQui = voci.filter(x => x.nuovo && !x.tolto).map(x => ({ da: x.r.al_posto_di || x.codice, a: x.nuovo }));
-      }
+      // Le modifiche toccano solo la quota di questa fase.
+      const modifiche = [];
+      voci.forEach(x => {
+        const m = { descrizione: x.descr || null, um: x.um || null, tipo_parte: x.tipo || null };
+        if (x.aggiunta) modifiche.push(Object.assign(m, { tipo: 'aggiunto', codice: x.codice, qta_pz: x.qpz }));
+        else if (x.tolto) modifiche.push({ tipo: 'tolto', codice: x.codice });
+        else if (x.nuovo) modifiche.push(Object.assign(m, { tipo: 'sostituito', codice: x.codice, nuovo: x.nuovo, qta_pz: x.qpz }));
+        else if (Math.abs(x.qpz - x.q0) > 1e-9) modifiche.push({ tipo: 'quantita', codice: x.codice, qta_pz: x.qpz });
+      });
+      const ris = modificaInFase(o.materiali || [], fase, modifiche, P);
+      const lista = ris.righe, sostQui = ris.sostituzioni;
       // Le varianti: contro la distinta di OGGI coi terzisti della commessa,
       // la stessa base del «⟳ Rigenera» (che poi le riapplica).
       const generata = art && art.codice ? terzistiDellaCommessa(await generaMaterialiCommessa(art.codice, P), o.materiali || [], opts.fornitori || []) : [];
@@ -5145,31 +5148,35 @@ async function apriModificaListaCommessa(o, art, pezzi, poi, opts) {
         if (t) { r.variante = t; if (t === 'quantita' && gen.has(k)) r.qta_pz_distinta = gen.get(k).qta_pz; }
         else { delete r.variante; delete r.qta_pz_distinta; if (!varianti.some(w => w.tipo === 'sostituito' && String(w.nuovo).toUpperCase() === k)) delete r.al_posto_di; } });
       await salvaMaterialiCommessa(o, lista, varianti);
-      v.chiudi();
       toast('Lista salvata: ' + lista.length + ' materiali · ' + varianti.filter(w => !w.in_distinta).length + ' modifiche rispetto alla distinta', 'ok');
-      if (typeof poi === 'function') poi();
+      if (typeof opts.poi === 'function') opts.poi();
     } catch (e) {
-      salva.disabled = false; salva.textContent = 'Salva la lista';
+      salva.disabled = false; aggiorna();
       toast('Lista non salvata: ' + (e.message || e), 'err', 9000);
     }
   };
-  v.corpo.append(el('div', { class:'sub', style:'font-size:12px;margin-bottom:10px;' },
-    (fase ? 'Solo i materiali di ' + nomeFaseQui + ': quello che aggiungi qui va ' + (fase.reparto ? 'in reparto' : 'a ' + nomeFaseQui)
-      + ', quello che togli o riduci esce dalla lista della commessa. Le altre fasi non cambiano. ' : '')
-    + 'Le modifiche valgono solo per questa commessa: la distinta del prodotto ' + (art && art.codice ? art.codice + ' ' : '')
-    + 'non cambia. «⟳ Rigenera dalla distinta» le riapplica. Per pezzo: la quantità totale è per pezzo × ' + P + '.'),
-    tab, el('div', { class:'field', style:'margin-top:12px;' }, el('label', {}, 'Motivo (obbligatorio)'), inMotivo));
+  const blocca = el('button', { type:'button', class:'btng', title:'Torna in sola lettura: le modifiche non salvate si perdono', onclick: () => {
+    if (cambiate().length && !confirm('Hai modifiche ai materiali non salvate.\n\nTornare indietro e perderle?')) return;
+    if (typeof opts.blocca === 'function') opts.blocca();
+  } }, '🔒 Blocca');
+  const nodo = el('div', {},
+    el('div', { class:'sub', style:'font-size:11px;margin-bottom:6px;color:var(--or);' },
+      '🔓 Sbloccato: quello che aggiungi qui va ' + (rep ? 'in reparto' : 'a ' + nomeFaseQui) + ', quello che togli o riduci esce dalla lista. '
+      + 'Solo questa commessa: la distinta ' + (art && art.codice ? 'di ' + art.codice + ' ' : '') + 'non cambia, «⟳ Rigenera dalla distinta» riapplica le modifiche.'),
+    tab,
+    el('div', { class:'field', style:'margin:10px 0 6px;' }, el('label', {}, 'Motivo (obbligatorio)'), inMotivo));
   if (Array.isArray(o.materiali_varianti) && o.materiali_varianti.length) {
     const nomi = { tolto: 'tolto', quantita: 'quantità', sostituito: 'sostituito', aggiunto: 'aggiunto' };
-    v.corpo.append(el('details', { style:'margin-top:10px;font-size:12px;' },
+    nodo.append(el('details', { style:'margin:4px 0 8px;font-size:12px;' },
       el('summary', { class:'sub', style:'cursor:pointer;' }, 'Modifiche già fatte rispetto alla distinta (' + o.materiali_varianti.length + ')'),
       ...o.materiali_varianti.map(w => el('div', { class:'sub', style:'font-size:11px;padding:2px 0;' + (w.in_distinta ? 'color:var(--grn);' : '') },
         nomi[w.tipo] + ' · ' + w.codice + (w.nuovo ? ' → ' + w.nuovo : '') + (w.qta_pz != null ? ' · ' + nf(w.qta_pz) + '/pz' : '')
         + (w.motivo ? ' · «' + w.motivo + '»' : '') + (w.chi ? ' · ' + w.chi : '') + (w.il ? ' · ' + fmtIT(w.il) : '')
         + (w.in_distinta ? ' · ✓ nella distinta dal ' + fmtIT(w.in_distinta) : '')))));
   }
-  v.piede.append(riepilogo, el('button', { class:'btng', onclick: v.chiudi }, 'Annulla'), salva);
+  nodo.append(el('div', { style:'display:flex;gap:8px;align-items:center;justify-content:flex-end;' }, riepilogo, blocca, salva));
   disegna();
+  return { nodo, modificata: () => cambiate().length > 0 };
 }
 
 // La stessa cosa che fa il bottone "⚙ Crea dalla distinta", ma per un mazzo di
@@ -12057,10 +12064,13 @@ function sezioneCicloProduttivo(o, art, poi, opts) {
     });
     const daDare = voci.filter(v => v.resta > 0), dati = voci.filter(v => v.resta <= 0);
     // ✎ I MATERIALI SI CAMBIANO DALLA FASE (24 nov, Nico): aggiungere qui = mandare qui.
-    const btnModMat = typeof opts.modificaMateriali === 'function' ? el('button', { type:'button', class:'btnsm',
+    // Dal 3 dic SI MODIFICANO DOVE SI LEGGONO: «🔓 Sblocca materiali» monta
+    // `pannelloMaterialiFase` al posto della tabella (stesse colonne), nella fase stessa.
+    let sbloccaMat = null;   // lo imposta il blocco dei materiali qui sotto
+    const btnModMat = typeof opts.pannelloMateriali === 'function' ? el('button', { type:'button', class:'btnsm',
       style:'margin-top:8px;margin-left:6px;font-size:11px;',
-      title: 'Aggiungi, togli, cambia quantità o sostituisci i materiali ' + (rep ? 'che restano in casa' : 'da mandare a ' + nomeAziendaDi(f.id))
-        + ', solo su questa commessa', onclick: () => opts.modificaMateriali(f) }, '✎ Modifica materiali') : null;
+      title: 'Rende modificabili qui i materiali ' + (rep ? 'che restano in casa' : 'da mandare a ' + nomeAziendaDi(f.id))
+        + ': aggiungi, togli, cambia quantità o sostituisci, solo su questa commessa', onclick: () => { if (sbloccaMat) sbloccaMat(); } }, '🔓 Sblocca materiali') : null;
     const verbo = (n) => (n === 1 ? (rep ? 'portato in reparto' : 'già consegnato') : (rep ? 'portati in reparto' : 'già consegnati'));
     if (nMat || nRich) {
       const dett = el('div', { style:'display:none;margin-top:8px;' });
@@ -12074,14 +12084,14 @@ function sezioneCicloProduttivo(o, art, poi, opts) {
       tog.textContent = etich();
       tog.onclick = () => { dett.style.display = dett.style.display === 'none' ? '' : 'none'; tog.textContent = etich(); };
       if (nMat) {
-        const C = 'display:grid;grid-template-columns:minmax(140px,1fr) minmax(140px,1.5fr) 70px 80px 90px 44px;gap:8px;align-items:baseline;';
+        const C = COLONNE_MATERIALI_FASE + 'align-items:baseline;';
         const et = (t, dx) => el('span', { class:'sub',
           style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' + (dx ? 'text-align:right;' : '') }, t);
         const lista = el('div');
         const disegnaMat = () => {
           lista.innerHTML = '';
           lista.append(el('div', { style: C + 'padding-bottom:3px;border-bottom:1px solid var(--brd);' },
-            et('Codice'), et('Descrizione'), et('Per pz', 1), et(rep ? 'In casa' : 'Da mandare', 1), et(rep ? 'Da portare' : 'Da dare', 1), et('UM')));
+            et('Codice'), et('Descrizione'), et('Per pz', 1), et(rep ? 'In casa' : 'Da mandare', 1), et(rep ? 'Da portare' : 'Da dare', 1), et('UM'), et('Tipo'), et('')));
           const ord = (a, b) => String(a.riga.codice).localeCompare(String(b.riga.codice), 'it', { numeric: true });
           const riga = (v, fatto) => el('div', { style: C + 'padding:3px 0;border-bottom:1px solid var(--brd);'
               + (fatto ? 'opacity:.55;' : 'background:color-mix(in srgb, var(--or) 10%, transparent);'),
@@ -12094,7 +12104,8 @@ function sezioneCicloProduttivo(o, art, poi, opts) {
             el('span', { class:'mono', style:'font-size:11px;text-align:right;color:var(--mut);' }, nfIT(v.serve)),
             el('span', { class:'mono', style:'font-size:11px;text-align:right;font-weight:700;color:' + (fatto ? 'var(--grn)' : 'var(--or)') + ';' },
               fatto ? '✓ ' + (rep ? 'portato' : 'dato') : nfIT(v.resta)),
-            el('span', { class:'sub', style:'font-size:11px;' }, v.riga.um || ''));
+            el('span', { class:'sub', style:'font-size:11px;' }, v.riga.um || ''),
+            el('span', { class:'sub', style:'font-size:11px;' }, v.riga.tipo || '—'), el('span'));
           daDare.slice().sort(ord).forEach(v => lista.append(riga(v, false)));
           if (!daDare.length) lista.append(el('div', { class:'sub', style:'font-size:11px;padding:6px 0;color:var(--grn);' },
             '✓ Tutti i materiali sono ' + (rep ? 'stati portati in reparto.' : 'stati consegnati al terzista.')));
@@ -12107,14 +12118,45 @@ function sezioneCicloProduttivo(o, art, poi, opts) {
         };
         disegnaMat();
         dett.append(lista);
+        // Sblocca: il pannello prende il posto della tabella; Blocca o Salva la ridisegnano.
+        sbloccaMat = () => {
+          const p = opts.pannelloMateriali(f, pezziFase, () => {
+            lista.replaceChildren(); disegnaMat(); tog.disabled = false; if (btnModMat) btnModMat.style.display = '';
+          });
+          if (!p) return;
+          dett.style.display = ''; tog.textContent = etich(); tog.disabled = true;
+          if (btnModMat) btnModMat.style.display = 'none';
+          lista.replaceChildren(p.nodo);
+        };
       }
       if (nRich) {
         dett.append(el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;margin:10px 0 2px;' },
           'Richieste annullate'));
         annullate.forEach(x => dett.append(rigaRichiestaTerzista(x, poi, false, o.id)));
       }
+      if (!sbloccaMat && btnModMat) {
+        // Solo richieste annullate, nessun materiale: il pannello si apre in cima al dettaglio.
+        const posto = el('div');
+        dett.prepend(posto);
+        sbloccaMat = () => {
+          const p = opts.pannelloMateriali(f, pezziFase, () => { posto.replaceChildren(); btnModMat.style.display = ''; });
+          if (!p) return;
+          dett.style.display = ''; tog.textContent = etich(); btnModMat.style.display = 'none';
+          posto.replaceChildren(p.nodo);
+        };
+      }
       card.append(tog, ...(btnModMat ? [btnModMat] : []), dett);
-    } else if (btnModMat) card.append(btnModMat);
+    } else if (btnModMat) {
+      // Nessun materiale ancora in questa fase: il pannello si apre sotto il bottone.
+      const posto = el('div', { style:'margin-top:8px;' });
+      sbloccaMat = () => {
+        const p = opts.pannelloMateriali(f, pezziFase, () => { posto.replaceChildren(); btnModMat.style.display = ''; });
+        if (!p) return;
+        btnModMat.style.display = 'none';
+        posto.replaceChildren(p.nodo);
+      };
+      card.append(btnModMat, posto);
+    }
     box.append(card);
   });
   if (opts.piede) box.append(opts.piede);
@@ -13818,11 +13860,7 @@ function renderRiunioni(root) {
     }
     // Una riunione: le sue azioni nell'ordine del verbale, poi quelle ANCORA
     // APERTE delle riunioni precedenti — sono il primo giro di tavolo.
-    corpo.append(el('div', { style:'margin-bottom:14px;padding:12px 14px;background:var(--sur);border:1px solid var(--brd);border-radius:6px;' },
-      el('div', { style:'display:flex;gap:10px;align-items:center;flex-wrap:wrap;' },
-        el('b', { style:'font-size:14px;' }, riuNomeRiunione(rSel)),
-        el('button', { class:'btnsm', onclick: () => openRiunioneModal(rSel, root) }, '✎ Modifica')),
-      rSel.note ? el('div', { class:'sub', style:'white-space:pre-line;margin-top:6px;' }, rSel.note) : null));
+    corpo.append(riquadroRiunione(rSel, root));
     const sue = filtra(tutte.filter(a => a.riunione_id === rSel.id))
       .sort((x, y) => (x.ordine || 0) - (y.ordine || 0) || x.id - y.id);
     corpo.append(riuTabella(sue, { root, oggi, io, raggruppa:true,
@@ -14054,12 +14092,71 @@ function openRiuAzioneModal(a, root, riunioneId) {
   if (isNew) setTimeout(() => inPunto.focus(), 0);
 }
 
+// IL RIQUADRO DELLA RIUNIONE (3 dic, principio di Nico "non cambiare layout nelle modifiche";
+// prima «✎ Modifica» apriva questa stessa finestra). «✎ Modifica» trasforma il riquadro:
+// data, titolo e note diventano caselle dove sono, con 💾 Salva, ✕ Annulla e 🗑 Elimina.
+// La finestra `openRiunioneModal` resta solo per la riunione NUOVA.
+function riquadroRiunione(r, root) {
+  const box = el('div', { style:'margin-bottom:14px;padding:12px 14px;background:var(--sur);border:1px solid var(--brd);border-radius:6px;' });
+  const lettura = () => {
+    box.replaceChildren(
+      el('div', { style:'display:flex;gap:10px;align-items:center;flex-wrap:wrap;' },
+        el('b', { style:'font-size:14px;' }, riuNomeRiunione(r)),
+        el('button', { class:'btnsm', title:'Modifica data, titolo e note qui', onclick: modifica }, '✎ Modifica')),
+      r.note ? el('div', { class:'sub', style:'white-space:pre-line;margin-top:6px;' }, r.note) : null);
+  };
+  const modifica = () => {
+    const inData = el('input', { type:'date', value: r.data || '', style:'font-size:13px;' });
+    const inTitolo = el('input', { type:'text', value: r.titolo || '', placeholder:'Titolo (facoltativo), es. Riunione responsabili', style:'font-size:13px;font-weight:700;min-width:280px;flex:1;' });
+    const inNote = el('textarea', { rows:'3', placeholder:'Presenti, note generali (facoltativo)', style:'width:100%;box-sizing:border-box;margin-top:6px;font-size:12px;' });
+    inNote.value = r.note || '';
+    const cambiata = () => inData.value !== (r.data || '') || inTitolo.value.trim() !== (r.titolo || '') || inNote.value.trim() !== (r.note || '');
+    const salva = el('button', { class:'btnp', style:'padding:2px 10px;' }, '💾 Salva');
+    salva.onclick = async () => {
+      if (!inData.value) { inData.focus(); return toast('La data è obbligatoria', 'err'); }
+      if (!cambiata()) return lettura();
+      salva.disabled = true; salva.textContent = 'Salvataggio…';
+      const { data, error } = await eseguiConRetry(() => sb.from('riunioni').update({ data: inData.value,
+        titolo: inTitolo.value.trim() || null, note: inNote.value.trim() || null }).eq('id', r.id).select().single(),
+        { label: 'salvataggio riunione' });
+      if (error || !data) {
+        salva.disabled = false; salva.textContent = '💾 Salva';
+        return toast(error ? error.message : 'Il database non ha accettato la modifica (permessi?).', 'err');
+      }
+      state.riunioni = (state.riunioni || []).map(x => x.id === r.id ? data : x);
+      state.riunioni.sort((x, y) => String(y.data).localeCompare(String(x.data)) || y.id - x.id);
+      toast('Riunione aggiornata');
+      renderRiunioni(root);
+    };
+    const annulla = el('button', { class:'btng', style:'padding:2px 10px;', onclick: () => {
+      if (cambiata() && !confirm('Hai modifiche alla riunione non salvate.\n\nTornare indietro e perderle?')) return;
+      lettura(); } }, '✕ Annulla');
+    const sue = (state.riuAzioni || []).filter(a => a.riunione_id === r.id).length;
+    const elimina = el('button', { class:'btnd', style:'padding:2px 10px;', onclick: async () => {
+      if (sue) return toast('La riunione ha ' + sue + (sue === 1 ? ' azione' : ' azioni')
+        + ': prima vanno eliminate o spostate in un’altra riunione.', 'err');
+      if (!confirm('Eliminare ' + riuNomeRiunione(r) + '?')) return;
+      const { error } = await eseguiConRetry(() => sb.from('riunioni').delete().eq('id', r.id), { label: 'elimina riunione' });
+      if (error) return toast(error.message, 'err');
+      state.riunioni = (state.riunioni || []).filter(x => x.id !== r.id);
+      riuVista = 'dafare';
+      toast('Riunione eliminata'); renderRiunioni(root);
+    } }, '🗑 Elimina');
+    [inData, inTitolo].forEach(i => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); salva.click(); } }));
+    box.replaceChildren(
+      el('div', { style:'display:flex;gap:10px;align-items:center;flex-wrap:wrap;' }, inData, inTitolo, salva, annulla, elimina),
+      inNote);
+    inTitolo.focus();
+  };
+  lettura();
+  return box;
+}
 function openRiunioneModal(r, root) {
-  const isNew = !r;
-  r = r || { data: toLocalISO(new Date()), titolo:'', note:'' };
+  // Solo la riunione NUOVA (3 dic): una esistente si modifica nel suo riquadro (`riquadroRiunione`).
+  r = { data: toLocalISO(new Date()), titolo:'', note:'' };
   const modal = el('div', { class:'modal' });
   modal.append(el('div', { class:'mhd' },
-    el('h2', {}, isNew ? 'Nuova riunione' : 'Modifica riunione'),
+    el('h2', {}, 'Nuova riunione'),
     el('button', { class:'mclose', onclick:closeModal }, '✕')));
   const inData = el('input', { type:'date', value:r.data || '' });
   const inTitolo = el('input', { type:'text', value:r.titolo || '', placeholder:'facoltativo, es. Riunione responsabili' });
@@ -14069,43 +14166,26 @@ function openRiunioneModal(r, root) {
     el('div', { class:'field' }, el('label', {}, 'Data *'), inData),
     el('div', { class:'field' }, el('label', {}, 'Titolo'), inTitolo),
     el('div', { class:'field' }, el('label', {}, 'Note'), inNote),
-    isNew && aperte ? el('div', { class:'sub', style:'font-size:11px;' },
+    aperte ? el('div', { class:'sub', style:'font-size:11px;' },
       'Le ' + aperte + ' azioni ancora aperte non vanno ricopiate: compaiono da sole sotto la nuova riunione, '
       + 'in “Ancora aperte dalle riunioni precedenti”.') : null));
   const foot = el('div', { class:'mfoot' });
-  if (!isNew) {
-    const sue = (state.riuAzioni || []).filter(a => a.riunione_id === r.id).length;
-    foot.append(el('button', { class:'btnd', onclick: async () => {
-      if (sue) return toast('La riunione ha ' + sue + (sue === 1 ? ' azione' : ' azioni')
-        + ': prima vanno eliminate o spostate in un\'altra riunione.', 'err');
-      if (!confirm('Eliminare ' + riuNomeRiunione(r) + '?')) return;
-      const { error } = await eseguiConRetry(() => sb.from('riunioni').delete().eq('id', r.id),
-        { label: 'elimina riunione' });
-      if (error) return toast(error.message, 'err');
-      state.riunioni = (state.riunioni || []).filter(x => x.id !== r.id);
-      riuVista = 'dafare';
-      toast('Riunione eliminata'); closeModal(); renderRiunioni(root);
-    } }, '🗑 Elimina'));
-  }
   foot.append(el('button', { class:'btng', onclick:closeModal }, 'Chiudi'));
   const btnSave = el('button', { class:'btnp' }, 'Salva');
   btnSave.onclick = async () => {
     if (!inData.value) return toast('La data è obbligatoria', 'err');
     const payload = { data: inData.value, titolo: inTitolo.value.trim() || null, note: inNote.value.trim() || null };
     btnSave.disabled = true; btnSave.textContent = 'Salvataggio…';
-    const { data, error } = await eseguiConRetry(
-      () => isNew ? sb.from('riunioni').insert(payload).select().single()
-                  : sb.from('riunioni').update(payload).eq('id', r.id).select().single(),
+    const { data, error } = await eseguiConRetry(() => sb.from('riunioni').insert(payload).select().single(),
       { label: 'salvataggio riunione' });
     if (error || !data) {
       btnSave.disabled = false; btnSave.textContent = 'Salva';
-      return toast(error ? error.message : 'Il database non ha accettato la modifica (permessi?).', 'err');
+      return toast(error ? error.message : 'Il database non ha accettato la riunione (permessi?).', 'err');
     }
-    state.riunioni = isNew ? [data, ...(state.riunioni || [])]
-      : (state.riunioni || []).map(x => x.id === r.id ? data : x);
+    state.riunioni = [data, ...(state.riunioni || [])];
     state.riunioni.sort((x, y) => String(y.data).localeCompare(String(x.data)) || y.id - x.id);
     riuVista = data.id;
-    toast(isNew ? 'Riunione creata' : 'Riunione aggiornata');
+    toast('Riunione creata');
     closeModal(); renderRiunioni(root);
   };
   foot.append(btnSave);
@@ -14293,51 +14373,6 @@ function apriRettificaMagazzino(codiceIniziale, poi) {
 function eRettificaManuale(m) {
   return !!m && m.tipo === 'rettifica' && m.documento_tipo === 'RETTIFICA';
 }
-function apriModificaRettifica(m, poi) {
-  const nf = (n) => Number(n || 0).toLocaleString('it-IT', { maximumFractionDigits: 3 });
-  const v = veloTerzista('✎ Modifica rettifica · ' + m.codice, 560);
-  const campo = (et, inp, w) => el('div', { class:'field', style: w ? 'flex:' + w + ';' : '' }, el('label', {}, et), inp);
-  const nota = String(m.note || '');
-  const motivo0 = nota.replace(/^Rettifica a mano( \([^)]*\))? · /, '').replace(/ · modificata .*$/, '');
-  const storia = (nota.match(/ · modificata .*$/) || [''])[0].replace(/^ · /, '');
-  const inQta = el('input', { type:'text', inputmode:'decimal', value: String(m.qta).replace('.', ',') });
-  const inData = el('input', { type:'date', value: String(m.data || '').slice(0, 10) });
-  const inMotivo = el('input', { type:'text', value: motivo0 });
-  const msg = el('span', { class:'sub', style:'font-size:12px;margin-right:auto;' });
-  v.corpo.append(
-    el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
-      (m.descrizione || '') + ' · ' + (m.presso_id ? dovePosto(m.presso_id) : 'in sede')
-      + '. Oggi vale ' + (m.qta > 0 ? '+' : '') + nf(m.qta) + ': il valore di prima resta scritto nella nota.'),
-    el('div', { class:'frow' }, campo('Quantità (−3 per togliere)', inQta, 2), campo('Data', inData, 1)),
-    campo('Motivo', inMotivo),
-    storia ? el('div', { class:'sub', style:'font-size:11px;margin-top:6px;color:var(--or);' }, storia) : '');
-  const ok = el('button', { class:'btnp' }, 'Salva modifica');
-  ok.onclick = async () => {
-    const q = Number(String(inQta.value).trim().replace(/\./g, '').replace(',', '.'));
-    const errore = !Number.isFinite(q) || q === 0 ? 'La quantità non può essere zero'
-      : (!inMotivo.value.trim() ? 'Scrivi il motivo' : '');
-    if (errore) { msg.textContent = errore; msg.style.color = 'var(--red)'; return; }
-    ok.disabled = true; ok.textContent = 'Salvataggio…';
-    try {
-      const { error } = await sb.rpc('mov_modifica_rettifica', { p_id: m.id, p_qta: Math.round(q * 1000) / 1000,
-        p_motivo: inMotivo.value.trim(), p_data: inData.value || null });
-      if (error) {
-        if (/could not find the function|PGRST202/i.test(error.message || '') || error.code === 'PGRST202')
-          throw new Error('la funzione mov_modifica_rettifica non c’è ancora a database (va eseguito lo SQL)');
-        throw new Error(error.message);
-      }
-      v.chiudi();
-      toast('Rettifica modificata: ' + m.codice + ' ' + (q > 0 ? '+' : '') + nf(q), 'ok');
-      await caricaMovimenti();
-      if (typeof poi === 'function') poi(m.codice);
-    } catch (e) {
-      ok.disabled = false; ok.textContent = 'Salva modifica';
-      toast('Rettifica non modificata: ' + (e.message || e), 'err', 9000);
-    }
-  };
-  v.piede.append(msg, el('button', { class:'btng', onclick: v.chiudi }, 'Annulla'), ok);
-  inQta.focus();
-}
 
 // I codici dell'anagrafica materiali (MAIUSCOLI), letti una volta: servono a
 // riconoscere i carichi entrati col codice del fornitore. null = non letti.
@@ -14515,8 +14550,8 @@ function renderMovimenti(root) {
         // ✎ solo sulle rettifiche fatte a mano, solo admin (17 nov).
         return (eAdminOra() && eRettificaManuale(m))
           ? el('span', { style:'display:inline-flex;gap:4px;align-items:center;white-space:nowrap;' }, b,
-              el('button', { type:'button', class:'btnsm', style:'padding:0 5px;', title:'Modifica questa rettifica',
-                onclick: (e) => { e.stopPropagation(); apriModificaRettifica(m, dopoRettifica); } }, '✎'))
+              el('button', { type:'button', class:'btnsm', style:'padding:0 5px;', title:'Modifica questa rettifica qui, nella riga',
+                onclick: (e) => { e.stopPropagation(); rettificaInRiga(m, e.currentTarget.closest('tr')); } }, '✎'))
           : b; } },
     { k:'codice', t:'Codice', ord: m => String(m.codice || ''),
       cella: m => el('a', { href:'#', class:'mono', style:'font-size:11px;color:var(--txt);white-space:nowrap;',
@@ -14571,6 +14606,55 @@ function renderMovimenti(root) {
         + 'text-overflow:ellipsis;white-space:nowrap;' + (m.note ? 'color:var(--or);' : ''),
         title: m.note || '' }, m.note || '') },
   ];
+
+  // ✎ LA RETTIFICA SI MODIFICA NELLA SUA RIGA (3 dic, principio di Nico "non cambiare layout
+  // nelle modifiche"; prima una finestrina a parte). Data, Qtà e Note (il motivo) diventano
+  // caselle dove sono; al posto del ✎ «✓ Salva» e «✕». Invio salva, Esc annulla. Scrive solo
+  // `mov_modifica_rettifica` (la traccia del valore di prima la mette il database nella nota).
+  const rettificaInRiga = (m, tr) => {
+    if (!tr || tr.dataset.modifica) return;
+    const tds = [...tr.children];
+    const td = (k) => tds[colonne.findIndex(c => c.k === k)];
+    const prima = new Map(['tipo', 'data', 'qta', 'note'].map(k => [k, [...td(k).childNodes]]));
+    tr.dataset.modifica = '1'; tr.style.cursor = 'default';
+    const nota = String(m.note || '');
+    const motivo0 = nota.replace(/^Rettifica a mano( \([^)]*\))? · /, '').replace(/ · modificata .*$/, '');
+    const storia = (nota.match(/ · modificata .*$/) || [''])[0].replace(/^ · /, '');
+    const box = 'font-size:11px;padding:2px 5px;box-sizing:border-box;';
+    const inData = el('input', { type:'date', value: String(m.data || '').slice(0, 10), style: box + 'width:128px;' });
+    const inQta = el('input', { type:'text', inputmode:'decimal', class:'mono', value: String(m.qta).replace('.', ','), style: box + 'width:80px;text-align:right;' });
+    const inMotivo = el('input', { type:'text', value: motivo0, placeholder:'Motivo (obbligatorio)', title: storia || '', style: box + 'width:220px;' });
+    const annulla = () => { prima.forEach((nodi, k) => td(k).replaceChildren(...nodi)); delete tr.dataset.modifica; tr.style.cursor = 'pointer'; };
+    const salva = async () => {
+      const q = Number(String(inQta.value).trim().replace(/\./g, '').replace(',', '.'));
+      const errore = !Number.isFinite(q) || q === 0 ? 'La quantità non può essere zero' : (!inMotivo.value.trim() ? 'Scrivi il motivo' : '');
+      if (errore) { toast(errore, 'err'); (errore.includes('motivo') ? inMotivo : inQta).focus(); return; }
+      ok.disabled = true;
+      try {
+        const { error } = await sb.rpc('mov_modifica_rettifica', { p_id: m.id, p_qta: Math.round(q * 1000) / 1000,
+          p_motivo: inMotivo.value.trim(), p_data: inData.value || null });
+        if (error) {
+          if (/could not find the function|PGRST202/i.test(error.message || '') || error.code === 'PGRST202')
+            throw new Error('la funzione mov_modifica_rettifica non c’è ancora a database (va eseguito lo SQL)');
+          throw new Error(error.message);
+        }
+        toast('Rettifica modificata: ' + m.codice + ' ' + (q > 0 ? '+' : '') + nf(q), 'ok');
+        await caricaMovimenti();
+        dopoRettifica(m.codice);
+      } catch (e) { ok.disabled = false; toast('Rettifica non modificata: ' + (e.message || e), 'err', 9000); }
+    };
+    const ok = el('button', { type:'button', class:'btnp', style:'padding:1px 8px;font-size:11px;', onclick: salva }, '✓ Salva');
+    const no = el('button', { type:'button', class:'btng', style:'padding:1px 6px;font-size:11px;', title:'Lascia com’era', onclick: annulla }, '✕');
+    [inData, inQta, inMotivo].forEach(i => i.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); salva(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); annulla(); }
+    }));
+    td('tipo').replaceChildren(el('span', { style:'display:inline-flex;gap:4px;align-items:center;white-space:nowrap;' }, ...prima.get('tipo').slice(0, 1).map(n => n.cloneNode ? (n.firstChild ? n.firstChild.cloneNode(true) : n.cloneNode(true)) : n), ok, no));
+    td('data').replaceChildren(inData);
+    td('qta').replaceChildren(inQta);
+    td('note').replaceChildren(inMotivo);
+    inQta.focus(); inQta.select();
+  };
 
   const opzioni = (vals, tutte) => [el('option', { value:'' }, tutte),
     ...[...new Set(vals.filter(Boolean))].sort().map(v => el('option', { value: v }, v))];
@@ -14715,7 +14799,7 @@ function renderMovimenti(root) {
       // Clic sulla riga = scheda del codice (19 nov, Nico: al posto del 📇). Codice
       // (filtra), ✎ della rettifica e ordine (apre la commessa) tengono il loro clic.
       const tr = el('tr', { style:'cursor:pointer;', title:'Clic: scheda del codice ' + m.codice,
-        onclick: () => apriSchedaCodice(m.codice) });
+        onclick: (e) => { if (e.currentTarget.dataset.modifica) return; apriSchedaCodice(m.codice); } });
       colonne.forEach(c => tr.append(el('td', { class: c.tr ? 'tr' : '' }, c.cella(m))));
       tb.append(tr);
     });
@@ -20164,9 +20248,10 @@ function openOperazioneModal(o, opts) {
       azioniFornitore,
       piede: btnAggiungiFase(),
       // ✎ MATERIALI DELLA FASE (24 nov): solo admin, prodotto con distinta o lista.
-      modificaMateriali: (canEdit && eAdminOra()) ? (f) => {
-        if (materialiInSospeso || modificato) return toast('Prima salva le modifiche della commessa, poi cambia i materiali', 'err');
-        apriModificaListaCommessa(o, art, null, renderMancanti, { fase: { id: f.id, reparto: eReparto(f.id) }, fornitori: fornIds });
+      pannelloMateriali: (canEdit && eAdminOra()) ? (f, pezziVista, blocca) => {
+        if (materialiInSospeso || modificato) { toast('Prima salva le modifiche della commessa, poi cambia i materiali', 'err'); return null; }
+        return pannelloMaterialiFase(o, art, { fase: { id: f.id, reparto: eReparto(f.id) }, fornitori: fornIds, pezziVista,
+          poi: renderMancanti, blocca });
       } : null,
     });
     const seq = ciclo ? sequenzaFasiCommessa(oV, art, fornIds) : [];
