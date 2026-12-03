@@ -3711,8 +3711,7 @@ function openClienteModal(c) {
   body.append(form);
   // La cartella dell'azienda (27 nov): un bottone, la apre in Esplora risorse.
   if (!isNew && cartellaDiAzienda(c)) body.append(el('div', { style:'margin-top:10px;' },
-    el('button', { type:'button', class:'btnsm', onclick: () => apriInEsplora(cartellaDiAzienda(c)) },
-      '📁 Apri la cartella ' + cartellaDiAzienda(c))));
+    bottoneCartellaAzienda(c, '📁 Apri la cartella ' + cartellaDiAzienda(c), 'btnsm')));
   modal.append(body);
 
   const foot = el('div', { class:'mfoot' });
@@ -3913,10 +3912,67 @@ function cellaPIva(v) {
 // COLONNA «CARTELLA» della lista Aziende (27 nov, Nico: "una colonna su ogni
 // riga di Aziende in fondo dove clicco e mi apre la cartella").
 function cellaCartellaAzienda(c) {
+  if (!cartellaDiAzienda(c)) return el('span', { class:'sub', title:'Senza P.IVA non c’è cartella' }, '—');
+  return bottoneCartellaAzienda(c, '📁', 'btnsm doc-btn-riga');
+}
+
+// CARTELLA MANCANTE: ICONA DIVERSA, IL CLIC LA CREA (3 dic, Nico: "crearla al
+// clic, ma mostrando un'icona diversa se mancante"). La crea il GESTIONALE
+// (File System Access, cartella principale della ⚙) col nome «RAGIONE SOCIALE
+// - P.IVA», poi la apre in Esplora risorse. Non lo script del PC: quello lo puo'
+// chiamare qualsiasi pagina web, e deve restare capace solo di APRIRE.
+// Quali cartelle ci sono si sa solo se su questo PC la principale e' scelta e
+// l'accesso e' gia' concesso (non lo si chiede per disegnare una lista): se no
+// tutte le icone sono normali e il clic su una mancante apre la principale.
+const cartelleAziende = { presenti: null, letteIl: 0, inCorso: null };
+function bottoneCartellaAzienda(c, testo, classe) {
   const piva = cartellaDiAzienda(c);
-  if (!piva) return el('span', { class:'sub', title:'Senza P.IVA non c’è cartella' }, '—');
-  return el('button', { type:'button', class:'btnsm doc-btn-riga', title:'Apri la cartella ' + piva + ' in Esplora risorse',
-    onclick: () => apriInEsplora(piva) }, '📁');
+  const b = el('button', { type:'button', class: classe + ' cartella-az', 'data-piva': piva });
+  b._testo = testo;
+  b.onclick = () => {
+    if (!b.classList.contains('cartella-manca')) return apriInEsplora(piva);
+    creaEApriCartellaAzienda(c, b);
+  };
+  disegnaBottoneCartella(b);
+  leggiCartellePresenti();
+  return b;
+}
+function disegnaBottoneCartella(b) {
+  const piva = b.dataset.piva, p = cartelleAziende.presenti;
+  const manca = !!(p && !p.has(piva));
+  b.classList.toggle('cartella-manca', manca);
+  const crea = b._testo.replace('📁 Apri', '＋ Crea');
+  b.textContent = manca ? (crea === b._testo ? '＋📁' : crea) : b._testo;
+  b.title = manca ? 'La cartella ' + piva + ' non c’è ancora: clic per crearla e aprirla'
+    : 'Apri la cartella ' + piva + ' in Esplora risorse';
+}
+async function leggiCartellePresenti(forza) {
+  if (cartelleAziende.inCorso) return cartelleAziende.inCorso;
+  if (!forza && Date.now() - cartelleAziende.letteIl < 60000) return;
+  cartelleAziende.letteIl = Date.now();
+  cartelleAziende.inCorso = (async () => {
+    try {
+      if (typeof cartelleSupportate !== 'function' || !cartelleSupportate()) return;
+      const h = await cartellaRadice();
+      if (!h || await cartellaPermesso(h, false) !== 'granted') return;
+      cartelleAziende.presenti = await cartellePivaPresenti(h);
+      document.querySelectorAll('.cartella-az').forEach(disegnaBottoneCartella);
+    } catch (_) { /* server non raggiungibile: icone normali */ }
+    finally { cartelleAziende.inCorso = null; }
+  })();
+  return cartelleAziende.inCorso;
+}
+async function creaEApriCartellaAzienda(c, b) {
+  const piva = cartellaDiAzienda(c);
+  const radice = await radicePerScrivere();
+  if (!radice) return;
+  let dir;
+  try { dir = await cartellaAzienda(radice, piva, c.nome, true); }
+  catch (e) { return toast('Cartella non creata: ' + (e.message || e), 'err', 9000); }
+  if (cartelleAziende.presenti) cartelleAziende.presenti.add(piva);
+  document.querySelectorAll('.cartella-az').forEach(disegnaBottoneCartella);
+  toast('Cartella pronta: ' + dir.name, 'ok');
+  apriInEsplora(piva);
 }
 
 // APRIRE LA CARTELLA IN ESPLORA RISORSE (27 nov, Nico: "non esiste proprio un

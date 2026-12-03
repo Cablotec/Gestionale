@@ -968,6 +968,7 @@ table.assv2-rie td.ore-tot{background:rgba(212,255,78,.06);font-weight:700;color
 
 /* Colonna «Cartella» della lista Aziende (27 nov) */
 .doc-btn-riga{padding:2px 8px;font-size:calc(14px + var(--fp));line-height:1.2;}
+.cartella-manca{border-style:dashed !important;color:var(--or) !important;opacity:.85;}
 .piva-avviso{color:var(--or);cursor:help;font-family:var(--ui, inherit);}
 
 /* Ciclo produttivo: titoli dei riquadri evidenziati (30 nov, Claudio). La fascia

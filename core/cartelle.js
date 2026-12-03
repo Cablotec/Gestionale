@@ -95,6 +95,16 @@ async function cartellaAzienda(radice, piva, nomeAzienda, crea) {
   return radice.getDirectoryHandle(cartellaNomeAzienda(nomeAzienda, p), { create: true });
 }
 
+// Le P.IVA che hanno gia' una cartella nella principale (Set, maiuscole).
+async function cartellePivaPresenti(radice) {
+  const s = new Set();
+  for await (const h of radice.values()) {
+    if (h.kind !== 'directory') continue;
+    if (/^[A-Za-z0-9]+$/.test(h.name) || /\s-\s*[A-Za-z0-9]+\s*$/.test(h.name)) s.add(_pivaDellaCartella(h.name));
+  }
+  return s;
+}
+
 // Scrive `file` in `dir` col nome `nome` SENZA sovrascrivere: se c'e' gia'
 // diventa "nome (2).ext", "nome (3).ext"... Restituisce il nome usato.
 async function cartellaSalvaFile(dir, file, nome) {
