@@ -9227,6 +9227,8 @@ async function apriDettaglioOf(of, poi, opts, v0) {
   const td = (x, dx, extra) => el('td', { class: dx ? 'mono' : '', style: (dx ? 'text-align:right;white-space:nowrap;' : '') + (extra || '') }, x == null || x === '' ? '—' : x);
   const tb = el('tbody');
   const celle = [];   // le td di ogni riga, per la modifica in linea
+  // Il numero della riga d'OF (null se manca o non e' un numero).
+  const nRiga = (r) => { const n = Number(r && r.riga); return r && r.riga != null && r.riga !== '' && !isNaN(n) ? n : null; };
   let nCol = 0;
   if (terz) {
     const cols = [th('Commessa'), th('Prodotto'), th('Pezzi', 1), th('Consegna'), th('€/pz', 1), th('Totale', 1)];
@@ -9246,7 +9248,16 @@ async function apriDettaglioOf(of, poi, opts, v0) {
     nCol = cols.length;
     tbl.append(el('thead', {}, el('tr', {}, ...cols)));
     const chiusoAMano = of.stato === 'chiuso' || of.stato === 'annullato';
-    righe.forEach((r, i) => {
+    // IN ORDINE DI NUMERO RIGA (3 dic, Nico): una riga aggiunta dopo (in Alnus o qui) sta
+    // nell'array in fondo ma va letta al suo posto. Si ordina solo la vista: `calc.righe[i]`
+    // e `celle[i]` restano sull'indice dell'array (il conto degli arrivi e la modifica in
+    // linea ci contano); le righe senza numero vanno in fondo, nell'ordine in cui sono.
+    const ordine = righe.map((r, i) => i).sort((a, b) => {
+      const na = nRiga(righe[a]), nb = nRiga(righe[b]);
+      return na == null && nb == null ? a - b : na == null ? 1 : nb == null ? -1 : (na - nb) || (a - b);
+    });
+    ordine.forEach((i) => {
+      const r = righe[i];
       const x = calc.righe[i] || { partenza: 0, arrivato: 0, aperto: 0, residuoAlnus: null };
       const ord = Number(r.qta) || 0;
       const aperto = chiusoAMano ? 0 : x.aperto;
@@ -9270,7 +9281,7 @@ async function apriDettaglioOf(of, poi, opts, v0) {
         td(r.prezzo != null ? cartaEuro(r.prezzo, 5) : '', 1),
         td(r.totale != null ? cartaEuro(r.totale) : '', 1),
         td(r.codice_fornitore, 0, 'font-size:11px;')].filter(Boolean);
-      celle.push(tds); tb.append(el('tr', { style: evasa ? 'opacity:.6;' : '' }, ...tds));
+      celle[i] = tds; tb.append(el('tr', { style: evasa ? 'opacity:.6;' : '' }, ...tds));
     });
   }
   tbl.append(tb);
@@ -9380,6 +9391,14 @@ async function apriDettaglioOf(of, poi, opts, v0) {
         inP.oninput = () => { const n = numeroDaTesto(inP.value); x.prezzo = n; inP.style.color = n != null && isNaN(n) ? 'var(--red)' : ''; segna(); };
         inD.onchange = () => { x.consegna = inD.value || null; cambia(); };
         tds[iQ].replaceChildren(inQ); tds[iC].replaceChildren(inD); tds[iP].replaceChildren(inP);
+        // NUMERO RIGA modificabile (3 dic, Nico). Riga nuova: 10 dopo la piu' alta.
+        const numIniz = nRiga(r) != null ? nRiga(r)
+          : nuova ? Math.max(0, ...xs.map(y => y.num).filter(n => n != null && !isNaN(n))) + 10 : null;
+        x.num = numIniz;
+        const inR = numCasella(numIniz == null ? '' : String(numIniz), 56);
+        inR.oninput = () => { const t = inR.value.trim(); const n = t === '' ? null : Number(t);
+          x.num = n; inR.style.color = n != null && !(Number.isInteger(n) && n > 0) ? 'var(--red)' : ''; cambia(); };
+        tds[0].replaceChildren(inR);
         if (nuova) {
           const nota = el('div', { class:'sub', style:'font-size:10.5px;margin-top:2px;' });
           const inCod = casella('', { class:'mono', placeholder:'codice', style:'font-size:12px;padding:3px 6px;box-sizing:border-box;width:150px;' });
@@ -9400,8 +9419,8 @@ async function apriDettaglioOf(of, poi, opts, v0) {
           tds[1].replaceChildren(inCod, nota); tds[2].replaceChildren(inDesc); tds[3].replaceChildren(inUm);
         }
         x.cambiata = () => x.nuova ? !!x.codice : x.via || x.qta !== (Number(r.qta) || 0) || (x.consegna || null) !== (consegnaRigaOf(of, r) || null)
-          || (x.prezzo == null ? null : x.prezzo) !== (r.prezzo == null ? null : Number(r.prezzo));
-        x.riga = () => Object.assign({}, nuova ? {} : r, { codice: x.codice, descrizione: x.descrizione || '', um: x.um || '', qta: x.qta,
+          || (x.prezzo == null ? null : x.prezzo) !== (r.prezzo == null ? null : Number(r.prezzo)) || x.num !== nRiga(r);
+        x.riga = () => Object.assign({}, nuova ? {} : r, { riga: x.num, codice: x.codice, descrizione: x.descrizione || '', um: x.um || '', qta: x.qta,
           consegna: x.consegna || null, prezzo: x.prezzo == null ? null : x.prezzo, totale: x.totale() },
           // Riga di Alnus con l'ordinato cambiato: il residuo di Alnus si sposta della stessa differenza.
           !nuova && r.qta_residua != null ? { qta_residua: Math.max(0, +(Number(r.qta_residua) + x.qta - (Number(r.qta) || 0)).toFixed(6)) } : {});
@@ -9429,10 +9448,17 @@ async function apriDettaglioOf(of, poi, opts, v0) {
         if (!s.length) return 'Senza righe l’ordine non resta: annullalo con «✕ Annulla ordine»';
         if (terz && s.some(x => !(x.pezzi > 0))) return 'Ogni commessa vuole i pezzi';
         if (!terz && s.some(x => !(x.qta > 0))) return 'Ogni riga vuole una quantità maggiore di zero';
+        if (!terz) {
+          const nonValida = s.find(x => x.num != null && !(Number.isInteger(x.num) && x.num > 0));
+          if (nonValida) return 'Numero riga non valido' + (nonValida.codice ? ' su ' + nonValida.codice : '') + ': un intero maggiore di zero';
+          const visti = new Set(), doppio = s.find(x => x.num != null && (visti.has(x.num) || !visti.add(x.num)));
+          if (doppio) return 'Il numero riga ' + doppio.num + ' è usato due volte';
+        }
         if (s.some(x => x.prezzo != null && (isNaN(x.prezzo) || x.prezzo < 0))) return 'C’è un prezzo che non è un numero';
         return null;
       },
       campi: () => { const r = scelte().map(x => x.riga());
+        if (!terz) r.sort((a, b) => (a.riga == null) - (b.riga == null) || (Number(a.riga) || 0) - (Number(b.riga) || 0));
         return { tipo: of.tipo, fornitore: of.fornitore_id, consegna: primaConsegnaRighe(r), note: inNote.value.trim() || null, righe: r }; },
     };
   };
