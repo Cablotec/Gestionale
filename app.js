@@ -12385,6 +12385,14 @@ function emailAzienda(a) {
 // I ruoli dei contatti (Nico, 9 nov: "partirei con amministrazione, acquisti e
 // logistica"). Si allunga aggiungendo qui.
 const RUOLI_CONTATTO = ['Amministrazione', 'Acquisti', 'Logistica'];
+// Per chiedere MATERIALE si scrive solo ad Acquisti e Logistica (3 dic, Nico:
+// "nel contatto rapido per richiedere materiale, far apparire solo ruolo
+// acquisti o logistica (non amministrazione)"). Senza ruolo: fuori anche loro.
+const RUOLI_CONTATTO_MATERIALE = ['Acquisti', 'Logistica'];
+function contattiPerMateriale(az) {
+  return ((az && Array.isArray(az.contatti)) ? az.contatti : [])
+    .filter(x => x && x.email && RUOLI_CONTATTO_MATERIALE.includes(x.ruolo));
+}
 
 function aziendaPerNome(nome) {
   const k = importOrdiniChiaveNome(nome);
@@ -12522,7 +12530,7 @@ async function contattaAzienda(dest, modo) {
   let email = az && az.email ? String(az.email).trim() : '';
   let sito = az && az.sito ? String(az.sito).trim() : '';
   if (modo === 'sito' && sito) return apriSito(sito);
-  const primoGruppo = contattiPerRuolo(((az && Array.isArray(az.contatti)) ? az.contatti : []).filter(x => x && x.email))[0];
+  const primoGruppo = contattiPerRuolo(contattiPerMateriale(az))[0];
   if (!email && primoGruppo) return apriMail(primoGruppo.contatti.map(x => x.email));
   if (!email && !sito) {
     if (state.profile?.ruolo !== 'admin') {
@@ -12849,7 +12857,7 @@ function apriMenuMateriale(ancora, info) {
     giaMostrate.add(chiaveDest(dest));
     const az = dest.aziendaId ? (state.aziende || []).find(a => a.id === dest.aziendaId) : aziendaPerNome(dest.nome);
     const sito = az && az.sito, email = az && az.email;
-    const perRuolo = ((az && Array.isArray(az.contatti)) ? az.contatti : []).filter(x => x && x.email);
+    const perRuolo = contattiPerMateriale(az);
     if (sito) voce('🌐 Apri il sito di ' + nome, () => contattaAzienda(dest, 'sito'), sub, prima);
     // UNA voce per ruolo, con TUTTI gli indirizzi di quel ruolo (Nico, 10 nov:
     // "piu' contatti in acquisti: che vengano presi tutti"). Nell'ordine dei
@@ -12861,7 +12869,7 @@ function apriMenuMateriale(ancora, info) {
       (sub ? sub + ' · ' : '') + g.contatti.map(x => x.email).join(', '), prima));
     if (email) voce('✉ Scrivi a ' + nome, () => contattaAzienda(dest, 'mail'), (sub ? sub + ' · ' : '') + email, prima);
     if (!sito && !email && !perRuolo.length) voce('✉ Contatta ' + nome, () => contattaAzienda(dest, 'mail'),
-      (sub ? sub + ' · ' : '') + 'manca email/sito: te lo chiedo', prima);
+      (sub ? sub + ' · ' : '') + 'nessun contatto Acquisti o Logistica: te lo chiedo', prima);
   };
 
   if (r.stato === 'attesa_cliente' && op && op.cliente_id) {
@@ -14516,10 +14524,9 @@ function renderMovimenti(root) {
     (eAdminOra() && Array.isArray(state.movimenti)) ? el('button', { class:'btnsm',
       title:'Aggiusta la giacenza di un codice: scrive un movimento di rettifica col motivo',
       onclick: () => apriRettificaMagazzino(movCerca && /^\S+$/.test(movCerca.trim()) ? movCerca.trim().toUpperCase() : '', dopoRettifica) },
-      '± Rettifica') : '',
-    (eAdminOra() && Array.isArray(state.movimenti)) ? el('button', { class:'btnp', style:'margin-left:auto;',
-      title:'Carica un DDT di un fornitore partendo dalle righe ancora aperte dei suoi OF',
-      onclick: () => apriDdtEntrataDaOrdini(() => renderMovimenti(root)) }, '＋ DDT in entrata') : ''));
+      '± Rettifica') : ''));
+  // Niente «＋ DDT in entrata» qui (3 dic, Nico: "togliere il pulsante DDT dalla
+  // scheda movimenti"): i DDT si fanno da Documenti, una porta sola.
 
   // CODICI NON RICONOSCIUTI NEI DDT (20 nov): in cima, finche' ce ne sono.
   // «DDT da confermare» e «Da preparare per terzisti e reparto» stanno in
@@ -15964,12 +15971,16 @@ function openArticoloModal(a, opts) {
   // Quello che si salva: solo righe con codice e quantita'; null se non c'e' niente.
   // Il reparto si salva come segnaposto `{ reparto: true }` nel suo posto
   // della sequenza, solo se c'e' almeno un fornitore (da solo non dice niente).
+  // ⚠ UN TERZISTA SENZA MATERIALI SI SALVA (3 dic, Nico: Simone aggiunto con una
+  // fase sul 30 010 0520 spariva al Salva). Prima si buttavano i blocchi senza
+  // righe: restava solo chi aveva un prezzo. Ora `{ fornitore, righe: [] }`;
+  // tutti i lettori girano su `righe` e reggono la lista vuota.
   function fasiEsterneDaSalvare() {
     const out = fasiEst.map(f => f.reparto ? { reparto: true } : (!f.fornitore ? null : { fornitore: f.fornitore,
       righe: f.righe.filter(r => String(r.codice || '').trim() && Number(r.qta) > 0)
         .map(r => ({ codice: String(r.codice).trim(), qta: Number(r.qta),
           ...(String(r.nota || '').trim() ? { nota: String(r.nota).trim() } : {}) })) }))
-      .filter(f => f && (f.reparto || f.righe.length));
+      .filter(f => f && (f.reparto || f.fornitore));
     return out.some(f => f.fornitore) ? out : null;
   }
 
