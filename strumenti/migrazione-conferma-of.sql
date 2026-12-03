@@ -36,3 +36,25 @@ select 'CONFERMA OF PRONTA · ordini: ' || count(*) || ' · colonne: '
   || (select count(*) from information_schema.columns where table_name = 'ordini_fornitore'
        and column_name in ('confermato_il', 'confermato_da', 'conferma_file')) as esito
   from ordini_fornitore;
+
+-- ── TOGLI CONFERMA (3 dic 2026, Nico: "fai il togli conferma, ma dall'interno
+-- dell'ordine quando lo apro"). Toglie solo il segno: il PDF resta nella cartella.
+create or replace function togli_conferma_ordine_fornitore(p_id uuid)
+returns ordini_fornitore
+language plpgsql security definer set search_path = public as $$
+declare
+  v_of ordini_fornitore;
+begin
+  if not exists (select 1 from profili where id = auth.uid() and ruolo = 'admin') then
+    raise exception 'Solo un amministratore può togliere la conferma d''ordine';
+  end if;
+  update ordini_fornitore
+     set confermato_il = null, confermato_da = null, conferma_file = null
+   where id = p_id
+  returning * into v_of;
+  if v_of.id is null then raise exception 'Ordine non trovato'; end if;
+  return v_of;
+end $$;
+
+revoke all on function togli_conferma_ordine_fornitore(uuid) from public, anon;
+grant execute on function togli_conferma_ordine_fornitore(uuid) to authenticated;

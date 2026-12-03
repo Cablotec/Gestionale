@@ -7653,6 +7653,34 @@ async function confermaOfDaPdf(of, file, poi) {
   toast(numeroOrdineFornitore(of) + ' confermato · ' + piva + '\\' + nome, 'ok');
   if (poi) poi();
 }
+// La conferma nella testata dell'ordine intero (3 dic, Nico: "fai il togli
+// conferma, ma dall'interno dell'ordine quando lo apro"). «✕ Togli conferma»
+// (admin) toglie solo il segno: il PDF resta nella cartella, si cancella a mano.
+function confermaOfInTestata(of, dopo) {
+  const az = (state.aziende || []).find(a => a.id === of.fornitore_id);
+  const piva = cartellaDiAzienda(az);
+  if (!of.confermato_il) return el('span', { class:'sub', style:'font-weight:400;font-size:12px;' },
+    'non ancora' + (eAdminOra() ? ' · trascina il PDF sulla riga dell’ordine nella lista' : ''));
+  const bt = (t, fn, tit) => el('button', { type:'button', class:'btnsm', style:'font-size:11px;padding:2px 8px;margin-left:6px;', title: tit, onclick: fn }, t);
+  return el('span', { style:'display:inline-flex;align-items:center;flex-wrap:wrap;gap:2px;' },
+    el('span', { style:'color:var(--grn);' }, '✓ ' + fmtQuando(of.confermato_il)),
+    el('span', { class:'sub', style:'font-weight:400;font-size:11px;margin-left:6px;' },
+      (of.confermato_da ? 'da ' + of.confermato_da : '') + (of.conferma_file ? (of.confermato_da ? ' · ' : '') + of.conferma_file : '')),
+    piva ? bt('📁', () => apriInEsplora(piva), 'Apri la cartella ' + piva + ' in Esplora risorse') : '',
+    eAdminOra() ? bt('✕ Togli conferma', async () => {
+      const scelta = await chiediConferma({ titolo: 'Togliere la conferma di ' + numeroOrdineFornitore(of) + '?',
+        testo: 'L’ordine torna «non confermato».' + (of.conferma_file ? '\nIl file «' + of.conferma_file + '» resta nella cartella '
+          + (piva || 'del fornitore') + ': se non serve, cancellalo da Esplora risorse.' : ''),
+        bottoni: [{ id:'togli', etichetta:'Togli la conferma', tipo:'pericolo' }, { id:'annulla', etichetta:'Annulla', tipo:'primario' }] });
+      if (scelta !== 'togli') return;
+      const { data, error } = await sb.rpc('togli_conferma_ordine_fornitore', { p_id: of.id });
+      if (error) return toast(/togli_conferma_ordine_fornitore/.test(error.message || '')
+        ? 'Manca lo SQL per togliere la conferma: niente cambiato' : error.message, 'err', 9000);
+      Object.assign(of, data || { confermato_il: null, confermato_da: null, conferma_file: null });
+      toast('Conferma tolta da ' + numeroOrdineFornitore(of), 'ok');
+      if (dopo) dopo();
+    }, 'Toglie il segno di conferma (il PDF resta nella cartella)') : '');
+}
 // La cella «Conferma» della lista: ✓ data (clic = cartella del fornitore) e zona
 // dove trascinare il PDF (anche sopra una conferma: una revisione del fornitore).
 function cellaConfermaOf(of, poi) {
@@ -9111,7 +9139,8 @@ async function apriDettaglioOf(of, poi, opts, v0) {
       scheda('Origine', daAlnus ? 'Alnus' + (correttoQui ? ', corretto qui il ' + fmtQuando(of.modificato_il) : '')
         + (of.sincronizzato_il ? ' · aggiornato il ' + fmtQuando(of.sincronizzato_il) : '')
         : /^(OF|OL)$/i.test(String(of.serie || '')) ? 'ricreato qui da Alnus' : 'gestionale'),
-      scheda('Totale', totVal)));
+      scheda('Totale', totVal),
+      ('confermato_il' in of) ? scheda('Conferma del fornitore', confermaOfInTestata(of, () => { if (poi) poi(); riapri(of, opts); })) : ''));
   const boxNote = el('div', { class: 'sub', style: 'font-size:12px;margin-bottom:10px;' }, of.note ? 'Note: ' + of.note : '');
   v.corpo.append(boxNote);
 
