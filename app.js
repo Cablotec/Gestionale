@@ -14546,13 +14546,7 @@ function renderMovimenti(root) {
             fm === 'apertura' ? 'apertura' : 'Alnus'),
           fm === 'alnus' ? el('span', { class:'mono', style:'font-size:11px;' }, String(m.documento_numero || '').split('/')[1] || '') : '');
         const e = MOV_TIPO_ETI[m.tipo] || { txt: m.tipo || '—', cls:'bgry' };
-        const b = el('span', { class:'badge ' + e.cls }, e.txt);
-        // ✎ solo sulle rettifiche fatte a mano, solo admin (17 nov).
-        return (eAdminOra() && eRettificaManuale(m))
-          ? el('span', { style:'display:inline-flex;gap:4px;align-items:center;white-space:nowrap;' }, b,
-              el('button', { type:'button', class:'btnsm', style:'padding:0 5px;', title:'Modifica questa rettifica qui, nella riga',
-                onclick: (e) => { e.stopPropagation(); rettificaInRiga(m, e.currentTarget.closest('tr')); } }, '✎'))
-          : b; } },
+        return el('span', { class:'badge ' + e.cls }, e.txt); } },
     { k:'codice', t:'Codice', ord: m => String(m.codice || ''),
       cella: m => el('a', { href:'#', class:'mono', style:'font-size:11px;color:var(--txt);white-space:nowrap;',
         title:'Mostra solo i movimenti di questo codice, col totale',
@@ -14605,17 +14599,24 @@ function renderMovimenti(root) {
       cella: m => el('span', { class:'sub', style:'display:block;font-size:11px;max-width:220px;overflow:hidden;'
         + 'text-overflow:ellipsis;white-space:nowrap;' + (m.note ? 'color:var(--or);' : ''),
         title: m.note || '' }, m.note || '') },
+    // ✎ IN FONDO ALLA RIGA (3 dic, Nico: "mettilo in fondo, così è coerente con gli altri"):
+    // solo sulle rettifiche fatte a mano, solo admin (17 nov). Sbloccata, qui «✓ Salva» e «✕».
+    { k:'azioni', t:'', ord: () => '',
+      cella: m => (eAdminOra() && eRettificaManuale(m))
+        ? el('button', { type:'button', class:'btnsm', style:'padding:0 6px;', title:'Modifica questa rettifica qui, nella riga',
+            onclick: (e) => { e.stopPropagation(); rettificaInRiga(m, e.currentTarget.closest('tr')); } }, '✎')
+        : '' },
   ];
 
   // ✎ LA RETTIFICA SI MODIFICA NELLA SUA RIGA (3 dic, principio di Nico "non cambiare layout
   // nelle modifiche"; prima una finestrina a parte). Data, Qtà e Note (il motivo) diventano
-  // caselle dove sono; al posto del ✎ «✓ Salva» e «✕». Invio salva, Esc annulla. Scrive solo
+  // caselle dove sono; al posto del ✎ (in fondo alla riga) «✓ Salva» e «✕». Invio salva, Esc annulla. Scrive solo
   // `mov_modifica_rettifica` (la traccia del valore di prima la mette il database nella nota).
   const rettificaInRiga = (m, tr) => {
     if (!tr || tr.dataset.modifica) return;
     const tds = [...tr.children];
     const td = (k) => tds[colonne.findIndex(c => c.k === k)];
-    const prima = new Map(['tipo', 'data', 'qta', 'note'].map(k => [k, [...td(k).childNodes]]));
+    const prima = new Map(['azioni', 'data', 'qta', 'note'].map(k => [k, [...td(k).childNodes]]));
     tr.dataset.modifica = '1'; tr.style.cursor = 'default';
     const nota = String(m.note || '');
     const motivo0 = nota.replace(/^Rettifica a mano( \([^)]*\))? · /, '').replace(/ · modificata .*$/, '');
@@ -14649,7 +14650,7 @@ function renderMovimenti(root) {
       if (e.key === 'Enter') { e.preventDefault(); salva(); }
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); annulla(); }
     }));
-    td('tipo').replaceChildren(el('span', { style:'display:inline-flex;gap:4px;align-items:center;white-space:nowrap;' }, ...prima.get('tipo').slice(0, 1).map(n => n.cloneNode ? (n.firstChild ? n.firstChild.cloneNode(true) : n.cloneNode(true)) : n), ok, no));
+    td('azioni').replaceChildren(el('span', { style:'display:inline-flex;gap:4px;align-items:center;white-space:nowrap;' }, ok, no));
     td('data').replaceChildren(inData);
     td('qta').replaceChildren(inQta);
     td('note').replaceChildren(inMotivo);
@@ -14784,7 +14785,7 @@ function renderMovimenti(root) {
       return d || String(a.documento_numero || '').localeCompare(String(b.documento_numero || ''))
         || String(a.documento_pos || '').localeCompare(String(b.documento_pos || ''), 'it', { numeric:true });
     });
-    const intestazione = (c) => el('th', { class: c.tr ? 'tr' : '', style:'cursor:pointer;user-select:none;',
+    const intestazione = (c) => c.k === 'azioni' ? el('th', {}) : el('th', { class: c.tr ? 'tr' : '', style:'cursor:pointer;user-select:none;',
       title:'Ordina per ' + c.t,
       onclick: () => {
         if (movSortKey === c.k) movSortDir = -movSortDir;
