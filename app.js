@@ -13105,6 +13105,19 @@ function apriMenuMateriale(ancora, info) {
       (sub ? sub + ' · ' : '') + 'nessun contatto Acquisti o Logistica: te lo chiedo', prima);
   };
 
+  // ↗ L'OF DEL MANCANTE, IN CIMA (3 dic, Nico: "cliccando sullo stato, se e'
+  // presente OF mi apre finestra con il relativo"). Lo stesso dettaglio della
+  // lista Ordini fornitore. Se nel gestionale non c'e' (non ancora importato da
+  // Alnus) lo si dice, e resta «Copia OF» in fondo. Il «genera OF» per i da
+  // ordinare e' rimandato (Nico, 3 dic: "ci pensiamo poi").
+  if (r.of) voce('↗ Apri ' + r.of, async () => {
+    if (state.ordiniFornitore == null && typeof caricaOrdiniFornitore === 'function') await caricaOrdiniFornitore();
+    const k = String(r.of).trim().toUpperCase();
+    const of = (state.ordiniFornitore || []).find(o => o.stato !== 'annullato' && numeroOrdineFornitore(o).toUpperCase() === k);
+    if (!of) return toast('L’ordine ' + r.of + ' non è nel gestionale: importa gli OF aperti di Alnus.', 'err', 8000);
+    apriDettaglioOf(of, () => {});
+  }, r.fornitore ? 'fornitore ' + r.fornitore : 'l’ordine intero: righe, arrivi, commesse');
+
   if (r.stato === 'attesa_cliente' && op && op.cliente_id) {
     contatti({ aziendaId: op.cliente_id }, 'il cliente ' + nomeAziendaDi(op.cliente_id), 'materiale in conto lavoro');
   } else if (r.stato !== 'segnaposto') {
@@ -13150,7 +13163,7 @@ function apriMenuMateriale(ancora, info) {
   }
   voce('📇 Scheda del codice', () => apriSchedaCodice(codice), 'fornitore abituale, codici dei fornitori, ultimi movimenti');
   voce('⧉ Copia codice', () => copiaTesto(codice, 'Codice'));
-  if (r.of) voce('⧉ Copia OF ' + r.of, () => copiaTesto(r.of, 'OF'));
+  if (r.of) voce('⧉ Copia ' + r.of, () => copiaTesto(r.of, 'OF'));
 
   document.body.append(menu);
   const rc = ancora.getBoundingClientRect();
