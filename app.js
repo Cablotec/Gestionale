@@ -13052,6 +13052,16 @@ async function apriSchedaCodice(codice) {
 
 // Il menu vero e proprio, sotto la cella cliccata.
 //   info = { codice, stato (da materialeStatoRiga), op (la commessa) }
+// L'OF dal suo numero come lo scrivono i mancanti («OF 840/2026»): l'ordine intero, o
+// un toast se nel gestionale non c'e' (non ancora importato da Alnus). 3 dic, Nico.
+async function apriOfDaNumero(numero) {
+  if (state.ordiniFornitore == null && typeof caricaOrdiniFornitore === 'function') await caricaOrdiniFornitore();
+  const k = String(numero || '').trim().toUpperCase();
+  const of = (state.ordiniFornitore || []).find(o => o.stato !== 'annullato' && numeroOrdineFornitore(o).toUpperCase() === k);
+  if (!of) return toast('L’ordine ' + numero + ' non è nel gestionale: importa gli OF aperti di Alnus.', 'err', 8000);
+  apriDettaglioOf(of, () => {});
+}
+
 function apriMenuMateriale(ancora, info) {
   document.querySelectorAll('.menu-mat').forEach(m => m.remove());
   const { codice, stato: r, op } = info;
@@ -13110,13 +13120,7 @@ function apriMenuMateriale(ancora, info) {
   // lista Ordini fornitore. Se nel gestionale non c'e' (non ancora importato da
   // Alnus) lo si dice, e resta «Copia OF» in fondo. Il «genera OF» per i da
   // ordinare e' rimandato (Nico, 3 dic: "ci pensiamo poi").
-  if (r.of) voce('↗ Apri ' + r.of, async () => {
-    if (state.ordiniFornitore == null && typeof caricaOrdiniFornitore === 'function') await caricaOrdiniFornitore();
-    const k = String(r.of).trim().toUpperCase();
-    const of = (state.ordiniFornitore || []).find(o => o.stato !== 'annullato' && numeroOrdineFornitore(o).toUpperCase() === k);
-    if (!of) return toast('L’ordine ' + r.of + ' non è nel gestionale: importa gli OF aperti di Alnus.', 'err', 8000);
-    apriDettaglioOf(of, () => {});
-  }, r.fornitore ? 'fornitore ' + r.fornitore : 'l’ordine intero: righe, arrivi, commesse');
+  if (r.of) voce('↗ Apri ' + r.of, () => apriOfDaNumero(r.of), r.fornitore ? 'fornitore ' + r.fornitore : 'l’ordine intero: righe, arrivi, commesse');
 
   if (r.stato === 'attesa_cliente' && op && op.cliente_id) {
     contatti({ aziendaId: op.cliente_id }, 'il cliente ' + nomeAziendaDi(op.cliente_id), 'materiale in conto lavoro');
@@ -13324,6 +13328,11 @@ function matColonne(nf, oggi, opDelGest, usiDi, apriChiudi) {
         // Clic = lo stesso menu della commessa (9 nov): scrivere a chi lo
         // manda, fornitore abituale, copia codice/OF.
         // Dal 25 nov il menu sta nella colonna ✉ in fondo (Nico), non sul badge.
+        // Con un OF il badge apre l'ordine intero (3 dic, Nico).
+        const c = primaCons(m);
+        if (c && c.ordine) return el('span', { class:'badge ' + eti.cls, style:'cursor:pointer;',
+          title: eti.tip + ' · clic: apri l’ordine ' + c.ordine,
+          onclick: (e) => { e.stopPropagation(); apriOfDaNumero(c.ordine); } }, eti.txt + ' ↗');
         return el('span', { class:'badge ' + eti.cls, title: eti.tip }, eti.txt);
       } },
     // Il codice apre il dettaglio delle commesse che lo usano, quando ce n'e'.
@@ -21422,6 +21431,13 @@ function openOperazioneModal(o, opts) {
         cella.textContent = r.testo;
         cella.style.color = r.colore;
         cella.title = r.titolo || '';
+        // CLIC SULLO STATO = L'OF (3 dic, Nico): con un ordine si apre l'ordine intero.
+        if (r.of) {
+          cella.style.cursor = 'pointer';
+          cella.style.textDecoration = 'underline dotted';
+          cella.title = 'Apri l’ordine ' + r.of + (r.titolo ? ' · ' + r.titolo : '');
+          cella.onclick = (e) => { e.stopPropagation(); apriOfDaNumero(r.of); };
+        }
         // MANCANTI IN ARANCIO (25 nov, Nico): come i «da dare / da portare» delle
         // fasi: riga su fondo arancio, codice e stato in grassetto arancio.
         if (r.manca > 0) {
