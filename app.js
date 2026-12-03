@@ -3845,6 +3845,25 @@ function cartellaDiAzienda(c) { return String((c && c.p_iva) || '').replace(/[^A
 // si prepara il PC per aprire le cartelle.
 function apriImpostazioniPersonali() {
   const modal = el('div', { class:'modal', style:'max-width:620px;' });
+  // La cartella principale (3 dic): per ora la usa solo la conferma d'ordine sugli OF.
+  const statoRadice = el('div', { style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;' });
+  const disegnaStatoRadice = async () => {
+    if (typeof cartelleSupportate !== 'function' || !cartelleSupportate()) {
+      statoRadice.replaceChildren(el('span', { style:'color:var(--or);' }, 'Questo browser non può scrivere nelle cartelle: usa Chrome, Edge o Brave.'));
+      return;
+    }
+    const h = await cartellaRadice();
+    const perm = h ? await cartellaPermesso(h, false) : null;
+    statoRadice.replaceChildren(
+      h ? el('span', {}, '📁 ', el('b', {}, h.name), perm === 'granted' ? el('span', { style:'color:var(--grn);' }, ' · accesso concesso')
+          : el('span', { style:'color:var(--or);' }, ' · il browser lo richiederà al primo uso'))
+        : el('span', { style:'color:var(--or);' }, 'Non ancora scelta su questo PC.'),
+      el('button', { type:'button', class:'btnsm', onclick: async () => {
+        try { await cartellaRadiceScegli(); toast('Cartella principale salvata su questo PC', 'ok'); }
+        catch (e) { if (e && e.name !== 'AbortError') toast('Non salvata: ' + (e.message || e), 'err'); }
+        disegnaStatoRadice();
+      } }, h ? 'Cambia…' : 'Scegli la cartella principale…'));
+  };
   modal.append(el('div', { class:'mhd' },
     el('h2', {}, 'Impostazioni personali' + (state.profile ? ' — ' + (state.profile.nome || state.profile.email || '') : '')),
     el('button', { class:'mclose', onclick:closeModal }, '✕')));
@@ -3855,8 +3874,13 @@ function apriImpostazioniPersonali() {
     nota('La 📁 della lista Aziende apre in Esplora risorse la cartella del server che si chiama come la P.IVA dell’azienda. '
       + 'Se non esiste ancora si apre la cartella principale: creala lì, col nome della P.IVA (es. IT01234567890).'),
     nota('Su ogni PC va preparato una volta: installa.cmd nella cartella apri-cartella (chiede l’amministratore), '
-      + 'poi chiudi e riapri il browser. Al primo clic il browser chiede se aprire Cablotec: «Consenti sempre».')));
+      + 'poi chiudi e riapri il browser. Al primo clic il browser chiede se aprire Cablotec: «Consenti sempre».'),
+    titolo('── Cartella principale per salvare i file ──'),
+    nota('Serve al gestionale per SCRIVERE nella cartella dell’azienda (es. la conferma d’ordine trascinata su un OF). '
+      + 'Si sceglie una volta su questo PC: Z:\\GESTIONALE (\\\\SRV02\\Dati\\GESTIONALE). Solo Chrome, Edge o Brave.'),
+    statoRadice));
   modal.append(el('div', { class:'mfoot' }, el('button', { class:'btng', onclick:closeModal }, 'Chiudi')));
+  disegnaStatoRadice();
   openModal(modal);
 }
 
@@ -7573,6 +7597,101 @@ async function apriOfMassivi(poi) {
 
 // La scheda: tutti gli OF, d'acquisto e ai terzisti.
 let ofFiltroTipo = 'tutti', ofFiltroStato = 'emesso', ofCerca = '';
+// ── CONFERMA D'ORDINE DEL FORNITORE (3 dic, Nico: "voglio trascinare pdf
+// conferma d'ordine su OF, colonna dove viene segnalato se l'OF e' stato
+// confermato"; il PDF "nella cartella di rete collegata"). Il PDF trascinato
+// sulla colonna «Conferma» va nella cartella del fornitore (quella che si chiama
+// come la sua P.IVA dentro la principale, `core/cartelle.js`), col nome
+// «Conferma OF 840-2026.pdf» (mai sovrascritto); poi `conferma_ordine_fornitore`
+// segna l'ordine confermato (data, chi, nome del file). Il file non passa da
+// Supabase. SQL: strumenti/migrazione-conferma-of.sql.
+// ⚠ Il permesso sulla cartella il browser lo chiede SOLO dopo un clic: il
+// rilascio del file non conta, quindi se serve si chiede con un bottone.
+const confermaOfAttiva = () => (state.ordiniFornitore || []).some(o => o && ('confermato_il' in o));
+async function radicePerScrivere() {
+  if (typeof cartelleSupportate !== 'function' || !cartelleSupportate()) {
+    toast('Questo browser non può scrivere nelle cartelle di rete: usa Chrome, Edge o Brave.', 'err', 9000);
+    return null;
+  }
+  let h = await cartellaRadice();
+  if (h && await cartellaPermesso(h, false) === 'granted') return h;
+  const scelta = await chiediConferma({ titolo: h ? 'Accesso alla cartella principale' : 'Cartella principale non scelta',
+    testo: h ? 'Il browser deve chiederti di nuovo il permesso di scrivere in «' + h.name + '».'
+      : 'Su questo PC non è ancora scelta la cartella principale dove stanno le cartelle delle aziende '
+        + '(Z:\\GESTIONALE). Sceglila ora: si ricorda per le prossime volte.',
+    bottoni: [{ id:'ok', etichetta: h ? 'Consenti l’accesso' : 'Scegli la cartella…', tipo:'primario' }, { id:'annulla', etichetta:'Annulla' }] });
+  if (scelta !== 'ok') return null;
+  try {
+    if (!h) h = await cartellaRadiceScegli();
+    if (await cartellaPermesso(h, true) !== 'granted') { toast('Senza permesso non posso salvare il PDF', 'err'); return null; }
+    return h;
+  } catch (e) {
+    if (e && e.name !== 'AbortError') toast('Cartella non scelta: ' + (e.message || e), 'err');
+    return null;
+  }
+}
+async function confermaOfDaPdf(of, file, poi) {
+  if (!eAdminOra()) return toast('Solo un amministratore segna la conferma d’ordine', 'err');
+  if (!file) return;
+  if (!/\.pdf$/i.test(file.name || '') && file.type !== 'application/pdf') return toast('Trascina un PDF', 'err');
+  if (!confermaOfAttiva()) return toast('Manca lo SQL migrazione-conferma-of.sql: niente salvato', 'err', 9000);
+  const az = (state.aziende || []).find(a => a.id === of.fornitore_id);
+  const piva = cartellaDiAzienda(az);
+  if (!piva) return toast((az ? az.nome : 'Il fornitore') + ' non ha la P.IVA: senza, non c’è la sua cartella. Completa la scheda in Aziende.', 'err', 9000);
+  const radice = await radicePerScrivere();
+  if (!radice) return;
+  let nome;
+  try {
+    const dir = await cartellaSotto(radice, piva, true);
+    nome = await cartellaSalvaFile(dir, file, 'Conferma ' + numeroOrdineFornitore(of).replace('/', '-') + '.pdf');
+  } catch (e) {
+    return toast('PDF non salvato nella cartella ' + piva + ': ' + (e.message || e), 'err', 9000);
+  }
+  const { data, error } = await sb.rpc('conferma_ordine_fornitore', { p_id: of.id, p_file: nome });
+  if (error) return toast('PDF salvato in ' + piva + '\\' + nome + ', ma l’ordine non è segnato: ' + error.message, 'err', 12000);
+  if (data) Object.assign(of, data);
+  toast(numeroOrdineFornitore(of) + ' confermato · ' + piva + '\\' + nome, 'ok');
+  if (poi) poi();
+}
+// La cella «Conferma» della lista: ✓ data (clic = cartella del fornitore) e zona
+// dove trascinare il PDF (anche sopra una conferma: una revisione del fornitore).
+function cellaConfermaOf(of, poi) {
+  const td = el('td', { style:'white-space:nowrap;font-size:11px;' });
+  const az = (state.aziende || []).find(a => a.id === of.fornitore_id);
+  const piva = cartellaDiAzienda(az);
+  if (of.confermato_il) {
+    td.append(el('button', { type:'button', class:'btnsm', style:'color:var(--grn);border-color:var(--grn);',
+      title: 'Confermato il ' + fmtQuando(of.confermato_il) + (of.confermato_da ? ' da ' + of.confermato_da : '')
+        + (of.conferma_file ? '\n' + piva + '\\' + of.conferma_file : '') + (piva ? '\nClic: apri la cartella del fornitore' : '')
+        + (eAdminOra() ? '\nTrascina qui un altro PDF per una nuova conferma' : ''),
+      onclick: () => { if (piva) apriInEsplora(piva); } }, '✓ ' + fmtIT(String(of.confermato_il).slice(0, 10))));
+  } else if (eAdminOra() && statoVisibileOf(of) === 'emesso') {
+    td.append(el('span', { class:'sub', style:'border:1px dashed var(--brd);border-radius:4px;padding:2px 8px;',
+      title:'Trascina qui il PDF della conferma d’ordine del fornitore: va nella sua cartella di rete' }, '⇣ PDF'));
+  } else td.append(el('span', { class:'sub' }, '—'));
+  // Si trascina su TUTTA la riga dell'ordine (mancare la cella di poco farebbe
+  // aprire il PDF al browser al posto del gestionale). La riga nasce subito
+  // dopo questa cella: ci si aggancia appena esiste.
+  if (eAdminOra()) queueMicrotask(() => {
+    const tr = td.parentElement;
+    if (!tr) return;
+    const conFile = (e) => [...((e.dataTransfer && e.dataTransfer.types) || [])].includes('Files');
+    tr.addEventListener('dragover', (e) => {
+      if (!conFile(e)) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
+      tr.style.outline = '2px dashed var(--or)'; tr.style.outlineOffset = '-2px';
+    });
+    tr.addEventListener('dragleave', (e) => { if (!tr.contains(e.relatedTarget)) tr.style.outline = ''; });
+    tr.addEventListener('drop', (e) => {
+      if (!conFile(e)) return;
+      e.preventDefault(); tr.style.outline = '';
+      const f = e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) confermaOfDaPdf(of, f, poi);
+    });
+  });
+  return td;
+}
+
 function renderOrdiniFornitore(root) {
   root.innerHTML = '';
   const ridisegna = () => renderOrdiniFornitore(root);
@@ -7619,7 +7738,14 @@ function renderOrdiniFornitore(root) {
     return;
   }
   const tbl = el('table', { class:'rt' });
-  tbl.append(el('thead', {}, el('tr', {}, ...['Numero', 'Data', 'Tipo', 'Fornitore', 'Contenuto', 'Totale', 'Consegna', ''].map(t => el('th', {}, t)))));
+  const conConferma = confermaOfAttiva();
+  // Un PDF lasciato fuori da una riga non deve aprirsi al posto del gestionale.
+  if (conConferma && !root.dataset.dropGuardia) {
+    root.dataset.dropGuardia = '1';
+    root.addEventListener('dragover', (e) => { if ([...((e.dataTransfer && e.dataTransfer.types) || [])].includes('Files')) e.preventDefault(); });
+    root.addEventListener('drop', (e) => { if (!e.defaultPrevented) { e.preventDefault(); toast('Lascia il PDF sulla riga dell’ordine', 'err'); } });
+  }
+  tbl.append(el('thead', {}, el('tr', {}, ...['Numero', 'Data', 'Tipo', 'Fornitore', 'Contenuto', 'Totale', 'Consegna', ...(conConferma ? ['Conferma'] : []), ''].map(t => el('th', {}, t)))));
   const tb = el('tbody');
   lista.forEach(of => {
     const righe = of.righe || [];
@@ -7646,6 +7772,7 @@ function renderOrdiniFornitore(root) {
       el('td', { style:'max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;', title: contenuto }, contenuto),
       el('td', { class:'mono', style:'text-align:right;white-space:nowrap;' }, totOf(of) ? cartaEuro(totOf(of)) : '—'),
       el('td', { class:'mono', style:'font-size:11px;white-space:nowrap;' }, consegneOfInBreve(of).replace('da concordare', '—')),
+      conConferma ? cellaConfermaOf(of, ridisegna) : '',
       // UN TASTO SOLO (2 dic): stampa, annulla e modifica stanno nell'ordine intero.
       el('td', { style:'white-space:nowrap;text-align:right;' },
         el('button', { type:'button', class:'btnsm', title:'Testata, righe, stampa, modifica e annullo',
@@ -21070,6 +21197,7 @@ function openOperazioneModal(o, opts) {
     // Il tipo sta sulla RIGA salvata, non sul codice: qui sotto si gira per
     // codice, quindi serve poterlo ritrovare.
     const tipoDi = new Map(righe.map(r => [r.codice, String(r.tipo || '').toUpperCase()]));
+    let primaRigaLista = null;
     righe.forEach((r, iRiga) => {
       // Stato + icona ✉ (25 nov, Nico): il menu per chiedere al fornitore c'e'
       // su TUTTE le righe, anche non mancanti, dall'icona e non dal testo.
@@ -21106,6 +21234,7 @@ function openOperazioneModal(o, opts) {
       const rigaEl = el('div', { style: COLR + 'padding:4px 0;border-bottom:1px solid var(--brd);cursor:pointer;',
           title:'Clic: scheda del codice ' + r.codice, onclick: () => apriSchedaCodice(r.codice) });
       Object.assign(celleStato.get(r.codice), { riga: rigaEl, cod: cellaCod });
+      if (!primaRigaLista) primaRigaLista = rigaEl;
       listaBox.append(rigaEl);
       rigaEl.append(
         cellaCod,
@@ -21153,6 +21282,7 @@ function openOperazioneModal(o, opts) {
       // segnaposto e delle lavorazioni stanno tutte li'.
       const ctx = materialiStatoCommessa(o, state.mancanti);
       let nMancano = 0;
+      const righeMancanti = [];
       // Quanto resta da servire per codice (righe dello stesso codice sommate).
       const restaCod = new Map();
       righe.forEach((r, i) => restaCod.set(r.codice, (restaCod.get(r.codice) || 0) + (restaRiga.get(i) || 0)));
@@ -21177,12 +21307,21 @@ function openOperazioneModal(o, opts) {
         // fasi: riga su fondo arancio, codice e stato in grassetto arancio.
         if (r.manca > 0) {
           nMancano++;
+          if (rigaEl) righeMancanti.push(rigaEl);
           if (rigaEl) rigaEl.style.background = 'color-mix(in srgb, var(--or) 10%, transparent)';
           if (cellaCod) cellaCod.style.fontWeight = '700';
           cella.style.color = 'var(--or)';
           cella.style.fontWeight = '700';
         }
       });
+      // I MANCANTI IN CIMA alla lista completa (3 dic, Nico: come nelle altre
+      // liste). Si spostano le righe gia' disegnate, nell'ordine della lista.
+      if (primaRigaLista && righeMancanti.length) {
+        const manc = new Set(righeMancanti);
+        const figli = [...listaBox.children];
+        const ancora = figli.slice(figli.indexOf(primaRigaLista)).find(c => !manc.has(c));
+        if (ancora) righeMancanti.forEach(rEl => listaBox.insertBefore(rEl, ancora));
+      }
       if (segnaMancantiLista) segnaMancantiLista(nMancano);
       if (nMancano) {
         intestazione.append(document.createTextNode(' · '),
