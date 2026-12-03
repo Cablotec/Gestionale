@@ -67,6 +67,34 @@ async function cartellaSotto(radice, nome, crea) {
   return radice.getDirectoryHandle(cartellaNomeValido(nome), { create: !!crea });
 }
 
+// LA CARTELLA DELL'AZIENDA (3 dic, Nico: la ragione sociale anche nel nome).
+// Si chiama «RAGIONE SOCIALE - IT01234567890», ma si RICONOSCE solo dalla
+// P.IVA: quella che si chiama esattamente come la P.IVA (le cartelle di prima)
+// o che finisce con « - P.IVA». Il nome e' per le persone: se l'azienda cambia
+// ragione sociale la cartella vecchia si trova lo stesso. Se manca e `crea`,
+// nasce col nome nuovo. null = non c'e'.
+function _pivaDellaCartella(nomeCartella) {
+  const m = /(?:^|\s-\s*)([A-Za-z0-9]+)\s*$/.exec(String(nomeCartella || ''));
+  return m ? m[1].toUpperCase() : '';
+}
+function cartellaNomeAzienda(nomeAzienda, piva) {
+  const n = String(nomeAzienda || '').replace(/\s+-\s+/g, ' ').trim();
+  return cartellaNomeValido(n ? n + ' - ' + piva : piva);
+}
+async function cartellaAzienda(radice, piva, nomeAzienda, crea) {
+  const p = String(piva || '').toUpperCase();
+  if (!p) return null;
+  let esatta = null, conNome = null;
+  for await (const h of radice.values()) {
+    if (h.kind !== 'directory') continue;
+    if (h.name.toUpperCase() === p) esatta = h;
+    else if (!conNome && _pivaDellaCartella(h.name) === p && /\s-\s*[A-Za-z0-9]+\s*$/.test(h.name)) conNome = h;
+  }
+  if (conNome || esatta) return conNome || esatta;
+  if (!crea) return null;
+  return radice.getDirectoryHandle(cartellaNomeAzienda(nomeAzienda, p), { create: true });
+}
+
 // Scrive `file` in `dir` col nome `nome` SENZA sovrascrivere: se c'e' gia'
 // diventa "nome (2).ext", "nome (3).ext"... Restituisce il nome usato.
 async function cartellaSalvaFile(dir, file, nome) {

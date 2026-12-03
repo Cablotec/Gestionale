@@ -3829,6 +3829,8 @@ function openClienteModal(c) {
 // percorso di rete [...] per avere il peso di allegati ed altro in locale").
 // I file stanno sul server, nella cartella principale, in una sottocartella
 // che si chiama ESATTAMENTE come la P.IVA (sempre con IT: `normalizzaPIva`).
+// Dal 3 dic «RAGIONE SOCIALE - P.IVA» (Nico): si riconosce dalla P.IVA in fondo,
+// sia qui (`cartellaAzienda`, core/cartelle.js) sia nello script del PC.
 // Il gestionale non legge i file: la 📁 li apre in Esplora risorse col
 // collegamento `cablotec:` (sotto). Su Supabase non va niente.
 // ⚠ Fino al `.10` c'era anche la «modalita' integrata» (elenco dei file dentro
@@ -3871,8 +3873,9 @@ function apriImpostazioniPersonali() {
   const nota = (t) => el('div', { class:'sub', style:'font-size:12px;margin-bottom:6px;' }, t);
   modal.append(el('div', { class:'mbody' },
     titolo('── Cartelle delle aziende in Esplora risorse ──'),
-    nota('La 📁 della lista Aziende apre in Esplora risorse la cartella del server che si chiama come la P.IVA dell’azienda. '
-      + 'Se non esiste ancora si apre la cartella principale: creala lì, col nome della P.IVA (es. IT01234567890).'),
+    nota('La 📁 della lista Aziende apre in Esplora risorse la cartella del server dell’azienda: «RAGIONE SOCIALE - P.IVA» '
+      + '(es. FABBI IMOLA SRL - IT00574281200). Conta solo la P.IVA in fondo: il nome davanti è per chi cerca a occhio, '
+      + 'e valgono ancora le cartelle col solo nome della P.IVA. Se non esiste si apre la cartella principale: creala lì.'),
     nota('Su ogni PC va preparato una volta: installa.cmd nella cartella apri-cartella (chiede l’amministratore), '
       + 'poi chiudi e riapri il browser. Al primo clic il browser chiede se aprire Cablotec: «Consenti sempre».'),
     titolo('── Cartella principale per salvare i file ──'),
@@ -7640,17 +7643,18 @@ async function confermaOfDaPdf(of, file, poi) {
   if (!piva) return toast((az ? az.nome : 'Il fornitore') + ' non ha la P.IVA: senza, non c’è la sua cartella. Completa la scheda in Aziende.', 'err', 9000);
   const radice = await radicePerScrivere();
   if (!radice) return;
-  let nome;
+  let nome, cart = piva;
   try {
-    const dir = await cartellaSotto(radice, piva, true);
+    const dir = await cartellaAzienda(radice, piva, az && az.nome, true);
+    cart = dir.name;
     nome = await cartellaSalvaFile(dir, file, 'Conferma ' + numeroOrdineFornitore(of).replace('/', '-') + '.pdf');
   } catch (e) {
-    return toast('PDF non salvato nella cartella ' + piva + ': ' + (e.message || e), 'err', 9000);
+    return toast('PDF non salvato nella cartella ' + cart + ': ' + (e.message || e), 'err', 9000);
   }
   const { data, error } = await sb.rpc('conferma_ordine_fornitore', { p_id: of.id, p_file: nome });
-  if (error) return toast('PDF salvato in ' + piva + '\\' + nome + ', ma l’ordine non è segnato: ' + error.message, 'err', 12000);
+  if (error) return toast('PDF salvato in ' + cart + '\\' + nome + ', ma l’ordine non è segnato: ' + error.message, 'err', 12000);
   if (data) Object.assign(of, data);
-  toast(numeroOrdineFornitore(of) + ' confermato · ' + piva + '\\' + nome, 'ok');
+  toast(numeroOrdineFornitore(of) + ' confermato · ' + cart + '\\' + nome, 'ok');
   if (poi) poi();
 }
 // La conferma nella testata dell'ordine intero (3 dic, Nico: "fai il togli
