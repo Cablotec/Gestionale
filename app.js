@@ -13887,6 +13887,9 @@ function renderRiunioni(root) {
 // La tabella delle azioni, con le stesse colonne del file Excel.
 // o.raggruppa: il "punto" si scrive solo sulla prima riga di una serie uguale
 // (come le celle unite del foglio). o.conRiunione: colonna con la riunione.
+// ⚠ SI MODIFICA NELLA RIGA (3 dic, Nico: "fai anche le azioni delle riunioni", principio
+// "non cambiare layout nelle modifiche"). Clic sulla riga o ✎ in fondo = la riga diventa
+// modificabile (`azioneInRiga`); la finestra `openRiuAzioneModal` resta solo per «+ Azione».
 function riuTabella(righe, o) {
   if (!righe.length) return el('div', { class:'empty', style:'padding:20px;' }, o.vuoto || 'Nessuna azione.');
   const riunioni = state.riunioni || [];
@@ -13904,7 +13907,8 @@ function riuTabella(righe, o) {
           fmtIT(a.scadenza))
       : null;
     const tr = el('tr', { style:'cursor:pointer;' + (chiusa ? 'opacity:.62;' : ''),
-      title:'Apri l\'azione', onclick: () => openRiuAzioneModal(a, o.root) },
+      title:'Clic: modifica l’azione qui, nella riga',
+      onclick: (e) => { if (e.currentTarget.dataset.modifica) return; azioneInRiga(a, e.currentTarget, o); } },
       el('td', { style:'font-weight:700;font-size:11px;vertical-align:top;' + (nuovoPunto ? '' : 'color:transparent;') }, a.punto || ''),
       el('td', { class:'sub', style:'white-space:pre-line;font-size:11px;max-width:260px;vertical-align:top;' }, a.argomento || ''),
       el('td', { style:'white-space:pre-line;max-width:340px;vertical-align:top;'
@@ -13928,14 +13932,138 @@ function riuTabella(righe, o) {
           title:'Apri ' + riuNomeRiunione(r),
           onclick: (e) => { e.preventDefault(); e.stopPropagation(); riuVista = a.riunione_id; renderRiunioni(o.root); } },
           r ? fmtIT(r.data) : '—');
-      })()) : null);
+      })()) : null,
+      // ✎ IN FONDO ALLA RIGA, come la rettifica in Movimenti.
+      el('td', { style:'vertical-align:top;text-align:right;white-space:nowrap;' },
+        el('button', { type:'button', class:'btnsm', style:'padding:0 6px;', title:'Modifica l’azione qui, nella riga',
+          onclick: (e) => { e.stopPropagation(); azioneInRiga(a, e.currentTarget.closest('tr'), o); } }, '✎')));
     tb.append(tr);
   });
   const tit = ['Punto', 'Argomento', 'Azione da intraprendere', 'Entro', 'Chi', 'Stato', 'Commenti'];
   if (o.conRiunione) tit.push('Riunione');
+  tit.push('');
   const tw = el('div', { class:'tw' });
   tw.append(el('table', { class:'rt' }, el('thead', {}, el('tr', {}, ...tit.map(t => el('th', {}, t)))), tb));
   return tw;
+}
+
+// CHI: SOLO utenti registrati, scelti da elenco (niente testo libero: "Cocco" o "Claudio"
+// non dicono a quale utente, il nome in anagrafica si'). Nomi con ✕ e una tendina per
+// aggiungere: in cima i piu' usati nelle riunioni, poi tutti gli altri. La usano la riga
+// della tabella e la finestra dell'azione nuova. `cambia()` a ogni modifica.
+function sceltaResponsabili(iniziali, cambia) {
+  let scelti = (iniziali || []).slice();
+  const tutte = state.riuAzioni || [];
+  const box = el('div', { style:'display:flex;flex-wrap:wrap;gap:4px;align-items:center;' });
+  const disegna = () => {
+    box.innerHTML = '';
+    scelti.forEach(id => box.append(el('span', { class:'badge bvio',
+      style:'text-transform:none;font-size:11px;padding:3px 6px;display:inline-flex;gap:5px;align-items:center;' },
+      riuNomeUtente(id),
+      el('span', { style:'cursor:pointer;opacity:.8;', title:'Togli',
+        onclick: (e) => { e.stopPropagation(); scelti = scelti.filter(x => x !== id); disegna(); if (cambia) cambia(); } }, '✕'))));
+    const usati = riuPersoneUsate(tutte, riuNomeUtente).filter(id => (state.utentiById || {})[id]);
+    const altri = riuUtentiSceglibili().map(u => u.id).filter(id => usati.indexOf(id) < 0);
+    const opt = (id) => el('option', { value:id }, riuNomeUtente(id));
+    const sel = el('select', { style:'width:auto;min-width:140px;font-size:11px;padding:2px 4px;' },
+      el('option', { value:'' }, scelti.length ? '+ altra persona' : '+ scegli chi'),
+      ...(usati.filter(id => scelti.indexOf(id) < 0).length
+        ? [el('optgroup', { label:'Già nelle riunioni' }, ...usati.filter(id => scelti.indexOf(id) < 0).map(opt))] : []),
+      el('optgroup', { label:'Tutti gli utenti' }, ...altri.filter(id => scelti.indexOf(id) < 0).map(opt)));
+    sel.onchange = () => { if (sel.value) { scelti.push(sel.value); disegna(); if (cambia) cambia(); } };
+    box.append(sel);
+  };
+  disegna();
+  return { nodo: box, valore: () => scelti.slice() };
+}
+
+// LA RIGA DIVENTA MODIFICABILE: ogni colonna diventa le sue caselle, al loro posto; in fondo
+// «✓ Salva», «✕» (lascia com'era, anche Esc) e «🗑». Nella vista di una riunione (senza la
+// colonna Riunione) sotto i tasti c'e' la tendina per spostarla in un'altra riunione.
+function azioneInRiga(a, tr, o) {
+  if (!tr || tr.dataset.modifica) return;
+  const tds = [...tr.children];
+  const prima = tds.map(td => [...td.childNodes]);
+  const stilePrima = tr.getAttribute('style') || '';
+  tr.dataset.modifica = '1'; tr.style.cursor = 'default'; tr.style.opacity = '';
+  const riunioni = state.riunioni || [];
+  const tutte = state.riuAzioni || [];
+  const box = 'font-size:12px;padding:3px 6px;box-sizing:border-box;width:100%;';
+  const area = (v, righe, ph) => { const t = el('textarea', { rows: String(righe), placeholder: ph, style: box + 'min-width:160px;' }); t.value = v || ''; return t; };
+  const idLista = 'riu-punti-riga';
+  let dl = document.getElementById(idLista);
+  if (!dl) { dl = el('datalist', { id: idLista }); document.body.append(dl); }
+  dl.replaceChildren(...[...new Set(tutte.map(x => x.punto).filter(Boolean))].sort().map(p => el('option', { value: p })));
+  const inPunto = el('input', { type:'text', value: a.punto || '', list: idLista, placeholder:'Punto *', style: box + 'min-width:110px;font-weight:700;' });
+  const inArg = area(a.argomento, 2, 'Argomento');
+  const inAzione = area(a.azione, 3, 'Azione da intraprendere *');
+  const inScad = el('input', { type:'date', value: a.scadenza || '', style: box + 'width:130px;' });
+  const inUrg = el('input', { type:'checkbox', style:'width:auto;margin:0;' });
+  inUrg.checked = !!a.urgente;
+  const chi = sceltaResponsabili(a.responsabili, () => {});
+  const selStato = el('select', { style: box + 'width:auto;' }, el('option', { value:'aperta' }, 'Aperta'),
+    el('option', { value:'fatta' }, 'Fatta'), el('option', { value:'annullata' }, 'Annullata'));
+  selStato.value = a.stato || 'aperta';
+  const inFatta = el('input', { type:'date', value: a.fatta_il || '', title:'Eseguita il', style: box + 'width:130px;margin-top:4px;' });
+  const mostraFatta = () => { inFatta.style.display = selStato.value === 'fatta' ? '' : 'none'; };
+  // Passando a "fatta" la data si propone a oggi: e' quasi sempre quella.
+  selStato.onchange = () => { if (selStato.value === 'fatta' && !inFatta.value) inFatta.value = toLocalISO(new Date()); mostraFatta(); };
+  mostraFatta();
+  const inComm = area(a.commenti, 2, 'Esito, note, aggiornamenti');
+  const selRiu = el('select', { style:'font-size:11px;padding:2px 4px;margin-top:6px;max-width:220px;', title:'Riunione dell’azione' },
+    ...riunioni.map(r => el('option', { value: String(r.id) }, riuNomeRiunione(r))));
+  selRiu.value = String(a.riunione_id);
+  const annulla = () => {
+    tds.forEach((td, i) => td.replaceChildren(...prima[i]));
+    delete tr.dataset.modifica; tr.setAttribute('style', stilePrima);
+  };
+  const salva = async () => {
+    const punto = inPunto.value.trim(), azione = inAzione.value.trim();
+    if (!punto) { inPunto.focus(); return toast('Il punto è obbligatorio', 'err'); }
+    if (!azione) { inAzione.focus(); return toast('L’azione è obbligatoria', 'err'); }
+    const stato = selStato.value;
+    const riunione_id = Number(selRiu.value);
+    const payload = { riunione_id, punto, azione, argomento: inArg.value.trim() || null, scadenza: inScad.value || null,
+      urgente: inUrg.checked, responsabili: chi.valore(), stato, fatta_il: stato === 'fatta' ? (inFatta.value || null) : null,
+      commenti: inComm.value.trim() || null };
+    // Spostata in un'altra riunione: va in fondo al verbale.
+    if (riunione_id !== a.riunione_id)
+      payload.ordine = 1 + Math.max(0, ...tutte.filter(x => x.riunione_id === riunione_id).map(x => x.ordine || 0));
+    ok.disabled = true;
+    try {
+      const { error } = await riuSalvaAzione(a.id, payload);
+      if (error) { ok.disabled = false; return toast(error.message, 'err'); }
+      toast('Azione aggiornata');
+      renderRiunioni(o.root);
+    } catch (err) { ok.disabled = false; toast('Errore di rete: ' + (err.message || err), 'err'); }
+  };
+  const ok = el('button', { type:'button', class:'btnp', style:'padding:1px 8px;font-size:11px;', onclick: (e) => { e.stopPropagation(); salva(); } }, '✓ Salva');
+  const no = el('button', { type:'button', class:'btng', style:'padding:1px 6px;font-size:11px;', title:'Lascia com’era',
+    onclick: (e) => { e.stopPropagation(); annulla(); } }, '✕');
+  const via = el('button', { type:'button', class:'btnd', style:'padding:1px 6px;font-size:11px;', title:'Elimina l’azione',
+    onclick: async (e) => {
+      e.stopPropagation();
+      if (!confirm('Eliminare l’azione "' + (a.azione || '').slice(0, 80) + '"?\n\n'
+        + 'Se non serve più, meglio segnarla "Annullata": resta nello storico.')) return;
+      const { error } = await eseguiConRetry(() => sb.from('riunioni_azioni').delete().eq('id', a.id), { label: 'elimina azione riunione' });
+      if (error) return toast(error.message, 'err');
+      state.riuAzioni = (state.riuAzioni || []).filter(x => x.id !== a.id);
+      toast('Azione eliminata'); renderRiunioni(o.root);
+    } }, '🗑');
+  [inPunto, inScad, inFatta].forEach(i => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); salva(); } }));
+  [inPunto, inArg, inAzione, inScad, inFatta, inComm].forEach(i => i.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); annulla(); } }));
+  let i = 0;
+  tds[i++].replaceChildren(inPunto);
+  tds[i++].replaceChildren(inArg);
+  tds[i++].replaceChildren(inAzione);
+  tds[i++].replaceChildren(inScad, el('label', { style:'display:flex;gap:6px;align-items:center;font-size:11px;margin-top:4px;white-space:nowrap;' }, inUrg, 'Urgente'));
+  tds[i++].replaceChildren(chi.nodo);
+  tds[i++].replaceChildren(selStato, inFatta);
+  tds[i++].replaceChildren(inComm);
+  if (o.conRiunione) tds[i++].replaceChildren(selRiu);
+  tds[i].replaceChildren(el('div', { style:'display:inline-flex;gap:4px;' }, ok, no, via), o.conRiunione ? '' : el('div', {}, selRiu));
+  inAzione.focus();
 }
 
 async function riuSalvaAzione(id, payload) {
@@ -13959,66 +14087,26 @@ async function riuSegnaFatta(a, root, btn) {
   renderRiunioni(root);
 }
 
+// L'AZIONE NUOVA (dal 3 dic solo lei: una esistente si modifica nella sua riga, `azioneInRiga`).
 function openRiuAzioneModal(a, root, riunioneId) {
-  const isNew = !a;
   const riunioni = state.riunioni || [];
-  a = a || { riunione_id: riunioneId, punto:'', argomento:'', azione:'', scadenza:null, urgente:false,
-    responsabili:[], stato:'aperta', fatta_il:null, commenti:'' };
   const tutte = state.riuAzioni || [];
-
   const modal = el('div', { class:'modal' });
   modal.append(el('div', { class:'mhd' },
-    el('h2', {}, isNew ? 'Nuova azione' : 'Azione'),
+    el('h2', {}, 'Nuova azione'),
     el('button', { class:'mclose', onclick:closeModal }, '✕')));
   const body = el('div', { class:'mbody' });
-
   const selRiu = el('select', {}, ...riunioni.map(r => el('option', { value:String(r.id) }, riuNomeRiunione(r))));
-  selRiu.value = String(a.riunione_id);
+  selRiu.value = String(riunioneId);
   const dlPunti = el('datalist', { id:'riu-punti' },
     ...[...new Set(tutte.map(x => x.punto).filter(Boolean))].sort().map(p => el('option', { value:p })));
-  const inPunto = el('input', { type:'text', value:a.punto || '', list:'riu-punti',
-    placeholder:'es. PIANO FERIE, FORMAZIONE…' });
-  const inArg = el('textarea', { rows:'2', placeholder:'Di cosa si è parlato (facoltativo)' }, a.argomento || '');
-  const inAzione = el('textarea', { rows:'3', placeholder:'Cosa va fatto' }, a.azione || '');
-  const inScad = el('input', { type:'date', value:a.scadenza || '' });
+  const inPunto = el('input', { type:'text', list:'riu-punti', placeholder:'es. PIANO FERIE, FORMAZIONE…' });
+  const inArg = el('textarea', { rows:'2', placeholder:'Di cosa si è parlato (facoltativo)' });
+  const inAzione = el('textarea', { rows:'3', placeholder:'Cosa va fatto' });
+  const inScad = el('input', { type:'date' });
   const inUrg = el('input', { type:'checkbox', style:'width:auto;' });
-  inUrg.checked = !!a.urgente;
-  // Chi: SOLO utenti registrati, scelti da elenco (niente testo libero:
-  // "Cocco" o "Claudio" non dicono a quale utente, il nome in anagrafica si').
-  let scelti = (a.responsabili || []).slice();
-  const boxChi = el('div', { style:'display:flex;flex-wrap:wrap;gap:6px;align-items:center;' });
-  const disegnaChi = () => {
-    boxChi.innerHTML = '';
-    scelti.forEach(id => boxChi.append(el('span', { class:'badge bvio',
-      style:'text-transform:none;font-size:12px;padding:4px 8px;display:inline-flex;gap:6px;align-items:center;' },
-      riuNomeUtente(id),
-      el('span', { style:'cursor:pointer;opacity:.8;', title:'Togli',
-        onclick: () => { scelti = scelti.filter(x => x !== id); disegnaChi(); } }, '✕'))));
-    // In cima i piu' usati nelle riunioni, poi tutti gli altri.
-    const usati = riuPersoneUsate(tutte, riuNomeUtente).filter(id => (state.utentiById || {})[id]);
-    const altri = riuUtentiSceglibili().map(u => u.id).filter(id => usati.indexOf(id) < 0);
-    const opt = (id) => el('option', { value:id }, riuNomeUtente(id));
-    const sel = el('select', { style:'width:auto;min-width:200px;' },
-      el('option', { value:'' }, scelti.length ? '+ aggiungi un\'altra persona' : '+ scegli chi'),
-      ...(usati.filter(id => scelti.indexOf(id) < 0).length
-        ? [el('optgroup', { label:'Già nelle riunioni' }, ...usati.filter(id => scelti.indexOf(id) < 0).map(opt))] : []),
-      el('optgroup', { label:'Tutti gli utenti' }, ...altri.filter(id => scelti.indexOf(id) < 0).map(opt)));
-    sel.onchange = () => { if (sel.value) { scelti.push(sel.value); disegnaChi(); } };
-    boxChi.append(sel);
-  };
-  disegnaChi();
-  const selStato = el('select', {}, el('option', { value:'aperta' }, 'Aperta'),
-    el('option', { value:'fatta' }, 'Fatta'), el('option', { value:'annullata' }, 'Annullata (non serve più)'));
-  selStato.value = a.stato || 'aperta';
-  const inFatta = el('input', { type:'date', value:a.fatta_il || '' });
-  // Passando a "fatta" la data di esecuzione si propone a oggi: e' quasi
-  // sempre quella. Resta modificabile, e si puo' lasciare vuota (nel file
-  // c'e' un "ok" senza data).
-  selStato.onchange = () => {
-    if (selStato.value === 'fatta' && !inFatta.value) inFatta.value = toLocalISO(new Date());
-  };
-  const inComm = el('textarea', { rows:'2', placeholder:'Esito, note, aggiornamenti' }, a.commenti || '');
-
+  const chi = sceltaResponsabili([], null);
+  const inComm = el('textarea', { rows:'2', placeholder:'Esito, note, aggiornamenti' });
   body.append(dlPunti,
     el('div', { class:'field' }, el('label', {}, 'Riunione'), selRiu),
     el('div', { class:'field' }, el('label', {}, 'Punto *'), inPunto),
@@ -14029,57 +14117,26 @@ function openRiuAzioneModal(a, root, riunioneId) {
       el('div', { class:'field' }, el('label', {}, 'Urgente'),
         el('label', { style:'display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-size:12px;color:var(--txt);' },
           inUrg, 'da fare subito'))),
-    el('div', { class:'field' }, el('label', {}, 'Chi'), boxChi),
-    el('div', { class:'frow' },
-      el('div', { class:'field' }, el('label', {}, 'Stato'), selStato),
-      el('div', { class:'field' }, el('label', {}, 'Eseguita il'), inFatta)),
-    el('div', { class:'field' }, el('label', {}, 'Commenti'), inComm),
-    // ⚠ `.append` scrive "null" invece di saltarlo: spread, non ternario.
-    ...(!isNew && a.modificato_il ? [el('div', { class:'sub', style:'font-size:11px;' },
-      'Ultima modifica ' + fmtIT(String(a.modificato_il).slice(0, 10))
-      + (() => { const p = (state.profiliById || {})[a.modificato_da];
-        return p ? ' · ' + (p.nome || p.email) : ''; })())] : []));
+    el('div', { class:'field' }, el('label', {}, 'Chi'), chi.nodo),
+    el('div', { class:'field' }, el('label', {}, 'Commenti'), inComm));
   modal.append(body);
-
   const foot = el('div', { class:'mfoot' });
-  if (!isNew) {
-    foot.append(el('button', { class:'btnd', onclick: async () => {
-      if (!confirm('Eliminare l\'azione "' + (a.azione || '').slice(0, 80) + '"?\n\n'
-        + 'Se non serve più, meglio segnarla "Annullata": resta nello storico.')) return;
-      const { error } = await eseguiConRetry(() => sb.from('riunioni_azioni').delete().eq('id', a.id),
-        { label: 'elimina azione riunione' });
-      if (error) return toast(error.message, 'err');
-      state.riuAzioni = (state.riuAzioni || []).filter(x => x.id !== a.id);
-      toast('Azione eliminata'); closeModal(); renderRiunioni(root);
-    } }, '🗑 Elimina'));
-  }
   foot.append(el('button', { class:'btng', onclick:closeModal }, 'Chiudi'));
   const btnSave = el('button', { class:'btnp' }, 'Salva');
   btnSave.onclick = async () => {
     const punto = inPunto.value.trim(), azione = inAzione.value.trim();
     if (!punto) return toast('Il punto è obbligatorio', 'err');
-    if (!azione) return toast('L\'azione è obbligatoria', 'err');
-    const stato = selStato.value;
+    if (!azione) return toast('L’azione è obbligatoria', 'err');
     const riunione_id = Number(selRiu.value);
-    const payload = {
-      riunione_id, punto, azione,
-      argomento: inArg.value.trim() || null,
-      scadenza: inScad.value || null,
-      urgente: inUrg.checked,
-      responsabili: scelti,
-      stato,
-      fatta_il: stato === 'fatta' ? (inFatta.value || null) : null,
-      commenti: inComm.value.trim() || null,
-    };
-    // Una nuova (o spostata in un'altra riunione) va in fondo al verbale.
-    if (isNew || riunione_id !== a.riunione_id) {
-      payload.ordine = 1 + Math.max(0, ...tutte.filter(x => x.riunione_id === riunione_id).map(x => x.ordine || 0));
-    }
+    const payload = { riunione_id, punto, azione, argomento: inArg.value.trim() || null, scadenza: inScad.value || null,
+      urgente: inUrg.checked, responsabili: chi.valore(), stato: 'aperta', fatta_il: null, commenti: inComm.value.trim() || null,
+      // Una nuova va in fondo al verbale.
+      ordine: 1 + Math.max(0, ...tutte.filter(x => x.riunione_id === riunione_id).map(x => x.ordine || 0)) };
     btnSave.disabled = true; btnSave.textContent = 'Salvataggio…';
     try {
-      const { error } = await riuSalvaAzione(isNew ? null : a.id, payload);
+      const { error } = await riuSalvaAzione(null, payload);
       if (error) { btnSave.disabled = false; btnSave.textContent = 'Salva'; return toast(error.message, 'err'); }
-      toast(isNew ? 'Azione aggiunta' : 'Azione aggiornata');
+      toast('Azione aggiunta');
       closeModal(); renderRiunioni(root);
     } catch (err) {
       btnSave.disabled = false; btnSave.textContent = 'Salva';
@@ -14089,7 +14146,7 @@ function openRiuAzioneModal(a, root, riunioneId) {
   foot.append(btnSave);
   modal.append(foot);
   openModal(modal);
-  if (isNew) setTimeout(() => inPunto.focus(), 0);
+  setTimeout(() => inPunto.focus(), 0);
 }
 
 // IL RIQUADRO DELLA RIUNIONE (3 dic, principio di Nico "non cambiare layout nelle modifiche";
@@ -14103,7 +14160,8 @@ function riquadroRiunione(r, root) {
       el('div', { style:'display:flex;gap:10px;align-items:center;flex-wrap:wrap;' },
         el('b', { style:'font-size:14px;' }, riuNomeRiunione(r)),
         el('button', { class:'btnsm', title:'Modifica data, titolo e note qui', onclick: modifica }, '✎ Modifica')),
-      r.note ? el('div', { class:'sub', style:'white-space:pre-line;margin-top:6px;' }, r.note) : null);
+      // ⚠ replaceChildren scrive "null" invece di saltarlo: stringa vuota, non null.
+      r.note ? el('div', { class:'sub', style:'white-space:pre-line;margin-top:6px;' }, r.note) : '');
   };
   const modifica = () => {
     const inData = el('input', { type:'date', value: r.data || '', style:'font-size:13px;' });
