@@ -11189,16 +11189,25 @@ function apriResoCliente(poi, causaleIniziale, pre) {
       const b = bloccoProduzioneDaRientri(z.x.r.op, z.e.lotto);
       if (b) { toast(eti(z.x.r.op) + ': ' + b, 'err', 10000); return; }
     }
+    // OD: NIENTE BLOCCO "MANCA IN WIP" (3 dic, Nico: "gli OD al momento della spedizione
+    // facciano tutto in automatico"). Quello che manca nei posti della commessa il database
+    // lo passa sede -> Reparto - WIP subito prima del lotto (`od_porta_in_wip`, anche sotto
+    // zero in sede). Qui solo l'elenco, nella conferma.
     if (conLotto.length && !alnusTipi) { try { await caricaTipiMateriali(); } catch (e) {} }
+    const inWip = [];
     for (const z of conLotto) {
-      const bw = bloccoLottoFuoriReparto(z.x.r.op, z.e.lotto);
-      if (bw) { alert(eti(z.x.r.op) + ' — ' + bw); return; }
+      const o = z.x.r.op;
+      if (!Array.isArray(state.movimenti) || !scaricaAlLotto(o) || !alnusTipi) continue;
+      codiciFuoriRepartoAlLotto(o.materiali, z.e.lotto, state.movimenti, o.id, { scarica: lottoScaricaRiga, quantita: o.quantita })
+        .forEach(x => inWip.push(eti(o) + ' ' + x.codice + ' ' + nfIT(x.manca)));
     }
     const pezzi = usate.reduce((s, z) => s + z.e.pezzi, 0);
     if (!confirm('DDT ' + inNum.value.trim() + ' (' + selCau.value + ') a ' + nomeAziendaDi(selCli.value) + ': '
       + usate.length + (usate.length === 1 ? ' riga d’ordine' : ' righe d’ordine') + ', ' + nfIT(pezzi) + ' pz'
       + (codici.length ? ' e ' + codici.length + (codici.length === 1 ? ' riga di codici' : ' righe di codici') : '') + '.'
       + (conLotto.length ? '\nGli OD registrano anche la produzione: ' + conLotto.map(z => eti(z.x.r.op) + ' ' + z.e.lotto + ' pz').join(', ') + '.' : '')
+      + (inWip.length ? '\n\nPassano in WIP dalla sede (anche sotto zero), al massimo:\n• ' + inWip.slice(0, 15).join('\n• ')
+        + (inWip.length > 15 ? '\n… e altri ' + (inWip.length - 15) : '') : '')
       + '\n\nRegistrare?')) return;
     ok.disabled = true; ok.textContent = 'Registrazione…';
     const ids = [...new Set(usate.map(z => z.x.r.op.id))];
