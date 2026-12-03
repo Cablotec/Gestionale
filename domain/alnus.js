@@ -97,10 +97,28 @@ function leggiMovimentiAlnus(testo) {
   for (const k of ['eser', 'numero', 'codice', 'magazzino', 'causale', 'qta', 'data'])
     if (C[k] < 0) return { errore: 'Manca la colonna «' + k + '» nella stampa movimenti.' };
   const righe = [], scartate = [];
+  // COLONNE SCIVOLATE (3 dic): un articolo con una tabulazione dentro la descrizione
+  // secondaria (24807S&RI0APO3746X40, «1APO374/6X40») stampa una colonna in piu' e tutto
+  // quello che viene dopo la descrizione scivola a destra: la causale finiva sotto «Cod Mag»
+  // e la riga era scartata (l'EA1 delle 100 sonde, bolla 2134). Se la causale non sta al
+  // suo posto, si cerca lo scarto (fino alle colonne in piu' della riga) che la rimette e
+  // si sposta di tanto ogni colonna dopo la descrizione.
+  const nInt = L[iInt].split('\t').length;
+  const eCausale = (x) => /^[A-Z]{2}\d*$/.test(String(x || '').trim());
   L.slice(iInt + 1).forEach(l => {
     if (!l.trim()) return;
-    const c = l.split('\t').map(x => x.trim());
+    let c = l.split('\t').map(x => x.trim());
     if (!/^\d{4}$/.test(c[C.eser] || '')) return;
+    if (!eCausale(c[C.causale]) && c.length > nInt) {
+      const dopo = C.descrizione >= 0 ? C.descrizione : C.codice;
+      for (let k = 1; k <= c.length - nInt; k++) {
+        const qk = numAlnus(c[C.qta + k]);
+        if (!eCausale(c[C.causale + k]) || qk == null || isNaN(qk)) continue;
+        // Si tolgono le k colonne subito dopo la descrizione (nella sonda: vuote).
+        c = c.slice(0, dopo + 1).concat(c.slice(dopo + 1 + k));
+        break;
+      }
+    }
     const q = numAlnus(c[C.qta]);
     const data = dataAlnus(c[C.data], C.ora >= 0 ? c[C.ora] : '');
     const v = (k) => (C[k] >= 0 && c[C[k]]) ? c[C[k]] : null;

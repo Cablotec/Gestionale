@@ -122,6 +122,20 @@ let M;
   t('documento OF con anno e numero', M[3].tipo_doc === 'OF' && M[3].anno_doc === 2026 && M[3].numero_doc === '772');
   t('prezzo e fornitore', M[3].prezzo === 1.821 && M[3].soggetto === 'COMET SPA');
 }
+{
+  // 3 dic: una tabulazione dentro la descrizione secondaria (sonda S&RI) fa scivolare le colonne.
+  const riga = mrow('2026', '4733', '24807S&RI0APO3746X40', '01', 'EA1', '100,000', '01/12/2026', 'OF', '2026', '693', '13:13:35', '2,41000', 'S&RIND S.r.l.')
+    .split(TAB);
+  riga.splice(5, 0, '');   // la colonna in piu' subito dopo la descrizione
+  const m = A.leggiMovimentiAlnus(mov + '\r\n' + riga.join(TAB));
+  const s = m.righe.find(r => r.numero === 4733);
+  t('colonne scivolate: la riga si legge', !!s && !m.scartate.length);
+  t('colonne scivolate: causale, magazzino, quantita, OF e bolla al loro posto',
+    !!s && s.causale === 'EA1' && s.magazzino === '01' && s.qta === 100 && s.numero_doc === '693' && s.soggetto === 'S&RIND S.r.l.' && s.data === '2026-12-01T13:13:35');
+  const rotta = mrow('2026', '9999', 'X', '01', 'EA1', '1,000', '01/12/2026').split(TAB);
+  rotta[8] = 'boh'; rotta.splice(5, 0, '');
+  t('se nessuno scarto rimette la causale: scartata come prima', A.leggiMovimentiAlnus(mov + '\r\n' + rotta.join(TAB)).scartate.includes('9999'));
+}
 
 sez('Giacenza = apertura + movimenti dopo la fotografia');
 {

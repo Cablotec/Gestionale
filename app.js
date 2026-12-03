@@ -8239,7 +8239,9 @@ async function importaMovimentiAlnus(f, poi) {
       + (m.righe.length - nuove ? ', ' + (m.righe.length - nuove) + ' già importati' : '')
       + (prima ? ', ' + prima + ' prima dell’apertura (già nella fotografia, non contano)' : '')
       + (!ap ? '. Manca ancora la fotografia d’apertura: i movimenti contano solo da lì.' : '')
-      + (m.scartate.length ? ', ' + m.scartate.length + ' illeggibili' : ''), 'ok', 12000);
+      // I numeri dei movimenti scartati (3 dic): senza, 5 righe sparivano e non si sapeva quali.
+      + (m.scartate.length ? ', ' + m.scartate.length + ' illeggibili (n. movimento ' + m.scartate.slice(0, 8).join(', ')
+        + (m.scartate.length > 8 ? '…' : '') + ')' : ''), m.scartate.length ? 'err' : 'ok', 12000);
   } catch (e) { toast('Movimenti non salvati: ' + (e.message || e), 'err', 9000); }
   await caricaAlnus();
   if (ap) await allineaDopoImport();
