@@ -12872,177 +12872,310 @@ function apriMail(email) {
 
 
 // SCHEDA DEL CODICE (19 nov, Nico: "per ogni codice nostro, all'interno della
-// sua scheda voglio poter mettere uno o piu' cod. fornitori"). Un nostro codice
-// componente non aveva una scheda: c'era solo il menu sullo stato. Qui: dati
-// dell'anagrafica `materiali` (sola lettura), FORNITORE ABITUALE (modificabile da
-// tutti: dal 19 nov si imposta solo qui, non piu' dal menu sullo stato), i CODICI
-// FORNITORE (`codici_fornitore`: chi lo vende e come lo chiama, modificabili da
-// admin) e gli ULTIMI MOVIMENTI del codice (10, con «Tutti in Movimenti»). Li usano il carico a mano dei DDT e l'automazione delle scansioni
+// sua scheda voglio poter mettere uno o piu' cod. fornitori"). Si apre col clic
+// su un codice (Articoli, Fabbisogno, Movimenti, lista della commessa).
+// ⚠⚠ RIFATTA IL 4 DIC (Nico: "sistemiamo la pagina che si apre quando clicco su un
+// articolo"; scelte: Sblocca, testata e impaginazione, dati del fabbisogno, commesse
+// che lo usano, distinte in cui e' usato). Finestra larga:
+//   1. TESTATA come l'ordine intero: codice, descrizione, tipo, UM, fornitore abituale,
+//      codici fornitore; «⚙ Scheda prodotto» per un nostro prodotto (admin).
+//   2. RIQUADRI: Libero · WIP · Totale (gli stessi di Articoli, `treGiacenzeFn`) e
+//      Impegno · Manca · Stato (gli stessi di Fabbisogno, `fabbisognoPerCodice`).
+//   3. Due colonne: a sinistra consegne/OF, commesse che lo usano, distinte in cui e'
+//      usato (un livello, `applicaDistinteProdotti`); a destra dove si trova e ultimi
+//      movimenti.
+// SI MODIFICA DOVE SI LEGGE (principio del 2 dic): in lettura di serie; «🔓 Sblocca»
+// trasforma in caselle, al loro posto, il tipo (solo se manca, admin), il fornitore
+// abituale (tutti, codice in anagrafica) e i codici fornitore (admin). Un «💾 Salva»,
+// «🔒 Blocca» butta le modifiche. Stessa finestra ridisegnata (`veloRiusa`).
+// I codici fornitore li usano il carico a mano dei DDT e l'automazione delle scansioni
 // per tradurre un codice del fornitore nel nostro.
-async function apriSchedaCodice(codice) {
+async function apriSchedaCodice(codice, v0, opts) {
   const cod = chiaveCodice(codice);
   if (!cod) return;
+  const sbloccato = !!(opts && opts.sblocca);
   if (state.codiciFornitore === undefined) await caricaCodiciFornitore();
-  const v = veloTerzista('Codice ' + cod, 820);
+  const v = veloRiusa(v0, 'Codice ' + cod, 1180);
   const admin = eAdminOra();
-  const titoloSez = (t) => el('div', { style:'font-weight:700;font-size:12px;margin:14px 0 6px;' }, t);
+  const nf = (n) => (n == null || !Number.isFinite(Number(n))) ? '—' : Number(n).toLocaleString('it-IT', { maximumFractionDigits: 3 });
+  const titoloSez = (t, nota) => el('div', { style:'font-weight:700;font-size:12px;margin:16px 0 6px;display:flex;gap:8px;align-items:baseline;' },
+    t, nota ? el('span', { class:'sub', style:'font-weight:400;font-size:11px;' }, nota) : '');
   const et = (t, dx) => el('span', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' + (dx ? 'text-align:right;' : '') }, t);
-  const info = el('div', { class:'sub', style:'font-size:12px;line-height:1.7;' }, 'Leggo l’anagrafica…');
-  v.corpo.append(info);
+  const vuotoSub = (t) => el('div', { class:'sub', style:'font-size:12px;' }, t);
+  v.corpo.append(vuotoSub('Leggo l’anagrafica…'));
 
-  // ── ANAGRAFICA (sola lettura) ──
+  // ── DATI ──
   let m = null, abOk = true;
   try {
     const { data, error } = await sb.from('materiali').select('codice,descrizione,um,tipo_parte,fornitore').eq('codice', cod).limit(1);
     if (error) abOk = false;
     m = (data && data[0]) || null;
   } catch (e) { abOk = false; }
+  v.corpo.replaceChildren();
   const movCod = (state.movimenti || []).filter(x => chiaveCodice(x.codice) === cod);
   const movD = movCod.slice().reverse().find(x => x.descrizione);
+  const um = (m && m.um) || (movD && movD.um) || '';
   // Un nostro PRODOTTO (2 dic, scheda Articoli): la sua scheda prodotto (distinta,
   // lavorazioni, fasi, prezzi) si apre da qui, solo admin come la vecchia «Prodotti».
   const prodotto = (state.articoli || []).find(a => chiaveCodice(a.codice) === cod) || null;
   // Su un codice che compriamo la scheda prodotto e' solo il legame tecnico delle righe
   // d'ordine di rivendita: niente «nostro prodotto», niente «⚙ Scheda prodotto».
   const schedaTecnica = !!prodotto && !!m && TIPI_NON_COSTRUITI.includes(String(m.tipo_parte || '').toUpperCase());
-  info.replaceChildren(
-    el('div', { style:'font-size:14px;color:var(--txt);font-weight:600;' }, (m && m.descrizione) || (prodotto && prodotto.descrizione) || (movD && movD.descrizione) || 'Descrizione non nota'),
-    el('div', {}, [m && m.um ? 'UM ' + m.um : '', m && m.tipo_parte ? 'tipo ' + m.tipo_parte : '',
-      prodotto && !schedaTecnica ? 'nostro prodotto' : '',
-      m || prodotto ? '' : 'non in anagrafica materiali'].filter(Boolean).join(' · ') || ' '),
-    prodotto && admin && !schedaTecnica ? el('button', { type:'button', class:'btnp', style:'margin-top:8px;',
-      onclick: () => { v.chiudi(); openArticoloModal(prodotto); } }, '⚙ Scheda prodotto (distinta, lavorazioni, prezzi)') : '');
+  const descr = (m && m.descrizione) || (prodotto && prodotto.descrizione) || (movD && movD.descrizione) || '';
 
-  // ── TIPO (2 dic, Nico): si BATTEZZA UNA VOLTA. «eviterei di poterlo cambiare cosi' in
-  // liberta' una volta creato: si battezza all'inizio, poi eventualmente interveniamo con SQL».
-  // Solo un codice SENZA tipo (fuori anagrafica, o in anagrafica col tipo vuoto) lo riceve
-  // qui, da admin; dato il tipo, la scheda lo mostra e basta. Seconda serratura nel database:
-  // trigger `materiali_tipo_fisso` (strumenti/migrazione-tipo-fisso.sql).
+  // Cosa si puo' modificare. TIPO (2 dic, Nico): si BATTEZZA UNA VOLTA, solo un codice
+  // SENZA tipo lo riceve qui, da admin (seconda serratura: trigger `materiali_tipo_fisso`).
+  // FORNITORE ABITUALE: lo cambia chiunque, serve un codice dell'anagrafica materiali
+  // (`materiali_imposta_fornitore`). CODICI FORNITORE: admin.
   const tipoPrima = (m && m.tipo_parte) || '';
-  const selTipoArt = selectTipoArticolo(tipoPrima);
   const tipoDaDare = admin && abOk && !tipoPrima;
-  if (tipoPrima) v.corpo.append(titoloSez('Tipo'), el('div', { style:'display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;font-size:12px;' },
-    el('span', { class:'mono', style:'font-weight:700;' }, tipoPrima),
-    el('span', { class:'sub' }, ((TIPI_ARTICOLO.find(t => t.v === tipoPrima) || {}).d || '')),
-    el('span', { class:'sub', style:'font-size:11px;' }, '· dato alla creazione, non si cambia da qui')));
-  else if (tipoDaDare) v.corpo.append(titoloSez('Tipo'), el('div', { style:'display:flex;gap:10px;align-items:center;flex-wrap:wrap;' }, selTipoArt,
-    el('span', { class:'sub', style:'font-size:11px;' }, (m ? 'Il codice non ha ancora un tipo.' : 'Il codice non è in anagrafica: col tipo ce lo aggiungo.')
-      + ' Si sceglie una volta: dopo non si cambia più da qui.')));
+  const puoAb = abOk && !!m;
+  const codiciOk = state.codiciFornitore != null;
+  const modificabile = tipoDaDare || puoAb || (admin && codiciOk);
 
-  // ── FORNITORE ABITUALE (19 nov, Nico: si imposta QUI, non piu' dal menu sullo stato) ──
-  // `materiali.fornitore` (nome come lo scrive Alnus), scritto da `materiali_imposta_fornitore`.
-  // Lo cambia chiunque, come prima dal menu. Serve un codice dell'anagrafica materiali.
+  // Uscire da una scheda sbloccata con modifiche: si chiede.
+  let modificata = () => false;
+  const esci = async (fare) => {
+    if (sbloccato && modificata()) {
+      const s = await chiediConferma({ titolo:'Modifiche non salvate', testo:'Le modifiche alla scheda di ' + cod + ' andranno perse.',
+        conferma:'Esci senza salvare', annulla:'Resta' });
+      // La domanda chiudendosi toglie l'Esc alla scheda: lo si rimette.
+      window.__confermaChiudi = () => esci(v.chiudi);
+      if (s !== 'conferma') return;
+    }
+    fare();
+  };
+  v.guardia = () => esci(v.chiudi);
+  window.__confermaChiudi = () => esci(v.chiudi);
+  const vaiA = (fare) => (ev) => { if (ev) { ev.preventDefault(); ev.stopPropagation(); } esci(fare); };
+
+  // ── 1. TESTATA ──
+  const voce = (etichetta, contenuto, span) => el('div', { style:'min-width:0;grid-column:span ' + (span || 1) + ';' },
+    el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;margin-bottom:3px;' }, etichetta),
+    el('div', { style:'font-size:13px;' }, contenuto));
+
+  const selTipoArt = selectTipoArticolo(tipoPrima);
+  const tipoCella = tipoPrima
+    ? el('span', {}, el('span', { class:'mono', style:'font-weight:700;' }, tipoPrima),
+        el('span', { class:'sub', style:'font-size:11px;' }, ' · ' + ((TIPI_ARTICOLO.find(t => t.v === tipoPrima) || {}).d || '')))
+    : sbloccato && tipoDaDare
+      ? el('div', {}, selTipoArt, el('div', { class:'sub', style:'font-size:11px;margin-top:3px;' },
+          (m ? 'Non ha ancora un tipo.' : 'Non è in anagrafica: col tipo ce lo aggiungo.') + ' Si sceglie una volta sola.'))
+      : el('span', { class:'sub' }, '— non dato' + (admin && abOk ? ' (si dà da «🔓 Sblocca»)' : ''));
+
   const abPrima = (m && m.fornitore) || '';
   const fornitori = (state.aziende || []).filter(a => a.attivo !== false && a.is_fornitore)
     .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'it'));
   const azAb = abPrima ? aziendaPerNome(abPrima) : null;
-  const selAb = el('select', { style:'min-width:260px;' }, el('option', { value:'' }, '— nessuno —'),
+  const selAb = el('select', { style:'min-width:240px;max-width:100%;' }, el('option', { value:'' }, '— nessuno —'),
     ...fornitori.map(a => el('option', { value: a.nome }, a.nome)));
   if (abPrima && !azAb) selAb.append(el('option', { value: abPrima }, abPrima + ' (da Alnus, senza scheda in Aziende)'));
   selAb.value = azAb ? azAb.nome : abPrima;
   const abValoreIniziale = selAb.value;
-  v.corpo.append(titoloSez('Fornitore abituale'));
-  if (!abOk) v.corpo.append(el('div', { class:'sub', style:'font-size:12px;' }, 'Non leggibile: manca la migrazione del fornitore abituale.'));
-  else if (!m) v.corpo.append(el('div', { class:'sub', style:'font-size:12px;' }, 'Il codice non è nell’anagrafica materiali: il fornitore abituale non si può salvare.'));
-  else v.corpo.append(el('div', { style:'display:flex;gap:10px;align-items:center;flex-wrap:wrap;' }, selAb,
-    el('span', { class:'sub', style:'font-size:11px;' }, 'Da chi lo compriamo di solito: la mail dal menu sullo stato parte già indirizzata, e il nuovo OF d’acquisto lo propone a lui.')));
+  const abCella = !abOk ? el('span', { class:'sub' }, 'non leggibile')
+    : sbloccato && puoAb ? selAb
+    : el('span', { style: abPrima ? '' : 'color:var(--mut);' }, abPrima || (m ? '—' : '— (non in anagrafica)'));
 
-  // ── CODICI FORNITORE (admin) ──
-  const codiciOk = state.codiciFornitore != null;
+  // Codici fornitore: in lettura una riga per codice, sbloccati le caselle (admin).
   let righe = codiciOk ? codiciFornitoreDi(cod).map(x => ({ id: x.id, azienda_id: x.azienda_id, codice_fornitore: x.codice_fornitore, nota: x.nota || '' })) : [];
   const prima = righe.map(r => ({ ...r }));
-  const lista = el('div');
+  const listaCodici = el('div');
   const C = 'display:grid;grid-template-columns:minmax(180px,1fr) 170px minmax(120px,1fr) 28px;gap:6px;align-items:center;';
-  const disegna = () => {
-    lista.innerHTML = '';
-    lista.append(titoloSez('Codici fornitore'));
-    if (!codiciOk) { lista.append(el('div', { class:'sub', style:'font-size:12px;' }, 'Non attivi: manca lo SQL migrazione-codici-fornitore.sql.')); return; }
-    if (!righe.length) lista.append(el('div', { class:'sub', style:'font-size:12px;padding:2px 0 6px;' },
-      admin ? 'Nessuno: «+ Codice fornitore» per aggiungerne.' : 'Nessun codice fornitore.'));
-    else lista.append(el('div', { style: C + 'border-bottom:1px solid var(--brd);padding-bottom:3px;' }, et('Fornitore'), et('Suo codice'), et('Nota'), el('span')));
+  const disegnaCodici = () => {
+    listaCodici.innerHTML = '';
+    if (!codiciOk) { listaCodici.append(el('span', { class:'sub' }, 'non attivi (manca lo SQL migrazione-codici-fornitore.sql)')); return; }
+    if (!(sbloccato && admin)) {
+      if (!righe.length) { listaCodici.append(el('span', { style:'color:var(--mut);' }, '—')); return; }
+      righe.forEach(r => listaCodici.append(el('div', { style:'display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;padding:1px 0;' },
+        el('span', { class:'mono', style:'font-weight:700;' }, r.codice_fornitore),
+        el('span', {}, nomeAziendaDi(r.azienda_id)),
+        r.nota ? el('span', { class:'sub', style:'font-size:11px;' }, r.nota) : '')));
+      return;
+    }
+    if (righe.length) listaCodici.append(el('div', { style: C + 'border-bottom:1px solid var(--brd);padding-bottom:3px;' }, et('Fornitore'), et('Suo codice'), et('Nota'), el('span')));
     righe.forEach((r, i) => {
-      if (!admin) {
-        lista.append(el('div', { style: C + 'padding:4px 0;font-size:12px;' }, el('span', {}, nomeAziendaDi(r.azienda_id)),
-          el('span', { class:'mono', style:'font-weight:700;' }, r.codice_fornitore), el('span', { class:'sub' }, r.nota || ''), el('span')));
-        return;
-      }
       const sel = el('select', { style:'font-size:12px;' }, el('option', { value:'' }, '— fornitore —'),
         ...fornitori.map(a => el('option', { value: a.id }, a.nome)));
       if (r.azienda_id && !fornitori.some(a => a.id === r.azienda_id)) sel.append(el('option', { value: r.azienda_id }, nomeAziendaDi(r.azienda_id)));
       sel.value = r.azienda_id || '';
-      sel.onchange = () => { r.azienda_id = sel.value; };
+      sel.onchange = () => { r.azienda_id = sel.value; aggiornaSalva(); };
       const inC = el('input', { type:'text', class:'mono', value: r.codice_fornitore, style:'font-size:12px;', placeholder:'come lo scrive lui' });
-      inC.oninput = () => { r.codice_fornitore = inC.value; };
+      inC.oninput = () => { r.codice_fornitore = inC.value; aggiornaSalva(); };
       const inN = el('input', { type:'text', value: r.nota, style:'font-size:12px;', placeholder:'facoltativa' });
-      inN.oninput = () => { r.nota = inN.value; };
-      lista.append(el('div', { style: C + 'padding:3px 0;' }, sel, inC, inN,
-        el('button', { type:'button', class:'btnsm', style:'padding:0 6px;', title:'Togli', onclick: () => { righe.splice(i, 1); disegna(); } }, '✕')));
+      inN.oninput = () => { r.nota = inN.value; aggiornaSalva(); };
+      listaCodici.append(el('div', { style: C + 'padding:3px 0;' }, sel, inC, inN,
+        el('button', { type:'button', class:'btnsm', style:'padding:0 6px;', title:'Togli', onclick: () => { righe.splice(i, 1); disegnaCodici(); aggiornaSalva(); } }, '✕')));
     });
-    if (admin) lista.append(el('button', { type:'button', class:'btnsm', style:'margin-top:6px;',
-      onclick: () => { righe.push({ azienda_id:'', codice_fornitore:'', nota:'' }); disegna(); } }, '+ Codice fornitore'));
+    listaCodici.append(el('button', { type:'button', class:'btnsm', style:'margin-top:6px;',
+      onclick: () => { righe.push({ azienda_id:'', codice_fornitore:'', nota:'' }); disegnaCodici(); aggiornaSalva(); } }, '+ Codice fornitore'));
   };
-  disegna();
-  v.corpo.append(lista);
 
-  // ── GIACENZA UNICA (20 nov): specchio Alnus + movimenti del gestionale ──
-  const giacBox = el('div', { class:'sub', style:'font-size:12px;' }, 'Leggo la giacenza…');
-  v.corpo.append(titoloSez('Giacenza'), giacBox);
-  const doveBox = el('div', {});
-  v.corpo.append(titoloSez('Dove si trova'), doveBox);
-  giacenzaUnicaOra(cod).then(u => {
-    giacBox.replaceChildren(rigaGiacenzaUnica(u, (m && m.um) || (movD && movD.um) || ''));
-    doveBox.replaceChildren(riquadroDoveSiTrova(cod, (m && m.um) || (movD && movD.um) || ''));
-  }).catch(e => { giacBox.textContent = 'Giacenza non calcolabile: ' + (e.message || e); });
+  const testata = el('div', { style:'border:1px solid var(--brd);border-radius:10px;padding:12px 14px;background:var(--sur2);'
+    + 'display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 18px;' },
+    voce('Codice', el('span', { class:'mono', style:'font-size:16px;font-weight:700;' }, cod)),
+    voce('Descrizione', el('span', { style:'font-size:14px;font-weight:600;' + (descr ? '' : 'color:var(--mut);') }, descr || 'Descrizione non nota'), 2),
+    el('div', { style:'display:flex;justify-content:flex-end;align-items:flex-start;gap:6px;flex-wrap:wrap;' },
+      prodotto && !schedaTecnica ? el('span', { class:'badge bok', title:'Ha la scheda prodotto (distinta, lavorazioni, prezzi)' }, 'nostro prodotto') : '',
+      !m && !prodotto ? el('span', { class:'badge bgry' }, 'non in anagrafica') : '',
+      prodotto && admin && !schedaTecnica ? el('button', { type:'button', class:'btnp',
+        onclick: vaiA(() => { v.chiudi(); openArticoloModal(prodotto); }) }, '⚙ Scheda prodotto') : ''),
+    voce('Tipo', tipoCella),
+    voce('UM', el('span', { class:'mono' }, um || '—')),
+    voce('Fornitore abituale', abCella, 2),
+    voce('Codici fornitore', listaCodici, 4));
+  disegnaCodici();
+  v.corpo.append(testata);
 
-  // ── ULTIMI MOVIMENTI (19 nov, Nico) ──
-  v.corpo.append(titoloSez('Ultimi movimenti'));
-  if (!Array.isArray(state.movimenti)) v.corpo.append(el('div', { class:'sub', style:'font-size:12px;' }, 'Movimenti non letti.'));
-  else if (!movCod.length) v.corpo.append(el('div', { class:'sub', style:'font-size:12px;' }, 'Nessun movimento di questo codice nel gestionale.'));
+  // ── 2. RIQUADRI DEI NUMERI ──
+  const g = treGiacenzeFn()({ codice: cod });
+  const fabb = fabbisognoPerCodice().get(cod) || null;
+  const det = fabb ? matMancaDettaglio(fabb) : null;
+  const cat = fabb ? mancanteCategoria(fabb) : null;
+  const eti = cat ? (MAT_CAT_ETI[cat] || MAT_CAT_ETI.da_ordinare) : null;
+  const u_ = um ? ' ' + um : '';
+  const riquadro = (etichetta, valore, colore, tit) => el('div', { title: tit || '',
+    style:'flex:1 1 120px;border:1px solid var(--brd);border-radius:10px;padding:8px 12px;min-width:0;' },
+    el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' }, etichetta),
+    el('div', { class:'mono', style:'font-size:20px;font-weight:700;margin-top:2px;' + (colore ? 'color:' + colore + ';' : '') }, valore));
+  const numeri = el('div', { style:'display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;' },
+    riquadro('Libero', g.libero == null ? '—' : nf(g.libero), g.libero == null ? 'var(--mut)' : g.libero <= 0 ? 'var(--red)' : '', 'Sullo scaffale, a disposizione di tutte le commesse'),
+    riquadro('WIP', g.wip > 0 ? nf(g.wip) : '—', g.wip > 0 ? 'var(--or)' : 'var(--mut)', 'Già di una commessa: in reparto o presso i terzisti'),
+    riquadro('Totale', g.totale == null ? '—' : nf(g.totale), '', 'Libero + WIP'),
+    riquadro('Impegno', fabb ? nf(fabb.impegno) : '—', fabb ? '' : 'var(--mut)', 'Quanto chiedono le commesse (dal Fabbisogno)'),
+    riquadro('Manca', det && det.manca > 0 ? nf(det.manca) : '—', det && det.manca > 0 ? 'var(--red)' : 'var(--mut)',
+      det && det.manca > det.mancaAlnus ? 'Alnus ' + nf(det.mancaAlnus) + ' · ' + nf(det.extra) + ' chiesti da commesse che Alnus non vede' : 'Dal Fabbisogno'),
+    el('div', { style:'flex:1 1 120px;border:1px solid var(--brd);border-radius:10px;padding:8px 12px;min-width:0;' },
+      el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' }, 'Stato'),
+      el('div', { style:'margin-top:6px;' }, eti ? el('span', { class:'badge ' + eti.cls, title: eti.tip }, eti.txt)
+        : el('span', { class:'sub', style:'font-size:12px;' }, 'nessuna commessa lo chiede'))));
+  const giacBox = el('div', { class:'sub', style:'font-size:12px;margin-top:6px;' }, 'Leggo la giacenza…');
+  v.corpo.append(numeri, giacBox);
+  giacenzaUnicaOra(cod).then(u => giacBox.replaceChildren(rigaGiacenzaUnica(u, um)))
+    .catch(e => { giacBox.textContent = 'Giacenza non calcolabile: ' + (e.message || e); });
+
+  // ── 3. DUE COLONNE ──
+  const sx = el('div', { style:'min-width:0;' }), dx = el('div', { style:'min-width:0;' });
+  v.corpo.append(el('div', { style:'display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 24px;' }, sx, dx));
+  const riga = (stile, ...celle) => el('div', { style: stile + 'padding:4px 0;border-bottom:1px solid var(--brd);font-size:12px;' }, ...celle);
+  const link = (testo, fare, tit) => el('a', { href:'#', class:'mono', style:'font-size:11px;color:var(--blu);', title: tit || '', onclick: vaiA(fare) }, testo);
+
+  // Consegne attese e ordini fornitore (Fabbisogno: tutte, non solo la prima).
+  const cons = fabb ? mancanteConsegne(fabb) : [];
+  const oggi = toLocalISO(new Date());
+  sx.append(titoloSez('In arrivo', cons.length ? 'consegne attese dagli ordini fornitore' : ''));
+  if (!fabb) sx.append(vuotoSub('Non è nel fabbisogno: nessuna commessa aperta lo chiede.'));
+  else if (!cons.length) sx.append(vuotoSub(cat === 'da_ordinare' ? 'Nessun ordine: è da ordinare.' : 'Nessuna consegna attesa.'));
   else {
-    const nf = (n) => Number(n || 0).toLocaleString('it-IT', { maximumFractionDigits: 3 });
+    const CC = 'display:grid;grid-template-columns:90px 80px 120px minmax(0,1fr);gap:8px;align-items:center;';
+    sx.append(el('div', { style: CC + 'border-bottom:1px solid var(--brd);padding-bottom:3px;' }, et('Consegna'), et('Q.tà', 1), et('Ordine'), et('Fornitore')));
+    cons.forEach(c => sx.append(riga(CC,
+      el('span', { class:'mono', style:'font-size:11px;' + (c.data < oggi ? 'color:var(--red);' : '') }, fmtIT(c.data) + (c.data < oggi ? ' ⚠' : '')),
+      el('span', { class:'mono', style:'text-align:right;' }, c.qta != null ? nf(c.qta) + u_ : '—'),
+      c.ordine ? link(c.ordine + ' ↗', () => { v.chiudi(); apriOfDaNumero(c.ordine); }, 'Apri l’ordine') : el('span', { class:'sub' }, '—'),
+      el('span', { class:'sub', style:'font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, c.fornitore || ''))));
+  }
+
+  // Commesse aperte (non spedite ne' annullate) con il codice nella loro lista.
+  const usi = usiArticolo(cod);
+  sx.append(titoloSez('Commesse che lo usano', usi.commesse.length ? String(usi.commesse.length) : ''));
+  if (!usi.commesse.length) sx.append(vuotoSub('Nessuna commessa aperta lo ha in lista.'));
+  else {
+    const CO = 'display:grid;grid-template-columns:130px minmax(0,1fr) 90px 80px;gap:8px;align-items:center;';
+    sx.append(el('div', { style: CO + 'border-bottom:1px solid var(--brd);padding-bottom:3px;' }, et('Commessa'), et('Cliente'), et('In lista', 1), et('Consegna')));
+    usi.commesse.slice().sort((a, b) => String(a.scadenza || '9999').localeCompare(String(b.scadenza || '9999'))).forEach(o => {
+      const q = (o.materiali || []).filter(r => chiaveCodice(r.codice) === cod).reduce((s, r) => s + (Number(r.qta) || 0), 0);
+      sx.append(riga(CO,
+        link((o.numero_ordine || '—') + '/' + (o.pos || '—'), () => { v.chiudi(); openOperazioneModal(o, { scheda:'mat' }); }, 'Apri la commessa'),
+        el('span', { style:'font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, nomeAziendaDi(o.cliente_id) || '—'),
+        el('span', { class:'mono', style:'text-align:right;' }, nf(q) + u_),
+        el('span', { class:'mono', style:'font-size:11px;' }, o.scadenza ? fmtIT(o.scadenza) : '—')));
+    });
+  }
+
+  // Distinte in cui e' usato: un livello (i prodotti e semilavorati che lo hanno nella
+  // loro distinta). Clic = la scheda di quel codice, nella stessa finestra.
+  const figliDi = new Map();
+  try { applicaDistinteProdotti(figliDi, state.articoli); } catch (e) {}
+  const padri = [];
+  figliDi.forEach((figli, padre) => {
+    const q = (figli || []).filter(f => chiaveCodice(f.figlio) === cod).reduce((s, f) => s + (Number(f.qta) || 0), 0);
+    if ((figli || []).some(f => chiaveCodice(f.figlio) === cod)) padri.push({ padre, qta: q, art: (state.articoli || []).find(a => a.codice === padre) || null });
+  });
+  padri.sort((a, b) => String(a.padre).localeCompare(String(b.padre), 'it', { numeric:true }));
+  sx.append(titoloSez('Usato nelle distinte', padri.length ? String(padri.length) : ''));
+  if (!padri.length) sx.append(vuotoSub('In nessuna distinta dei nostri prodotti.'));
+  else {
+    const CD = 'display:grid;grid-template-columns:170px minmax(0,1fr) 80px;gap:8px;align-items:center;';
+    sx.append(el('div', { style: CD + 'border-bottom:1px solid var(--brd);padding-bottom:3px;' }, et('Prodotto'), et('Descrizione'), et('Per pz', 1)));
+    padri.forEach(p => sx.append(riga(CD,
+      link(p.padre, () => apriSchedaCodice(p.padre, v), 'Apri la scheda di ' + p.padre),
+      el('span', { style:'font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' + (p.art && p.art.attivo === false ? 'color:var(--mut);' : '') },
+        ((p.art && p.art.descrizione) || '') + (p.art && p.art.attivo === false ? ' (disattivato)' : '')),
+      el('span', { class:'mono', style:'text-align:right;' }, nf(p.qta) + u_))));
+  }
+
+  // Dove si trova (sede, reparto, terzisti) e ultimi movimenti (19 nov, Nico).
+  dx.append(titoloSez('Dove si trova'), riquadroDoveSiTrova(cod, um));
+  dx.append(titoloSez('Ultimi movimenti'));
+  if (!Array.isArray(state.movimenti)) dx.append(vuotoSub('Movimenti non letti.'));
+  else if (!movCod.length) dx.append(vuotoSub('Nessun movimento di questo codice nel gestionale.'));
+  else {
     const saldo = inConto(movCod).reduce((a, x) => a + (Number(x.qta) || 0), 0);
     const ultimi = movCod.slice().sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')) || String(b.creato_il || '').localeCompare(String(a.creato_il || ''))).slice(0, 10);
-    const CM = 'display:grid;grid-template-columns:78px 96px 70px minmax(130px,1fr) minmax(110px,.9fr);gap:8px;align-items:center;';
-    const box = el('div', { style:'font-size:12px;' },
-      el('div', { style: CM + 'border-bottom:1px solid var(--brd);padding-bottom:3px;' }, et('Data'), et('Tipo'), et('Q.tà', 1), et('Documento'), et('Da / dove')));
+    const CM = 'display:grid;grid-template-columns:74px 92px 70px minmax(0,1fr) minmax(0,.9fr);gap:8px;align-items:center;';
+    dx.append(el('div', { style: CM + 'border-bottom:1px solid var(--brd);padding-bottom:3px;' }, et('Data'), et('Tipo'), et('Q.tà', 1), et('Documento'), et('Da / dove')));
     ultimi.forEach(x => {
       const e = MOV_TIPO_ETI[x.tipo] || { txt: x.tipo || '—', cls:'bgry' };
       const q = Number(x.qta) || 0;
-      box.append(el('div', { style: CM + 'padding:3px 0;border-bottom:1px solid var(--brd);', title: x.note || '' },
+      const r = riga(CM,
         el('span', { class:'mono', style:'font-size:11px;' }, x.data ? fmtIT(String(x.data).slice(0, 10)) : '—'),
         el('span', {}, el('span', { class:'badge ' + e.cls }, e.txt)),
-        el('span', { class:'mono', style:'text-align:right;font-weight:700;color:' + (q < 0 ? 'var(--red)' : 'var(--grn)') + ';' }, (q > 0 ? '+' : '') + nf(q) + (x.um ? ' ' + x.um : '')),
+        el('span', { class:'mono', style:'text-align:right;font-weight:700;color:' + (q < 0 ? 'var(--red)' : 'var(--grn)') + ';' }, (q > 0 ? '+' : '') + nf(q)),
         el('span', { class:'mono', style:'font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' },
           x.documento_numero ? (x.documento_tipo || 'DOC') + ' ' + x.documento_numero : (x.documento_tipo || '—')),
         el('span', { class:'sub', style:'font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' },
-          [x.presso_id ? dovePosto(x.presso_id) : (x.mittente || 'sede'), x.fuori_giacenza ? 'fuori giacenza' : ''].filter(Boolean).join(' · '))));
+          [x.presso_id ? dovePosto(x.presso_id) : (x.mittente || 'sede'), x.fuori_giacenza ? 'fuori giacenza' : ''].filter(Boolean).join(' · ')));
+      r.title = x.note || '';
+      dx.append(r);
     });
-    v.corpo.append(box, el('div', { style:'display:flex;justify-content:space-between;align-items:center;margin-top:6px;font-size:12px;' },
+    dx.append(el('div', { style:'display:flex;justify-content:space-between;align-items:center;margin-top:6px;font-size:12px;' },
       el('span', { class:'sub' }, movCod.length + (movCod.length === 1 ? ' movimento' : ' movimenti') + ' · saldo nel gestionale ' + nf(saldo)),
-      el('a', { href:'#', onclick: (ev) => { ev.preventDefault(); v.chiudi(); movCerca = cod; movFiltroDoc = ''; movFiltroTipo = ''; movFiltroMitt = ''; movFiltroOrd = ''; movQuante = 400; selectTab('movimenti'); } }, 'Tutti in Movimenti →')));
+      el('a', { href:'#', onclick: vaiA(() => { v.chiudi(); movCerca = cod; movFiltroDoc = ''; movFiltroTipo = ''; movFiltroMitt = ''; movFiltroOrd = ''; movQuante = 400; selectTab('movimenti'); }) }, 'Tutti in Movimenti →')));
   }
 
-  // ── SALVA ──
+  // ── PIEDE ──
   const msg = el('span', { class:'sub', style:'margin-right:auto;font-size:12px;' });
-  const puoAb = abOk && !!m;
-  v.piede.append(msg, el('button', { class:'btng', onclick: v.chiudi }, (admin || puoAb) ? 'Annulla' : 'Chiudi'));
-  if (!admin && !puoAb) return;
   const ok = el('button', { class:'btnp' }, '💾 Salva');
+  const firma = (rr) => JSON.stringify(rr.map(r => [r.id || '', r.azienda_id || '', String(r.codice_fornitore || '').trim(), String(r.nota || '').trim()]));
+  const firmaPrima = firma(prima);
+  modificata = () => (tipoDaDare && selTipoArt.value !== tipoPrima) || (puoAb && selAb.value !== abValoreIniziale) || (admin && codiciOk && firma(righe) !== firmaPrima);
+  function aggiornaSalva() {
+    const mod = modificata();
+    ok.textContent = mod ? '💾 Salva *' : '💾 Salva';
+    ok.style.background = mod ? 'var(--or)' : '';
+  }
+  selTipoArt.addEventListener('change', aggiornaSalva);
+  selAb.addEventListener('change', aggiornaSalva);
+  if (!sbloccato) {
+    v.piede.append(msg, el('button', { class:'btng', onclick: v.chiudi }, 'Chiudi'));
+    if (modificabile) v.piede.append(el('button', { class:'btnp', title:'I campi modificabili diventano caselle, al loro posto',
+      onclick: () => apriSchedaCodice(cod, v, { sblocca: true }) }, '🔓 Sblocca per modificare'));
+    return;
+  }
+  v.piede.append(msg, el('button', { class:'btng', title:'Torna in lettura senza salvare',
+    onclick: () => esci(() => apriSchedaCodice(cod, v)) }, '🔒 Blocca'), ok);
   ok.onclick = async () => {
     // Il TIPO prima di tutto: si da' una volta sola, quindi si conferma sempre.
     const tipoNuovo = tipoDaDare ? selTipoArt.value : tipoPrima;
     if (tipoNuovo !== tipoPrima) {
-      const u = usiArticolo(cod);
-      {
-        const scelta = await chiediConferma({ titolo: 'Dare il tipo ' + tipoNuovo + ' a ' + cod + '?',
-          testo: 'Dopo non si cambia più da qui.\n'
-            + (u.commesse.length ? 'È nella lista di ' + u.commesse.length + (u.commesse.length === 1 ? ' commessa aperta' : ' commesse aperte') + ': '
-              + u.commesse.slice(0, 6).map(o => (o.numero_ordine || '') + '/' + (o.pos || '')).join(', ') + (u.commesse.length > 6 ? '…' : '') + '.\n' : '')
-            + (u.movimenti ? 'Ha ' + u.movimenti + (u.movimenti === 1 ? ' movimento' : ' movimenti') + ' di magazzino.\n' : '')
-            + '\nListe, lotti e giacenza lo tratteranno da ' + tipoNuovo + ' da adesso (per esempio un MAC non va in giacenza).',
-          conferma: 'Dai il tipo' });
-        if (scelta !== 'conferma') return;
-      }
+      const scelta = await chiediConferma({ titolo: 'Dare il tipo ' + tipoNuovo + ' a ' + cod + '?',
+        testo: 'Dopo non si cambia più da qui.\n'
+          + (usi.commesse.length ? 'È nella lista di ' + usi.commesse.length + (usi.commesse.length === 1 ? ' commessa aperta' : ' commesse aperte') + ': '
+            + usi.commesse.slice(0, 6).map(o => (o.numero_ordine || '') + '/' + (o.pos || '')).join(', ') + (usi.commesse.length > 6 ? '…' : '') + '.\n' : '')
+          + (usi.movimenti ? 'Ha ' + usi.movimenti + (usi.movimenti === 1 ? ' movimento' : ' movimenti') + ' di magazzino.\n' : '')
+          + '\nListe, lotti e giacenza lo tratteranno da ' + tipoNuovo + ' da adesso (per esempio un MAC non va in giacenza).',
+        conferma: 'Dai il tipo' });
+      if (scelta !== 'conferma') return;
     }
     const valide = righe.filter(r => r.azienda_id || String(r.codice_fornitore || '').trim());
     const chiave = (r) => r.azienda_id + '|' + chiaveCodice(r.codice_fornitore);
@@ -13065,7 +13198,7 @@ async function apriSchedaCodice(codice) {
         await impostaFornitoreAbituale([cod], selAb.value, false);
         if (matAbituali) { if (selAb.value) matAbituali.set(cod, selAb.value); else matAbituali.delete(cod); }
       }
-      if (admin && codiciOk) {
+      if (admin && codiciOk && firma(righe) !== firmaPrima) {
         const tenute = new Set(valide.filter(r => r.id).map(r => r.id));
         const via = prima.filter(p => !tenute.has(p.id)).map(p => p.id);
         if (via.length) {
@@ -13074,28 +13207,27 @@ async function apriSchedaCodice(codice) {
           if ((data || []).length !== via.length) throw new Error('non autorizzato a togliere (serve un admin)');
         }
         for (const r of valide) {
-          const riga = { codice: cod, azienda_id: r.azienda_id, codice_fornitore: String(r.codice_fornitore).trim(), nota: String(r.nota || '').trim() || null };
+          const rigaDb = { codice: cod, azienda_id: r.azienda_id, codice_fornitore: String(r.codice_fornitore).trim(), nota: String(r.nota || '').trim() || null };
           const p = r.id ? prima.find(z => z.id === r.id) : null;
-          if (p && p.azienda_id === riga.azienda_id && p.codice_fornitore === riga.codice_fornitore && (p.nota || null) === riga.nota) continue;
+          if (p && p.azienda_id === rigaDb.azienda_id && p.codice_fornitore === rigaDb.codice_fornitore && (p.nota || null) === rigaDb.nota) continue;
           const { data, error } = r.id
-            ? await sb.from('codici_fornitore').update(riga).eq('id', r.id).select('id')
-            : await sb.from('codici_fornitore').insert(riga).select('id');
+            ? await sb.from('codici_fornitore').update(rigaDb).eq('id', r.id).select('id')
+            : await sb.from('codici_fornitore').insert(rigaDb).select('id');
           if (error) throw error;
           if (!(data || []).length) throw new Error('non autorizzato a scrivere (serve un admin)');
         }
         await caricaCodiciFornitore();
       }
-      v.chiudi();
       toast('Scheda di ' + cod + ' salvata', 'ok');
       // La colonna Fornitore delle liste si aggiorna ridisegnando la scheda aperta.
       if (state.currentTab) renderTab(state.currentTab);
+      apriSchedaCodice(cod, v);
     } catch (e) {
-      ok.disabled = false; ok.textContent = '💾 Salva';
+      ok.disabled = false; aggiornaSalva();
       msg.textContent = /duplicate|unique/i.test(e.message || '') ? 'Quel codice di quel fornitore è già su un altro nostro codice' : (e.message || String(e));
       msg.style.color = 'var(--red)';
     }
   };
-  v.piede.append(ok);
 }
 
 // Il menu vero e proprio, sotto la cella cliccata.
