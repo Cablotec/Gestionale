@@ -4240,7 +4240,7 @@ function pannelloMagazzinoProdotto(a) {
   const box = el('div', {});
   const cod = String(a.codice || '').trim().toUpperCase();
   const etiOp = (o) => (o.numero_ordine || '—') + (o.pos ? '/' + o.pos : '');
-  const apriOp = (o) => { closeModal(); openOperazioneModal(o); };
+  const apriOp = (o) => openOperazioneModal(o);   // sopra la scheda prodotto (4 dic)
   // 1. La giacenza, e da cosa e' fatta.
   if (!Array.isArray(state.movimenti)) {
     box.append(el('div', { class: 'sub' }, 'Movimenti non letti: la giacenza non si può dire. Riprova dopo «⟳ Aggiorna» in Movimenti.'));
@@ -9320,7 +9320,7 @@ async function apriDettaglioOf(of, poi, opts, v0) {
   v.corpo.append(el('div', { style: 'margin-top:12px;' },
     el('div', { style: 'font-weight:700;font-size:13px;margin-bottom:4px;' }, 'Commesse collegate'),
     commesse.length ? el('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;' }, ...commesse.map(o => el('button', { type: 'button', class: 'btnsm',
-      title: 'Apri la commessa', onclick: () => { if (!lascia()) return; v.chiudi(); openOperazioneModal(o, { scheda: 'mat' }); } },
+      title: 'Apri la commessa', onclick: () => openOperazioneModal(o, { scheda: 'mat' }) },
       (o.numero_ordine || '') + (o.pos ? '/' + o.pos : '') + (o.stato && o.stato !== 'aperta' ? ' · ' + o.stato : ''))))
       : el('div', { class: 'sub', style: 'font-size:12px;' }, 'Nessuna commessa ha questo numero nel «n. OF» del terzista.')));
 
@@ -9947,7 +9947,7 @@ function docDdtCliente(chiave) {
   const numero = String(s0.ddt).trim();
   const pezzi = speds.reduce((t, s) => t + (Number(s.quantita) || 0), 0);
   const ordini = [...new Set(speds.map(s => opDi(s.operazione_id).numero_ordine).filter(Boolean))];
-  const linkOp = (o) => o.id ? el('a', { href:'#', title:'Apri la commessa', onclick: (e) => { e.preventDefault(); if (window.__confermaChiudi) window.__confermaChiudi(); if (!document.contains(e.target)) openOperazioneModal(o, { scheda: 'mat' }); } },
+  const linkOp = (o) => o.id ? el('a', { href:'#', title:'Apri la commessa', onclick: (e) => { e.preventDefault(); openOperazioneModal(o, { scheda: 'mat' }); } },
     (o.numero_ordine || '') + '/' + (o.pos || '')) : '—';
   const articolo = (o) => { const a = (state.articoli || []).find(x => x.id === o.articolo_id) || {};
     return el('div', {}, el('span', { class:'mono', style:'font-weight:700;' }, a.codice || '—'), a.descrizione ? ' ' + a.descrizione : ''); };
@@ -12952,7 +12952,8 @@ async function apriSchedaCodice(codice, v0, opts) {
   };
   v.guardia = () => esci(v.chiudi);
   window.__confermaChiudi = () => esci(v.chiudi);
-  const vaiA = (fare) => (ev) => { if (ev) { ev.preventDefault(); ev.stopPropagation(); } esci(fare); };
+  // I link aprono SOPRA (la scheda resta sotto, con le sue modifiche): niente domanda.
+  const vaiA = (fare) => (ev) => { if (ev) { ev.preventDefault(); ev.stopPropagation(); } fare(); };
 
   // ── 1. TESTATA ──
   const voce = (etichetta, contenuto, span) => el('div', { style:'min-width:0;grid-column:span ' + (span || 1) + ';' },
@@ -13024,7 +13025,7 @@ async function apriSchedaCodice(codice, v0, opts) {
       prodotto && !schedaTecnica ? el('span', { class:'badge bok', title:'Ha la scheda prodotto (distinta, lavorazioni, prezzi)' }, 'nostro prodotto') : '',
       !m && !prodotto ? el('span', { class:'badge bgry' }, 'non in anagrafica') : '',
       prodotto && admin && !schedaTecnica ? el('button', { type:'button', class:'btnp',
-        onclick: vaiA(() => { v.chiudi(); openArticoloModal(prodotto); }) }, '⚙ Scheda prodotto') : ''),
+        onclick: vaiA(() => openArticoloModal(prodotto)) }, '⚙ Scheda prodotto') : ''),
     voce('Tipo', tipoCella),
     voce('UM', el('span', { class:'mono' }, um || '—')),
     voce('Fornitore abituale', abCella, 2),
@@ -13077,7 +13078,7 @@ async function apriSchedaCodice(codice, v0, opts) {
     cons.forEach(c => sx.append(riga(CC,
       el('span', { class:'mono', style:'font-size:11px;' + (c.data < oggi ? 'color:var(--red);' : '') }, fmtIT(c.data) + (c.data < oggi ? ' ⚠' : '')),
       el('span', { class:'mono', style:'text-align:right;' }, c.qta != null ? nf(c.qta) + u_ : '—'),
-      c.ordine ? link(c.ordine + ' ↗', () => { v.chiudi(); apriOfDaNumero(c.ordine); }, 'Apri l’ordine') : el('span', { class:'sub' }, '—'),
+      c.ordine ? link(c.ordine + ' ↗', () => apriOfDaNumero(c.ordine), 'Apri l’ordine') : el('span', { class:'sub' }, '—'),
       el('span', { class:'sub', style:'font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, c.fornitore || ''))));
   }
 
@@ -13091,7 +13092,7 @@ async function apriSchedaCodice(codice, v0, opts) {
     usi.commesse.slice().sort((a, b) => String(a.scadenza || '9999').localeCompare(String(b.scadenza || '9999'))).forEach(o => {
       const q = (o.materiali || []).filter(r => chiaveCodice(r.codice) === cod).reduce((s, r) => s + (Number(r.qta) || 0), 0);
       sx.append(riga(CO,
-        link((o.numero_ordine || '—') + '/' + (o.pos || '—'), () => { v.chiudi(); openOperazioneModal(o, { scheda:'mat' }); }, 'Apri la commessa'),
+        link((o.numero_ordine || '—') + '/' + (o.pos || '—'), () => openOperazioneModal(o, { scheda:'mat' }), 'Apri la commessa'),
         el('span', { style:'font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, nomeAziendaDi(o.cliente_id) || '—'),
         el('span', { class:'mono', style:'text-align:right;' }, nf(q) + u_),
         el('span', { class:'mono', style:'font-size:11px;' }, o.scadenza ? fmtIT(o.scadenza) : '—')));
@@ -13114,7 +13115,7 @@ async function apriSchedaCodice(codice, v0, opts) {
     const CD = 'display:grid;grid-template-columns:170px minmax(0,1fr) 80px;gap:8px;align-items:center;';
     sx.append(el('div', { style: CD + 'border-bottom:1px solid var(--brd);padding-bottom:3px;' }, et('Prodotto'), et('Descrizione'), et('Per pz', 1)));
     padri.forEach(p => sx.append(riga(CD,
-      link(p.padre, () => apriSchedaCodice(p.padre, v), 'Apri la scheda di ' + p.padre),
+      link(p.padre, () => apriSchedaCodice(p.padre), 'Apri la scheda di ' + p.padre),
       el('span', { style:'font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' + (p.art && p.art.attivo === false ? 'color:var(--mut);' : '') },
         ((p.art && p.art.descrizione) || '') + (p.art && p.art.attivo === false ? ' (disattivato)' : '')),
       el('span', { class:'mono', style:'text-align:right;' }, nf(p.qta) + u_))));
@@ -13146,7 +13147,7 @@ async function apriSchedaCodice(codice, v0, opts) {
     });
     dx.append(el('div', { style:'display:flex;justify-content:space-between;align-items:center;margin-top:6px;font-size:12px;' },
       el('span', { class:'sub' }, movCod.length + (movCod.length === 1 ? ' movimento' : ' movimenti') + ' · saldo nel gestionale ' + nf(saldo)),
-      el('a', { href:'#', onclick: vaiA(() => { v.chiudi(); movCerca = cod; movFiltroDoc = ''; movFiltroTipo = ''; movFiltroMitt = ''; movFiltroOrd = ''; movQuante = 400; selectTab('movimenti'); }) }, 'Tutti in Movimenti →')));
+      el('a', { href:'#', onclick: (ev) => { ev.preventDefault(); esci(() => { chiudiTutteLeFinestre(); movCerca = cod; movFiltroDoc = ''; movFiltroTipo = ''; movFiltroMitt = ''; movFiltroOrd = ''; movQuante = 400; selectTab('movimenti'); }); } }, 'Tutti in Movimenti →')));
   }
 
   // ── PIEDE ──
@@ -19154,7 +19155,7 @@ function openOrdineClienteModal(clienteId, numeroOrdine) {
       el('td', { class:'tc' }, el('span', { class:'badge ' + stR.badge }, stR.label.toLowerCase())),
       el('td', { class:'tc' }, riv ? '' : el('button', { type:'button', class:'btnsm', style:'padding:0 6px;',
         title:'Apri la commessa (ciclo produttivo, lavorazione, consuntivo)',
-        onclick: async () => { if (mod.size) { await chiudi(); if (document.querySelector('#modal-root .modal')) return; } else closeModal(); openOperazioneModal(o); } }, '↗')),
+        onclick: () => openOperazioneModal(o) }, '↗')),
     ));
   });
   tbl.append(tb);
@@ -22585,7 +22586,7 @@ function openOperazioneModal(o, opts) {
       // di spedire dall'ordine, ci torneremo piu' avanti"): niente form, niente conferma
       // delle preparate. Si spedisce da Documenti → «＋ DDT in uscita» (dagli ordini).
       if (daSpedire > 0) spedBox.append(el('div', { class:'sub', style:'font-size:12px;' },
-        'Si spedisce da ', el('a', { href:'#', style:'color:var(--acc);', onclick: (e) => { e.preventDefault(); closeModal(); selectTab('documenti'); } },
+        'Si spedisce da ', el('a', { href:'#', style:'color:var(--acc);', onclick: (e) => { e.preventDefault(); chiudiTutteLeFinestre(); selectTab('documenti'); } },
           'Documenti → ＋ DDT in uscita'), ' (dagli ordini del cliente): qui compare il risultato.'));
     };
 
@@ -24331,18 +24332,60 @@ async function toggleRuolo(u) {
   renderTab('operatori');
 }
 
+// ⚠⚠ FINESTRE UNA SOPRA L'ALTRA (4 dic, Nico: "quando clicco un campo che apre una
+// scheda, finita di consultarla, se la chiudo mi chiude tutto"). Prima `openModal`
+// svuotava `#modal-root`: aprire la commessa dall'ordine intero, dalla scheda del
+// codice o da un DDT si portava via la finestra da cui si veniva. Ora:
+//   - una finestra aperta da un CLIC DENTRO un'altra finestra le si mette SOPRA
+//     (`bg._sopra` ricorda guardia ed Esc di quella sotto); chiusa, si torna a quella;
+//   - stesso titolo della finestra in cima = e' la stessa che si ridisegna: la sostituisce;
+//   - aperta fuori da un clic in finestra (dalla lista, dopo un salvataggio) = come prima,
+//     prende il posto di tutto.
+// `closeModal()` chiude solo la finestra in cima se e' «sopra», altrimenti tutto come
+// prima. Per uscire da tutte (cambio scheda dal link di una finestra):
+// `chiudiTutteLeFinestre()`. Chi apre una finestra da un link NON chiuda prima la sua.
+// ⚠ Il clic si riconosce da `window.event`, che c'e' solo DURANTE il clic: un `await`
+// prima di `openModal` lo perde e la finestra prende il posto di tutto, come prima.
+function titoloFinestra(n) { const h = n && n.querySelector && n.querySelector('.mhd h2'); return h ? h.textContent.trim() : ''; }
 function openModal(content, opts) {
-  closeModal();
+  const root = $('#modal-root');
+  const cima = root.lastElementChild;
+  const ev = window.event;
+  const daClicInFinestra = !!(cima && ev && (ev.type === 'click' || ev.type === 'dblclick')
+    && ev.target && ev.target.closest && ev.target.closest('#modal-root'));
+  const stessa = cima && titoloFinestra(cima) && titoloFinestra(cima) === titoloFinestra(content);
+  let sopra = null;
+  if (daClicInFinestra && !stessa) {
+    sopra = { guardia: window.__modalGuardia || null, conferma: window.__confermaChiudi || null };
+    window.__modalGuardia = null; window.__confermaChiudi = null;
+  } else if (cima && cima._sopra) {
+    // Si ridisegna (o si sostituisce) la finestra «sopra»: quella sotto resta.
+    sopra = cima._sopra; cima.remove();
+    window.__modalGuardia = null; window.__confermaChiudi = null;
+  } else closeModal();
   // I modal si chiudono solo dal tasto Chiudi/✕ (e da Esc, vedi sotto).
   // Niente "click fuori = chiudi": un click sbagliato durante la compilazione
   // di un modal lungo (es. Nuova Operazione) costava troppo.
   // opts.side = true → variante pannello laterale (overlay scuro + contenuto a destra).
   const bgClass = opts && opts.side ? 'modal-bg side' : 'modal-bg';
   const bg = el('div', { class: bgClass });
+  if (sopra) bg._sopra = sopra;
   bg.append(content);
-  $('#modal-root').append(bg);
+  root.append(bg);
 }
 function closeModal() {
+  const root = $('#modal-root');
+  const cima = root.lastElementChild;
+  if (cima && cima._sopra) {
+    // Si torna alla finestra di sotto, con la sua guardia e il suo Esc.
+    cima.remove();
+    window.__modalGuardia = cima._sopra.guardia;
+    window.__confermaChiudi = cima._sopra.conferma;
+    return;
+  }
+  chiudiTutteLeFinestre();
+}
+function chiudiTutteLeFinestre() {
   // La guardia vale per il modal che sta uscendo di scena e non deve
   // sopravvivergli: chi apre il prossimo non c'entra con le sue modifiche.
   window.__modalGuardia = null;
