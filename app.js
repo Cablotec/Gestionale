@@ -4762,6 +4762,57 @@ async function caricaInviiTerzista() {
   await caricaRientriTerzista();
   await caricaOrdiniFornitore();
   await caricaCodiciFornitore();
+  await caricaCarrelloDdt();
+}
+// CARRELLO DEL DDT (4 dic, Nico: "la produzione una volta prodotto vorrebbe andare a
+// riempire questo carrello, quando è a posto si parla con chi emette il DDT"). Tabella
+// `ddt_carrello`, una riga per commessa (pezzi + note); il cliente e' quello della commessa.
+// Non muove niente: il «＋ DDT in uscita» parte con queste righe spuntate e dopo l'emissione
+// toglie dal carrello i pezzi spediti. null = tabella assente (migrazione-carrello-ddt.sql).
+async function caricaCarrelloDdt() {
+  try {
+    const { data, error } = await sb.from('ddt_carrello').select('*');
+    state.carrelloDdt = error ? null : (data || []);
+  } catch (e) { state.carrelloDdt = null; }
+}
+function carrelloDi(opId) { return (state.carrelloDdt || []).find(c => c.operazione_id === opId) || null; }
+// Quanti pezzi la commessa puo' mettere sulla bolla: le stesse regole del DDT dagli ordini
+// (OC i pronti, OD il residuo, rivendita quelli a magazzino). 0 = niente.
+function massimoCarrello(o) {
+  if (!o || o.stato === 'spedita' || o.stato === 'annullata') return 0;
+  const r = righeOrdiniDaSpedire([o], o.cliente_id, quantitaConsegnata, quantitaSpedita, disponibiliRivenditaFn())[0];
+  return r ? r.max : 0;
+}
+async function salvaCarrello(o, pezzi, note) {
+  const riga = { operazione_id: o.id, pezzi, note: String(note || '').trim() || null,
+    aggiunto_da: (state.profile && (state.profile.nome || state.profile.email)) || null, aggiunto_il: new Date().toISOString() };
+  const { data, error } = await sb.from('ddt_carrello').upsert(riga, { onConflict: 'operazione_id' }).select().single();
+  if (error) throw new Error(/ddt_carrello|PGRST205|relation/i.test(error.message || '') ? 'manca la tabella del carrello (va eseguito lo SQL migrazione-carrello-ddt.sql)' : error.message);
+  state.carrelloDdt = (state.carrelloDdt || []).filter(c => c.operazione_id !== o.id).concat(data);
+}
+async function togliCarrello(opId) {
+  const { error } = await sb.from('ddt_carrello').delete().eq('operazione_id', opId);
+  if (error) throw new Error(error.message);
+  state.carrelloDdt = (state.carrelloDdt || []).filter(c => c.operazione_id !== opId);
+}
+// Dopo un DDT: per ogni commessa spedita il carrello scende dei pezzi partiti (a zero sparisce).
+// Il DDT e' gia' scritto: se questo fallisce lo si dice, il carrello si sistema a mano.
+async function scalaCarrelloDopoDdt(spediti) {
+  if (!Array.isArray(state.carrelloDdt)) return;
+  const errori = [];
+  for (const [opId, pz] of spediti) {
+    const c = carrelloDi(opId);
+    if (!c) continue;
+    try {
+      const resto = (Number(c.pezzi) || 0) - pz;
+      if (resto > 0) {
+        const { error } = await sb.from('ddt_carrello').update({ pezzi: resto }).eq('operazione_id', opId);
+        if (error) throw error;
+        c.pezzi = resto;
+      } else await togliCarrello(opId);
+    } catch (e) { errori.push(e.message || String(e)); }
+  }
+  if (errori.length) toast('DDT registrato, ma il carrello non si è aggiornato: toglilo a mano dalla commessa (' + errori[0] + ')', 'err', 10000);
 }
 // CODICI FORNITORE (19 nov): `codici_fornitore`. null = tabella assente
 // (strumenti/migrazione-codici-fornitore.sql non eseguita) o illeggibile.
@@ -10986,6 +11037,101 @@ const CAUSALI_DDT_USCITA = ['Vendita', 'Reso da C/L', 'Reso', 'Conto visione', '
 // lavorata sul materiale del cliente che torna al cliente (gli OD di JMA; in Alnus UC2, la
 // vendita e' UC1). La causale si salva sulla spedizione (`spedizioni.causale`).
 const CAUSALI_DDT_DA_ORDINI = ['Vendita', 'Reso da C/L'];
+// 🛒 IL CARRELLO NELLA COMMESSA (4 dic): riquadro Spedizione del Ciclo produttivo. Si legge
+// e si modifica nello stesso posto (pezzi e note diventano caselle, «💾 Salva» / «✕ Annulla»).
+// Pezzi al massimo come il DDT dagli ordini (`massimoCarrello`): oltre, non si salva.
+function riquadroCarrelloCommessa(o, ridisegna) {
+  const box = el('div', { style:'margin:4px 0 10px;padding:6px 10px;border:1px dashed var(--brd);border-radius:6px;font-size:12px;' });
+  if (!Array.isArray(state.carrelloDdt)) {
+    box.append(el('span', { class:'sub' }, '🛒 Carrello del DDT non disponibile (manca lo SQL migrazione-carrello-ddt.sql).'));
+    return box;
+  }
+  const c = carrelloDi(o.id);
+  const max = massimoCarrello(o);
+  const disegnaLettura = () => {
+    box.innerHTML = '';
+    if (!c) {
+      if (max <= 0) { box.append(el('span', { class:'sub' }, '🛒 Niente da mettere nel DDT: prima la produzione.')); return; }
+      box.append(el('div', { style:'display:flex;align-items:center;gap:10px;' },
+        el('span', { class:'sub' }, '🛒 Pronti per la prossima bolla: ' + nfIT(max) + ' pz'),
+        el('button', { type:'button', class:'btnsm', style:'margin-left:auto;',
+          title:'Mette i pezzi nel carrello del DDT del cliente: chi emette la bolla li trova già spuntati',
+          onclick: disegnaModifica }, '🛒 Metti nel DDT da spedire')));
+      return;
+    }
+    const nNote = righeNotaDaTesto(c.note).length;
+    const oltre = Number(c.pezzi) > max;
+    box.style.borderColor = 'var(--blu)';
+    box.append(el('div', { style:'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' },
+      el('span', { style:'font-weight:700;color:var(--blu);' }, '🛒 Nel DDT da spedire: ' + nfIT(c.pezzi) + ' pz'),
+      nNote ? el('span', { class:'sub', title: c.note }, 'note (' + nNote + (nNote === 1 ? ' riga)' : ' righe)')) : '',
+      el('span', { class:'sub' }, 'messo' + (c.aggiunto_da ? ' da ' + c.aggiunto_da : '') + (c.aggiunto_il ? ' il ' + fmtIT(String(c.aggiunto_il).slice(0, 10)) : '')),
+      oltre ? el('span', { style:'color:var(--or);' }, '⚠ ora se ne possono spedire ' + nfIT(max)) : '',
+      el('span', { style:'margin-left:auto;display:flex;gap:6px;' },
+        el('button', { type:'button', class:'btnsm', title:'Cambia pezzi e note', onclick: disegnaModifica }, '✎'),
+        el('button', { type:'button', class:'btnsm', title:'Togli dal carrello del DDT', onclick: async () => {
+          if (!confirm('Togliere ' + (o.numero_ordine || '') + '/' + (o.pos || '') + ' dal carrello del DDT?')) return;
+          try { await togliCarrello(o.id); toast('Tolta dal carrello del DDT'); ridisegna(); }
+          catch (e) { toast('Non tolta: ' + (e.message || e), 'err'); }
+        } }, '✕'))));
+  };
+  const disegnaModifica = () => {
+    box.innerHTML = '';
+    const inPz = el('input', { type:'text', inputmode:'numeric', style:'width:70px;text-align:right;',
+      value: String(c ? c.pezzi : max), title:'Al massimo ' + max + ' pz' });
+    const taNote = el('textarea', { rows: 3, placeholder:'Note della riga (facoltative): stampate sotto la riga del DDT, es. matricole una per riga',
+      style:'width:100%;box-sizing:border-box;font-size:12px;' });
+    taNote.value = c && c.note ? c.note : '';
+    const err = el('span', { style:'color:var(--red);' });
+    const salva = el('button', { type:'button', class:'btnp btnsm' }, '💾 Salva');
+    const controlla = () => {
+      const n = Number(String(inPz.value).trim().replace(',', '.'));
+      const e = !Number.isInteger(n) || n <= 0 ? 'pezzi interi maggiori di zero' : (n > max ? 'al massimo ' + max + ' pz' : '');
+      err.textContent = e; inPz.style.borderColor = e ? 'var(--red)' : ''; salva.disabled = !!e;
+      return e ? null : n;
+    };
+    inPz.addEventListener('input', controlla);
+    salva.onclick = async () => {
+      const n = controlla(); if (n == null) return;
+      salva.disabled = true;
+      try { await salvaCarrello(o, n, taNote.value); toast('Nel carrello del DDT: ' + n + ' pz'); ridisegna(); }
+      catch (e) { salva.disabled = false; toast('Non salvato: ' + (e.message || e), 'err', 8000); }
+    };
+    box.append(
+      el('div', { style:'display:flex;align-items:center;gap:8px;margin-bottom:6px;' },
+        el('span', { style:'font-weight:700;' }, '🛒 Nel DDT da spedire:'), inPz, el('span', { class:'sub' }, 'pz (al massimo ' + nfIT(max) + ')'), err,
+        el('span', { style:'margin-left:auto;display:flex;gap:6px;' },
+          el('button', { type:'button', class:'btnsm', onclick: disegnaLettura }, '✕ Annulla'), salva)),
+      taNote);
+    controlla();
+    inPz.focus(); inPz.select();
+  };
+  disegnaLettura();
+  return box;
+}
+// 🛒 PRONTI DA SPEDIRE (4 dic), in cima a Documenti: il carrello per cliente. Chi emette
+// apre da qui il «＋ DDT in uscita» con le righe gia' spuntate.
+function riquadroCarrelloDdt(ridisegna) {
+  const box = el('div', {});
+  const righe = (state.carrelloDdt || []).map(c => ({ c, o: (state.operazioni || []).find(x => x.id === c.operazione_id) })).filter(z => z.o);
+  if (!righe.length) return box;
+  const per = new Map();
+  righe.forEach(z => { const k = z.o.cliente_id || ''; if (!per.has(k)) per.set(k, []); per.get(k).push(z); });
+  box.style.cssText = 'margin:0 0 18px;padding:10px 14px;border:1px solid var(--blu);border-radius:6px;max-width:1100px;';
+  box.append(el('div', { style:'font-weight:700;color:var(--blu);margin-bottom:4px;' }, '🛒 Pronti da spedire (carrello del DDT)'));
+  per.forEach((lista, cli) => {
+    const pz = lista.reduce((s, z) => s + (Number(z.c.pezzi) || 0), 0);
+    box.append(el('div', { style:'display:flex;align-items:center;gap:10px;padding:4px 0;border-top:1px solid var(--brd);font-size:13px;' },
+      el('span', { style:'font-weight:600;min-width:220px;' }, nomeAziendaDi(cli) || '—'),
+      el('span', { class:'sub', style:'font-size:12px;', title: lista.map(z => (z.o.numero_ordine || '') + '/' + (z.o.pos || '') + ' · ' + z.c.pezzi + ' pz'
+          + (z.c.aggiunto_da ? ' (' + z.c.aggiunto_da + ')' : '')).join('\n') },
+        lista.length + (lista.length === 1 ? ' riga' : ' righe') + ' · ' + nfIT(pz) + ' pz · '
+        + lista.map(z => (z.o.numero_ordine || '') + '/' + (z.o.pos || '')).slice(0, 4).join(', ') + (lista.length > 4 ? '…' : '')),
+      eAdminOra() && Array.isArray(state.movimenti) ? el('button', { type:'button', class:'btnsm', style:'margin-left:auto;',
+        onclick: () => apriDdtUscita(ridisegna, 'Vendita', { cliente: cli }) }, '↗ Prepara DDT') : ''));
+  });
+  return box;
+}
 // `pre` (2 dic, «↗ Spedisci» dall'ordine intero): { cliente, cerca } = destinatario scelto e
 // righe d'ordine gia' filtrate su quel numero.
 function apriDdtUscita(poi, causaleIniziale, pre) { return apriResoCliente(poi, causaleIniziale, pre); }
@@ -11012,6 +11158,7 @@ function apriResoCliente(poi, causaleIniziale, pre) {
   // tutto o niente. Le regole sono le stesse del riquadro Spedizione della commessa.
   const boxOrdini = el('div', { style:'margin-top:10px;' });
   let righeOrd = [];
+  let toccato = false;   // qualcuno ha gia' scritto nelle righe d'ordine (il carrello riletto non le rifa')
   // Colonna «Rif. cliente» e ricerca (28 nov, Nico: "mi servirebbe il campo quando compilo
   // il DDT"): sulla bolla del cliente ci sono i SUOI riferimenti (JMA: «1063316 / 70020749»).
   const COL_O = 'display:grid;grid-template-columns:168px minmax(0,150px) minmax(0,1fr) 54px 54px 54px 66px minmax(0,150px);gap:8px;align-items:center;';
@@ -11021,6 +11168,10 @@ function apriResoCliente(poi, causaleIniziale, pre) {
     if (!CAUSALI_DDT_DA_ORDINI.includes(selCau.value) || !cli) { aggiorna(); return; }
     const art = (id) => (state.articoli || []).find(a => a.id === id) || {};
     const lista = righeOrdiniDaSpedire(state.operazioni || [], cli, quantitaConsegnata, quantitaSpedita, disponibiliRivenditaFn());
+    // Il carrello del DDT (4 dic): le sue righe in testa, gia' scritte coi pezzi e le note.
+    const nelCarrello = (r) => carrelloDi(r.op.id);
+    lista.sort((a, b) => (nelCarrello(b) ? 1 : 0) - (nelCarrello(a) ? 1 : 0));
+    const nCarr = lista.filter(nelCarrello).length;
     if (!lista.length) {
       boxOrdini.append(el('div', { class:'sub', style:'font-size:12px;' },
         'Nessuna riga d’ordine da spedire per questo cliente: niente di pronto sugli OC e nessun OD aperto.'));
@@ -11030,6 +11181,8 @@ function apriResoCliente(poi, causaleIniziale, pre) {
       el('div', { style:'font-weight:700;font-size:12px;margin-bottom:4px;' }, 'Dagli ordini del cliente'),
       el('div', { class:'sub', style:'font-size:11px;margin-bottom:6px;' },
         'Scrivi i pezzi che partono. OC: al massimo i pronti. OD: fino al residuo, i pezzi non ancora prodotti li produce la spedizione. Rivendita: al massimo quelli a magazzino.'),
+      nCarr ? el('div', { style:'font-size:12px;color:var(--blu);font-weight:600;margin-bottom:6px;' },
+        '🛒 Dal carrello del DDT: ' + nCarr + (nCarr === 1 ? ' riga già scritta' : ' righe già scritte') + ' (in testa). Dopo la registrazione escono dal carrello.') : '',
       cercaO,
       el('div', { style: COL_O + 'padding-bottom:4px;border-bottom:1px solid var(--brd);' },
         et('Ordine / pos'), et('Rif. cliente'), et('Articolo'), et('Ordinati', 1), et('Spediti', 1), et('Pronti', 1), et('Pezzi', 1), el('span')));
@@ -11049,13 +11202,21 @@ function apriResoCliente(poi, causaleIniziale, pre) {
       const btnMat = el('button', { type:'button', class:'btnsm', style:'padding:0 6px;font-size:11px;align-self:flex-start;',
         onclick: () => { const ap = boxMat.style.display === 'none'; boxMat.style.display = ap ? 'block' : 'none'; if (ap) taMat.focus(); } }, '＋ note');
       taMat.addEventListener('input', aggiorna);
+      const carr = nelCarrello(r);
+      if (carr) {
+        inp.value = String(Math.min(Number(carr.pezzi) || 0, r.max));
+        if (carr.note) { taMat.value = carr.note; boxMat.style.display = 'block'; }
+      }
       const x = { r, inp, nota, btnMat, matr: () => righeNotaDaTesto(taMat.value), esito: () => controllaRigaDdtOrdine(r, inp.value) };
-      inp.addEventListener('input', aggiorna);
-      inp.addEventListener('dblclick', () => { inp.value = String(r.max); aggiorna(); });
+      inp.addEventListener('input', () => { toccato = true; aggiorna(); });
+      taMat.addEventListener('input', () => { toccato = true; });
+      inp.addEventListener('dblclick', () => { toccato = true; inp.value = String(r.max); aggiorna(); });
       righeOrd.push(x);
       const riga = el('div', { style: COL_O + 'padding:3px 0;' },
         el('span', { class:'mono', style:'font-size:12px;white-space:nowrap;' }, (r.op.numero_ordine || '') + '/' + (r.op.pos || ''),
-          r.od ? el('span', { class:'badge bor', style:'margin-left:6px;font-size:10px;', title:'Ordine OD: la spedizione registra anche la produzione' }, 'OD') : ''),
+          r.od ? el('span', { class:'badge bor', style:'margin-left:6px;font-size:10px;', title:'Ordine OD: la spedizione registra anche la produzione' }, 'OD') : '',
+          carr ? el('span', { style:'margin-left:4px;', title:'Nel carrello del DDT: ' + carr.pezzi + ' pz' + (carr.aggiunto_da ? ', messo da ' + carr.aggiunto_da : '')
+            + (Number(carr.pezzi) > r.max ? ' (ora se ne possono spedire ' + r.max + ')' : '') }, '🛒') : ''),
         el('span', { class:'mono', style:'font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;', title: rif }, rif || '—'),
         el('span', { style:'font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', title: (a.codice || '') + ' ' + (a.descrizione || '') },
           el('span', { class:'mono' }, a.codice || '—'), a.descrizione ? ' ' + a.descrizione : ''),
@@ -11263,6 +11424,9 @@ function apriResoCliente(poi, causaleIniziale, pre) {
       toast('DDT ' + inNum.value.trim() + ' registrato (' + selCau.value + '): ' + ids.length + (ids.length === 1 ? ' commessa' : ' commesse') + ', ' + nfIT(pezzi) + ' pz'
         + (esito && esito.lotti ? ' · ' + esito.lotti + (esito.lotti === 1 ? ' lotto' : ' lotti') + ' degli OD' : ''), 'ok', 8000);
       await Promise.all([rileggiCommesseSpedite(ids), caricaMovimenti()]);
+      const partiti = new Map();
+      usate.forEach(z => partiti.set(z.x.r.op.id, (partiti.get(z.x.r.op.id) || 0) + z.e.pezzi));
+      await scalaCarrelloDopoDdt(partiti);
       if (typeof poi === 'function') poi();
       // Il DDT si apre da solo, come gli altri (29 nov: il PDF e' obbligatorio).
       const numero = inNum.value.trim(), anno = String(inData.value || '').slice(0, 4);
@@ -11281,6 +11445,9 @@ function apriResoCliente(poi, causaleIniziale, pre) {
     if (pre.cerca) cercaO.value = pre.cerca;
     rifaiOrdini();
   } else setTimeout(() => selCli.focus(), 50);
+  // Il carrello si rilegge all'apertura (lo riempie la produzione da un altro PC): se nel
+  // frattempo non si e' scritto niente, le righe si ridisegnano col carrello di adesso.
+  caricaCarrelloDdt().then(() => { if (selCli.value && !toccato) rifaiOrdini(); });
 }
 // Dopo un DDT dagli ordini (28 nov): commesse, lotti e spedizioni di quelle commesse si
 // rileggono dal database, che li ha appena scritti tutti insieme.
@@ -11312,7 +11479,7 @@ function renderDocumenti(root) {
       title:'Registra un DDT in uscita (vendita, reso, conto visione, riparazione…): le righe escono dal magazzino del gestionale',
       onclick: () => apriDdtUscita(ridisegna) }, '＋ DDT in uscita') : ''));
   // In cima il lavoro da fare: DDT da confermare e liste da preparare (23 nov).
-  root.append(riquadroRicevimenti(ridisegna), riquadroDaPreparare(ridisegna));
+  root.append(riquadroRicevimenti(ridisegna), riquadroCarrelloDdt(ridisegna), riquadroDaPreparare(ridisegna));
   const { lista: tutti, nonLetti } = documentiRegistro();
   const selVerso = el('select', { onchange: (e) => { docVerso = e.target.value; ridisegna(); } },
     ...[['tutti', 'Entrata e uscita'], ['entrata', '↓ In entrata'], ['uscita', '↑ In uscita']].map(([v, t]) => el('option', { value: v }, t)));
@@ -22550,6 +22717,8 @@ function openOperazioneModal(o, opts) {
         completo ? '' : (pronti > 0 ? 'pronti da spedire ' + nfIT(pronti)
           : (od ? 'ordine OD: il DDT registra anche la produzione' : 'niente di pronto: prima la produzione')),
         completo ? null : (pronti > 0 ? 'var(--blu)' : null)));
+      // Il carrello del DDT (4 dic): la produzione mette qui i pezzi per la prossima bolla.
+      if (!IS_KIOSK && !completo) spedBox.append(riquadroCarrelloCommessa(o, renderSpedizioni));
 
       const lista = spedizioniDiOperazione(o.id);
       if (lista.length) {
