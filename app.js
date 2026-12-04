@@ -20133,7 +20133,19 @@ function renderPianificazione(root) {
           + 'background:var(--sur);border:1px solid var(--brd);color:var(--mut);',
         title:'Numero OP: scrivilo qui, si salva quando esci dal campo (Invio conferma, Esc annulla).',
         onclick: (e) => e.stopPropagation(),
-        onfocus: (e) => { if (!e.target.value.trim()) e.target.value = prefissoOpCorrente(); },
+        // ⚠ Cursore in FONDO dopo il prefisso (4 dic, PC di Claudio: "il cursore
+        // va a capo"). Il focus arriva DENTRO il mousedown: il browser mette il
+        // cursore dove si e' cliccato DOPO che il prefisso e' gia' scritto, quindi
+        // cliccando sulla parte sinistra della casella finiva a inizio o in mezzo
+        // a «2026/OP/». Lo si sposta in fondo appena il clic ha finito.
+        onfocus: (e) => {
+          const t = e.target;
+          if (t.value.trim()) return;
+          t.value = prefissoOpCorrente();
+          const inFondo = () => { if (document.activeElement === t) t.setSelectionRange(t.value.length, t.value.length); };
+          inFondo();
+          setTimeout(inFondo, 0);
+        },
         onkeydown: (e) => {
           e.stopPropagation();
           if (e.key === 'Enter') e.target.blur();
