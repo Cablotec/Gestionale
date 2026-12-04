@@ -4387,6 +4387,9 @@ function renderArticoli(root) {
   const tecnica = (r) => !!r.prodotto && TIPI_NON_COSTRUITI.includes(String(r.tipo || '').toUpperCase());
   const etTipo = (r) => r.tipo || (r.prodotto ? 'prodotto' : '');
 
+  const fabb = fabbisognoPerCodice();
+  const fabbDi = (r) => fabb.get(chiaveCodice(r.codice)) || null;
+  const colFabb = matColonne(nf, toLocalISO(new Date()), new Map(), () => [], () => {});
   const numCella = (v, forte) => el('span', { class:'mono', style:'font-size:12px;'
     + (v < 0 ? 'color:var(--red);font-weight:700;' : v > 0 ? (forte ? 'font-weight:700;' : '') : 'color:var(--mut);') },
     v == null ? '…' : v ? nf(v) : '—');
@@ -4410,6 +4413,16 @@ function renderArticoli(root) {
       tit:'Gia’ di una commessa: in reparto o presso i terzisti', cella: r => numCella(tre(r).wip) },
     { k:'totale', t:'Totale', tr:true, num:true, giuInizio:true, ord: r => tre(r).totale,
       tit:'Libero + WIP', cella: r => numCella(tre(r).totale, true) },
+    // Dal Fabbisogno (4 dic, Nico): Impegno, Manca, Stato, Consegna, Ordine forn.,
+    // le STESSE colonne di Produzione → Fabbisogno (`matColonne`). Un codice che
+    // nessuna commessa chiede non e' nel fabbisogno: «—».
+    ...['impegno', 'manca', 'stato', 'prima_consegna', 'ordine'].map(k => {
+      const c = colFabb.find(x => x.k === k);
+      return { k: 'f_' + k, t: c.t, tr: c.tr, num: c.num, giuInizio: c.giuInizio,
+        tit: k === 'stato' ? 'Stato nel fabbisogno (come in Produzione → Fabbisogno)' : c.t + ' (dal Fabbisogno)',
+        ord: r => { const m = fabbDi(r); return m ? c.ord(m) : null; },
+        cella: r => { const m = fabbDi(r); return m ? c.cella(m) : el('span', { style:'color:var(--mut);' }, '—'); } };
+    }),
   ];
 
   const tipi = [...new Set(tutte.map(r => r.tipo).filter(Boolean))].sort();
@@ -13344,6 +13357,29 @@ function matMancaDettaglio(m) {
   return mancaSuDomanda(alnus, m.giacenza, m.impegno, matDomandaNostra.get(cod));
 }
 function matManca(m) { return matMancaDettaglio(m).manca; }
+// Riempie `matDomandaNostra` (domanda delle commesse vive per codice). La chiamano
+// Fabbisogno e Articoli prima di disegnare le colonne Manca.
+function calcolaDomandaNostra(righeAlnus) {
+  matDomandaNostra = null;
+  if (typeof fabbisognoDaListe !== 'function') return;
+  matDomandaNostra = new Map();
+  fabbisognoDaListe(materialiBase(righeAlnus).viveConLista).forEach((righe, cod) =>
+    matDomandaNostra.set(cod, righe.reduce((a, r) => a + (Number(r.qta) || 0), 0)));
+}
+// Le righe del fabbisogno di oggi, una per codice (chiaveCodice → riga), come le
+// mostra Produzione → Fabbisogno: le righe del gestionale prendono il posto di
+// quelle di Alnus. Fabbisogno non calcolato = Map vuota.
+function fabbisognoPerCodice() {
+  if (Array.isArray(state.movimenti)) ricalcolaFabbisogno();
+  const righeAlnus = state.mancanti || [];
+  const righeGest = righeGestionaleOra();
+  const codGest = new Set(righeGest.map(r => r.codice));
+  calcolaDomandaNostra(righeAlnus);
+  const per = new Map();
+  righeAlnus.filter(m => !codGest.has(String(m.codice || '').trim())).concat(righeGest)
+    .forEach(m => { const k = chiaveCodice(m.codice); if (k && !per.has(k)) per.set(k, m); });
+  return per;
+}
 
 // Le colonne della lista, in un posto solo: intestazione, allineamento,
 // valore per l'ordinamento e cella. Tenerle in una tabella di dati e non in
@@ -13596,12 +13632,7 @@ function renderFabbisogno(root) {
   const sottoScorta = righeOra.filter(m => mancanteCategoria(m) !== 'coperto');
   // La domanda delle commesse vive per codice, prima di tutto: la usano la
   // colonna Manca e il banner Da ordinare (`matMancaDettaglio`).
-  matDomandaNostra = null;
-  if (typeof fabbisognoDaListe === 'function') {
-    matDomandaNostra = new Map();
-    fabbisognoDaListe(materialiBase(righeAlnus).viveConLista).forEach((righe, cod) =>
-      matDomandaNostra.set(cod, righe.reduce((a, r) => a + (Number(r.qta) || 0), 0)));
-  }
+  calcolaDomandaNostra(righeAlnus);
 
   root.append(el('div', { class:'toolbar' }, el('h2', {}, 'Fabbisogno')));
   if (fonteFabbProblema) {
