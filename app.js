@@ -13055,10 +13055,9 @@ async function apriSchedaCodice(codice, v0, opts) {
       el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' }, 'Stato'),
       el('div', { style:'margin-top:6px;' }, eti ? el('span', { class:'badge ' + eti.cls, title: eti.tip }, eti.txt)
         : el('span', { class:'sub', style:'font-size:12px;' }, 'nessuna commessa lo chiede'))));
-  const giacBox = el('div', { class:'sub', style:'font-size:12px;margin-top:6px;' }, 'Leggo la giacenza…');
-  v.corpo.append(numeri, giacBox);
-  giacenzaUnicaOra(cod).then(u => giacBox.replaceChildren(rigaGiacenzaUnica(u, um)))
-    .catch(e => { giacBox.textContent = 'Giacenza non calcolabile: ' + (e.message || e); });
+  // Tolta la riga «Giacenza N · apertura … · gestionale …» (4 dic, Nico): ripeteva il
+  // Totale e il «di cui fuori sede», che stanno gia' nei riquadri e in «Dove si trova».
+  v.corpo.append(numeri);
 
   // ── 3. DUE COLONNE ──
   const sx = el('div', { style:'min-width:0;' }), dx = el('div', { style:'min-width:0;' });
