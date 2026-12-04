@@ -12931,7 +12931,12 @@ async function apriSchedaCodice(codice, v0, opts) {
   const tipoDaDare = admin && abOk && !tipoPrima;
   const puoAb = abOk && !!m;
   const codiciOk = state.codiciFornitore != null;
-  const modificabile = tipoDaDare || puoAb || (admin && codiciOk);
+  // DESCRIZIONE (4 dic, Nico: "con sblocca solo admin da aggiungere il cambio descrizione"):
+  // anagrafica `materiali` e, per un nostro prodotto, anche la scheda prodotto (cosi' si
+  // allineano). I documenti gia' emessi tengono la loro; Alnus resta con la sua.
+  const descrDaCambiare = admin && abOk && (!!m || !!prodotto);
+  const inDescr = el('input', { type:'text', value: descr, style:'width:100%;font-size:14px;font-weight:600;' });
+  const modificabile = tipoDaDare || puoAb || (admin && codiciOk) || descrDaCambiare;
 
   // Uscire da una scheda sbloccata con modifiche: si chiede.
   let modificata = () => false;
@@ -13013,7 +13018,8 @@ async function apriSchedaCodice(codice, v0, opts) {
   const testata = el('div', { style:'border:1px solid var(--brd);border-radius:10px;padding:12px 14px;background:var(--sur2);'
     + 'display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 18px;' },
     voce('Codice', el('span', { class:'mono', style:'font-size:16px;font-weight:700;' }, cod)),
-    voce('Descrizione', el('span', { style:'font-size:14px;font-weight:600;' + (descr ? '' : 'color:var(--mut);') }, descr || 'Descrizione non nota'), 2),
+    voce('Descrizione', sbloccato && descrDaCambiare ? inDescr
+      : el('span', { style:'font-size:14px;font-weight:600;' + (descr ? '' : 'color:var(--mut);') }, descr || 'Descrizione non nota'), 2),
     el('div', { style:'display:flex;justify-content:flex-end;align-items:flex-start;gap:6px;flex-wrap:wrap;' },
       prodotto && !schedaTecnica ? el('span', { class:'badge bok', title:'Ha la scheda prodotto (distinta, lavorazioni, prezzi)' }, 'nostro prodotto') : '',
       !m && !prodotto ? el('span', { class:'badge bgry' }, 'non in anagrafica') : '',
@@ -13148,7 +13154,7 @@ async function apriSchedaCodice(codice, v0, opts) {
   const ok = el('button', { class:'btnp' }, '💾 Salva');
   const firma = (rr) => JSON.stringify(rr.map(r => [r.id || '', r.azienda_id || '', String(r.codice_fornitore || '').trim(), String(r.nota || '').trim()]));
   const firmaPrima = firma(prima);
-  modificata = () => (tipoDaDare && selTipoArt.value !== tipoPrima) || (puoAb && selAb.value !== abValoreIniziale) || (admin && codiciOk && firma(righe) !== firmaPrima);
+  modificata = () => (descrDaCambiare && inDescr.value.trim() !== descr) || (tipoDaDare && selTipoArt.value !== tipoPrima) || (puoAb && selAb.value !== abValoreIniziale) || (admin && codiciOk && firma(righe) !== firmaPrima);
   function aggiornaSalva() {
     const mod = modificata();
     ok.textContent = mod ? '💾 Salva *' : '💾 Salva';
@@ -13156,6 +13162,7 @@ async function apriSchedaCodice(codice, v0, opts) {
   }
   selTipoArt.addEventListener('change', aggiornaSalva);
   selAb.addEventListener('change', aggiornaSalva);
+  inDescr.addEventListener('input', aggiornaSalva);
   if (!sbloccato) {
     v.piede.append(msg, el('button', { class:'btng', onclick: v.chiudi }, 'Chiudi'));
     if (modificabile) v.piede.append(el('button', { class:'btnp', title:'I campi modificabili diventano caselle, al loro posto',
@@ -13183,7 +13190,9 @@ async function apriSchedaCodice(codice, v0, opts) {
     // Lo stesso codice dello stesso fornitore gia' su un ALTRO nostro codice: il DDT non saprebbe quale scegliere.
     const altrove = valide.map(r => ({ r, x: (state.codiciFornitore || []).find(z => z.azienda_id === r.azienda_id
       && chiaveCodice(z.codice_fornitore) === chiaveCodice(r.codice_fornitore) && chiaveCodice(z.codice) !== cod) })).find(o => o.x);
+    const descrNuova = inDescr.value.trim();
     const err = !admin ? null
+      : descrDaCambiare && !descrNuova ? 'La descrizione non può essere vuota'
       : valide.some(r => !r.azienda_id) ? 'Ogni codice fornitore vuole il fornitore'
       : valide.some(r => !String(r.codice_fornitore || '').trim()) ? 'Ogni riga vuole il codice del fornitore'
       : doppia ? 'Lo stesso codice dello stesso fornitore è scritto due volte'
@@ -13194,6 +13203,21 @@ async function apriSchedaCodice(codice, v0, opts) {
     try {
       if (tipoNuovo !== tipoPrima) await scriviTipoArticolo(m ? m.codice : cod, tipoNuovo, m ? null
         : { nuovo: true, descrizione: (prodotto && prodotto.descrizione) || (movD && movD.descrizione) || null, um: (movD && movD.um) || null });
+      if (descrDaCambiare && descrNuova !== descr) {
+        if (m || tipoNuovo !== tipoPrima) {
+          const codAn = m ? m.codice : cod;
+          const { data, error } = await sb.from('materiali').update({ descrizione: descrNuova }).eq('codice', codAn).select('codice');
+          if (error) throw error;
+          if (!(data || []).length) throw new Error('descrizione non salvata (serve un admin)');
+          ricordaArticoloAnagrafica({ codice: codAn, descrizione: descrNuova });
+        }
+        if (prodotto) {
+          const { data, error } = await sb.from('articoli').update({ descrizione: descrNuova }).eq('id', prodotto.id).select('id');
+          if (error) throw error;
+          if (!(data || []).length) throw new Error('descrizione della scheda prodotto non salvata (serve un admin)');
+          prodotto.descrizione = descrNuova;
+        }
+      }
       if (puoAb && selAb.value !== abValoreIniziale) {
         await impostaFornitoreAbituale([cod], selAb.value, false);
         if (matAbituali) { if (selAb.value) matAbituali.set(cod, selAb.value); else matAbituali.delete(cod); }
