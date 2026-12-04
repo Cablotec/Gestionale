@@ -20133,11 +20133,24 @@ function renderPianificazione(root) {
           + 'background:var(--sur);border:1px solid var(--brd);color:var(--mut);',
         title:'Numero OP: scrivilo qui, si salva quando esci dal campo (Invio conferma, Esc annulla).',
         onclick: (e) => e.stopPropagation(),
-        // ⚠ Cursore in FONDO dopo il prefisso (4 dic, PC di Claudio: "il cursore
+        // ⚠ Cursore in FONDO dopo il prefisso (4 dic, Nico e Claudio: "il cursore
         // va a capo"). Il focus arriva DENTRO il mousedown: il browser mette il
         // cursore dove si e' cliccato DOPO che il prefisso e' gia' scritto, quindi
         // cliccando sulla parte sinistra della casella finiva a inizio o in mezzo
-        // a «2026/OP/». Lo si sposta in fondo appena il clic ha finito.
+        // a «2026/OP/». ⚠ Non basta un setTimeout dopo il focus (`.12`): con un
+        // clic vero il dito si alza DOPO, e il rilascio rimette il cursore dove
+        // si era cliccato. Per questo si sposta in fondo al MOUSEUP (solo se il
+        // clic e' partito su una casella vuota); dalla tastiera (Tab) al focus.
+        onmousedown: (e) => { e.target._prefissoAlClic = !e.target.value.trim(); },
+        onmouseup: (e) => {
+          const t = e.target;
+          if (!t._prefissoAlClic) return;
+          t._prefissoAlClic = false;
+          if (opSoloPrefisso(t.value)) {
+            e.preventDefault();
+            t.setSelectionRange(t.value.length, t.value.length);
+          }
+        },
         onfocus: (e) => {
           const t = e.target;
           if (t.value.trim()) return;
