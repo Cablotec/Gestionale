@@ -78,4 +78,7 @@ t('fine febbraio', F.fpaFineMese('2027-02') === '2027-02-28');
 const x = F.xmlFatturaPA(F.datiXmlFattura(jma));
 t('XML dalla fattura del mese: totale', x.totale === 1367.18, x.totale);
 t('XML: ordine 70020606', x.xml.includes('<IdDocumento>70020606</IdDocumento>'));
+const due = F.fattureDaDdt({ aziende: dati.aziende, articoli: dati.articoli, operazioni: dati.operazioni,
+  spedizioni: [{ operazione_id: 'o1', ddt: '857', data: '2026-11-16', quantita: 1 }, { operazione_id: 'o2', ddt: '857', data: '2026-11-10', quantita: 1 }] }, '2026-11')[0];
+t('stessa bolla con due date: un DDT solo, la prima data', due.ddt.length === 1 && due.ddt[0].data === '2026-11-10' && due.righe.every(r => r.ddt.data === '2026-11-10'), due.ddt);
 console.log('\n' + ok + ' ok, ' + ko + ' KO'); process.exit(ko ? 1 : 0);

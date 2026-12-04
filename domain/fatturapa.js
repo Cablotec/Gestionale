@@ -275,6 +275,12 @@ function fattureDaDdt(dati, mese) {
   });
   const num = (s) => String(s || '');
   return [...per.values()].map(f => {
+    // Un DDT = un numero (4 dic, confronto con Alnus): le spedizioni registrate una per una
+    // portano a volte date diverse per la stessa bolla (857: 10 e 16/11; in Alnus 10/11).
+    // Vale la PRIMA data: la bolla e' una, e il riferimento in fattura deve essere uno.
+    const prima = new Map();
+    f.righe.forEach(r => { const d = prima.get(r.ddt.numero); if (!d || r.ddt.data < d) prima.set(r.ddt.numero, r.ddt.data); });
+    f.righe.forEach(r => { r.ddt = { numero: r.ddt.numero, data: prima.get(r.ddt.numero) }; });
     f.righe.sort((a, b) => a.ddt.data.localeCompare(b.ddt.data)
       || num(a.ddt.numero).localeCompare(num(b.ddt.numero), 'it', { numeric: true })
       || num(a.ordineNostro).localeCompare(num(b.ordineNostro), 'it', { numeric: true }));
