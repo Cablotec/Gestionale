@@ -1648,7 +1648,7 @@ const TAB_STRUCTURE = {
       // sono le due fonti — quello che dice Alnus e quello che calcoliamo noi
       // dalle distinte — con un bottone che passa dall'una all'altra. Due
       // schede per lo stesso argomento erano due posti dove cercare.
-      { id: 'fabbisogno',     label: 'Materiali',      adminOnly: false },
+      { id: 'fabbisogno',     label: 'Fabbisogno',     adminOnly: false },
       // Spostata qui da Gestione e rinominata "Prodotti" (4 set, richiesta
       // Nico). Sta attaccata a Materiali perché è la stessa catena: il
       // prodotto porta la distinta, la distinta genera la lista materiali
@@ -5408,7 +5408,7 @@ function avvisaListeMateriali(c) {
   if (c.errori && c.errori.length) toast('⚠ Lista materiali NON creata su ' + c.errori.length
     + (c.errori.length === 1 ? ' commessa: ' : ' commesse: ')
     + c.errori.slice(0, 4).join(', ') + (c.errori.length > 4 ? '…' : '')
-    + ' — rifarla da Materiali con «Crea le liste mancanti»', 'err', 12000);
+    + ' — rifarla da Fabbisogno con «Crea le liste mancanti»', 'err', 12000);
 }
 
 // ── LISTE MATERIALI MANCANTI: il recupero in blocco ────────────────────
@@ -8748,7 +8748,7 @@ function segnaFonteFabbisogno() {
   p.innerHTML = '';
   if (!fonteFabbProblema) return;
   p.append(el('span', { class: 'badge berr', title: 'Fabbisogno non calcolato: ' + fonteFabbProblema
-    + '. Materiali, triangolini e «Genera OF» non hanno dati.' }, '⚠ fabbisogno non calcolato'));
+    + '. Fabbisogno, triangolini e «Genera OF» non hanno dati.' }, '⚠ fabbisogno non calcolato'));
 }
 
 
@@ -8778,7 +8778,7 @@ function renderAlnus(root) {
   root.append(el('div', { class: 'sub', style: 'font-size:12px;line-height:1.6;margin:-4px 0 12px;max-width:980px;' },
     'Una copia del magazzino di Alnus, tenuta a parte dai nostri movimenti: giacenza = fotografia d’apertura + movimenti stampati dopo. '
     + 'Da qui arrivano l’apertura e i movimenti di Alnus che il gestionale allinea nei suoi movimenti, e gli OF aperti. '
-    + 'Il fabbisogno lo calcola il gestionale (Produzione → Materiali).'));
+    + 'Il fabbisogno lo calcola il gestionale (Produzione → Fabbisogno).'));
   // I tre caricamenti.
   const scegli = (accept, fn) => {
     const inp = el('input', { type: 'file', accept, style: 'display:none;' });
@@ -13603,7 +13603,7 @@ function renderFabbisogno(root) {
       matDomandaNostra.set(cod, righe.reduce((a, r) => a + (Number(r.qta) || 0), 0)));
   }
 
-  root.append(el('div', { class:'toolbar' }, el('h2', {}, 'Materiali')));
+  root.append(el('div', { class:'toolbar' }, el('h2', {}, 'Fabbisogno')));
   if (fonteFabbProblema) {
     root.append(el('div', { class:'empty' }, '⚠ Fabbisogno non calcolato: ' + fonteFabbProblema + '.'));
     return;
