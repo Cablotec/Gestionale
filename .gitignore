@@ -12,3 +12,5 @@ segreti*
 .env*
 # Config locale di Claude Code (dev server): sta sulla macchina, non nel repo.
 .claude/
+# Prove di fattura elettronica: dati veri dei clienti, non entrano.
+prove-fatture/
