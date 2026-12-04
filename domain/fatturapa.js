@@ -88,9 +88,11 @@ function xmlFatturaPA(f) {
   const tipo = f.tipo || 'TD24';
 
   let codDest = String(ces.codiceDestinatario || '').trim().toUpperCase();
+  if (!codDest && ces.pec) codDest = '0000000';
   if (!codDest) { codDest = '0000000'; avvisi.push('Codice destinatario del cliente mancante: messo 0000000 (la fattura andrebbe nel cassetto fiscale).'); }
   if (!/^[A-Z0-9]{7}$/.test(codDest)) avvisi.push('Codice destinatario «' + codDest + '» non e\' di 7 caratteri.');
   if (!f.righe || !f.righe.length) throw new Error('Fattura senza righe');
+  if (!ces.via || !/^\d{5}$/.test(String(ces.cap || '')) || !ces.citta) avvisi.push('Indirizzo del cliente incompleto (via, CAP, città): lo SDI la scarterebbe.');
   if (tipo === 'TD24' && f.righe.some(r => !r.ddt || !r.ddt.numero)) avvisi.push('Fattura differita con righe senza DDT.');
 
   // Righe e riepilogo per aliquota (+ natura per le esenti)
@@ -115,6 +117,9 @@ function xmlFatturaPA(f) {
       + '<PrezzoTotale>' + fpaEuro2(totC) + '</PrezzoTotale>'
       + '<AliquotaIVA>' + aliq.toFixed(2) + '</AliquotaIVA>'
       + (aliq === 0 && r.natura ? '<Natura>' + fpaTesto(r.natura, 4) + '</Natura>' : '')
+      + (r.altriDati || []).map(d => '<AltriDatiGestionali><TipoDato>' + fpaTesto(d.tipo, 10) + '</TipoDato>'
+        + (d.testo ? '<RiferimentoTesto>' + fpaTesto(d.testo, 60) + '</RiferimentoTesto>' : '')
+        + (d.data ? '<RiferimentoData>' + d.data + '</RiferimentoData>' : '') + '</AltriDatiGestionali>').join('')
       + '</DettaglioLinee>';
   });
 
@@ -135,6 +140,7 @@ function xmlFatturaPA(f) {
   // Bollo: 2 euro sulle fatture con esenti oltre 77,47
   const esenti = [...riep.values()].filter(g => g.aliq === 0).reduce((s, g) => s + g.imp, 0);
   if (esenti > 7747 && !f.bollo) avvisi.push('Oltre 77,47 euro di righe esenti: serve il bollo virtuale.');
+  const bollo = f.bollo ? '<DatiBollo><BolloVirtuale>SI</BolloVirtuale><ImportoBollo>' + fpaEuro2(fpaCent(f.bollo === true ? 2 : f.bollo)) + '</ImportoBollo></DatiBollo>' : '';
 
   const ordini = fpaGruppi(f.righe, r => r.ordineCliente ? String(r.ordineCliente).trim() : '')
     .map(g => '<DatiOrdineAcquisto>'
@@ -197,6 +203,7 @@ function xmlFatturaPA(f) {
     + '<Divisa>EUR</Divisa>'
     + '<Data>' + f.data + '</Data>'
     + '<Numero>' + fpaTesto(f.numero, 20) + '</Numero>'
+    + bollo
     + '<ImportoTotaleDocumento>' + fpaEuro2(totale) + '</ImportoTotaleDocumento>'
     + causale.join('')
     + '</DatiGeneraliDocumento>'
@@ -291,25 +298,71 @@ function fattureDaDdt(dati, mese) {
     const sp = f.righe.filter(r => r.prezzo == null).length;
     if (sp) avvisi.push(sp + (sp === 1 ? ' riga senza prezzo' : ' righe senza prezzo'));
     if (!f.cliente) avvisi.push('cliente non trovato in anagrafica');
-    else if (!f.cliente.p_iva) avvisi.push('cliente senza partita IVA');
+    else {
+      if (!f.cliente.p_iva) avvisi.push('cliente senza partita IVA');
+      avvisi.push(...mancaFatturazione(f.cliente));
+    }
     return Object.assign(f, { mese, data: fpaFineMese(mese), ddt, imponibile, avvisi });
   }).sort((a, b) => String(a.cliente ? a.cliente.nome : '').localeCompare(String(b.cliente ? b.cliente.nome : ''), 'it'));
 }
+// ── IVA E PAGAMENTO DEL CLIENTE (4 dic, `aziende.fatturazione` jsonb) ──
+// { codice_destinatario, pec, iva: '22' | 'N3.5', intento: { protocollo, data },
+//   pagamento: { modalita: 'MP05' | 'MP12' | 'MP01', giorni, fine_mese } }
+// Nato dal confronto con Alnus: alcuni clienti sono non imponibili con dichiarazione
+// d'intento (Alnus: «NON IMP. ART. 8 LETT. C DPR 633/72 · RICEVUTA TELEMATICA NR. …»)
+// e ogni cliente ha i suoi giorni, quasi sempre a fine mese.
+const FPA_MODALITA = { MP01: 'Rimessa diretta', MP05: 'Bonifico', MP12: 'RiBa' };
+const FPA_IVA = { '22': 'IVA 22%', 'N3.5': 'Non imponibile, dichiarazione d’intento (N3.5)' };
+const FPA_DICITURA_INTENTO = 'Non imponibile art. 8 lett. c DPR 633/72';
+function fpaScadenza(data, giorni, fineMese) {
+  const d = new Date(String(data).slice(0, 10) + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + (Number(giorni) || 0));
+  if (fineMese) d.setUTCDate(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate());
+  return d.toISOString().slice(0, 10);
+}
+function descrPagamento(p) {
+  if (!p || !p.modalita) return '';
+  const g = Number(p.giorni) || 0;
+  return (FPA_MODALITA[p.modalita] || p.modalita) + (g ? ' ' + g + ' gg' + (p.fine_mese ? ' F.M.' : ' D.F.') : (p.modalita === 'MP01' ? '' : ' a vista'));
+}
+// Cosa manca in anagrafica per fatturare questo cliente (avvisi, non blocchi).
+function mancaFatturazione(c) {
+  const fz = (c && c.fatturazione) || null;
+  const out = [];
+  if (!fz) return ['IVA e pagamento non in anagrafica (22% di serie)'];
+  if (!fz.iva) out.push('IVA non in anagrafica (22% di serie)');
+  if (fz.iva === 'N3.5' && !(fz.intento && fz.intento.protocollo)) out.push('manca il protocollo della dichiarazione d’intento');
+  if (!fz.pagamento || !fz.pagamento.modalita) out.push('pagamento non in anagrafica');
+  return out;
+}
 // L'oggetto per xmlFatturaPA da una fattura di fattureDaDdt.
+// opts: { numero, progressivo, causale, iban (di Cablotec: NON nel repo, arriva da fuori), bollo }
 function datiXmlFattura(f, opts) {
   opts = opts || {};
   const c = f.cliente || {};
+  const fz = c.fatturazione || {};
+  const intento = fz.iva === 'N3.5';
+  const righe = f.righe.map(r => Object.assign({}, r, intento
+    ? { aliquota: 0, natura: 'N3.5', altriDati: [{ tipo: 'INTENTO', testo: (fz.intento && fz.intento.protocollo) || '', data: (fz.intento && fz.intento.data) || null }] }
+    : { aliquota: 22 }));
+  const p = fz.pagamento;
+  const causale = [opts.causale, intento ? FPA_DICITURA_INTENTO + ((fz.intento && fz.intento.protocollo) ? ' - ricevuta telematica nr. ' + fz.intento.protocollo : '') : '']
+    .filter(Boolean).join(' - ');
   return {
     tipo: 'TD24', numero: opts.numero || ('FS-' + f.mese), data: f.data, progressivo: opts.progressivo || 'FS001',
     cedente: CEDENTE_CABLOTEC,
     cessionario: { piva: c.p_iva, nome: c.nome, via: c.via, cap: c.cap, citta: c.citta, provincia: c.provincia,
-      codiceDestinatario: c.codice_destinatario || '', pec: c.pec || '' },
-    causale: opts.causale || '',
-    righe: f.righe,
+      codiceDestinatario: fz.codice_destinatario || '', pec: fz.pec || '' },
+    causale,
+    bollo: opts.bollo,
+    righe,
+    pagamento: p && p.modalita ? { condizioni: 'TP02', modalita: p.modalita,
+      scadenza: fpaScadenza(f.data, p.giorni, p.fine_mese), iban: p.modalita === 'MP05' ? opts.iban : null } : null,
   };
 }
 
 if (typeof module !== 'undefined') module.exports = {
   xmlFatturaPA, nomeFileFatturaPA, fpaTesto, fpaDec, fpaIdFiscale,
   CEDENTE_CABLOTEC, fpaFineMese, fattureDaDdt, datiXmlFattura,
+  FPA_MODALITA, FPA_IVA, FPA_DICITURA_INTENTO, fpaScadenza, descrPagamento, mancaFatturazione,
 };

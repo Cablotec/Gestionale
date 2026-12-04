@@ -3656,11 +3656,71 @@ function openClienteModal(c) {
     ),
   );
 
+  // FATTURAZIONE (4 dic, Nico: "IVA e pagamento", dopo il confronto con le fatture di Alnus).
+  // `aziende.fatturazione` jsonb { codice_destinatario, pec, iva: '22'|'N3.5',
+  // intento: { protocollo, data }, pagamento: { modalita, giorni, fine_mese } }: la leggono
+  // le fatture fac simile (domain/fatturapa.js). Solo clienti; campo spento senza colonna.
+  const fattDisponibile = (state.aziende || []).some(a => a && ('fatturazione' in a));
+  const fz0 = (c.fatturazione && typeof c.fatturazione === 'object') ? c.fatturazione : {};
+  const inCodDest = el('input', { type:'text', value: fz0.codice_destinatario || '', placeholder:'7 caratteri (vuoto = 0000000)', maxlength:'7', style:'text-transform:uppercase;' });
+  const inPecFatt = el('input', { type:'text', value: fz0.pec || '', placeholder:'PEC per le fatture (facoltativa)' });
+  const selIva = el('select', {}, el('option', { value:'' }, '— non indicata (22%) —'),
+    ...Object.entries(FPA_IVA).map(([k, t]) => el('option', { value: k }, t)));
+  selIva.value = fz0.iva || '';
+  const inProt = el('input', { type:'text', value: (fz0.intento && fz0.intento.protocollo) || '', placeholder:'es. 13344556196-000008' });
+  const inProtData = el('input', { type:'date', value: (fz0.intento && fz0.intento.data) || '' });
+  const p0 = fz0.pagamento || {};
+  const selMod = el('select', {}, el('option', { value:'' }, '— non indicata —'),
+    ...Object.entries(FPA_MODALITA).map(([k, t]) => el('option', { value: k }, t)));
+  selMod.value = p0.modalita || '';
+  const inGiorni = el('input', { type:'number', min:'0', step:'30', value: p0.giorni != null ? String(p0.giorni) : '', placeholder:'giorni', style:'width:90px;' });
+  const chkFm = el('input', { type:'checkbox', checked: !!p0.fine_mese });
+  const notaPag = el('span', { class:'sub', style:'font-size:11px;' });
+  const rigaIntento = el('div', { class:'frow' },
+    el('div', { class:'field' }, el('label', {}, 'Dichiarazione d’intento · protocollo della ricevuta telematica'), inProt),
+    el('div', { class:'field' }, el('label', {}, 'Data della ricevuta'), inProtData));
+  const aggiornaFatt = () => {
+    rigaIntento.style.display = selIva.value === 'N3.5' ? '' : 'none';
+    const p = { modalita: selMod.value, giorni: Number(inGiorni.value) || 0, fine_mese: chkFm.checked };
+    notaPag.textContent = selMod.value ? '= ' + descrPagamento(p) + ' · fattura del 30/11 → scadenza ' + fmtIT(fpaScadenza('2026-11-30', p.giorni, p.fine_mese)) : '';
+  };
+  [selIva, selMod, inGiorni, chkFm].forEach(x => x.addEventListener(x.tagName === 'SELECT' || x.type === 'checkbox' ? 'change' : 'input', aggiornaFatt));
+  aggiornaFatt();
+  const campiFatt = [inCodDest, inPecFatt, selIva, inProt, inProtData, selMod, inGiorni, chkFm];
+  if (!fattDisponibile || readonly) campiFatt.forEach(x => { x.disabled = true; });
+  const fattBox = el('div', {},
+    el('div', { class:'sub', style:'margin:14px 0 6px;color:var(--mut);text-transform:uppercase;letter-spacing:.1em;font-size:11px;' }, '── Fatturazione ──'),
+    fattDisponibile ? '' : el('div', { class:'sub', style:'font-size:11px;margin-bottom:6px;' }, 'Richiede la colonna aziende.fatturazione (migrazione dal pannello Supabase).'),
+    el('div', { class:'frow' },
+      el('div', { class:'field' }, el('label', {}, 'Codice destinatario SDI'), inCodDest),
+      el('div', { class:'field' }, el('label', {}, 'PEC per le fatture'), inPecFatt)),
+    el('div', { class:'field' }, el('label', {}, 'IVA'), selIva),
+    rigaIntento,
+    el('div', { class:'field' }, el('label', {}, 'Pagamento'),
+      el('div', { style:'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, selMod, inGiorni,
+        el('label', { style:'display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;' }, chkFm, 'fine mese'), notaPag)));
+  // Lo legge il Salva: null = niente da scrivere (colonna assente), altrimenti l'oggetto o un errore.
+  const leggiFatturazione = () => {
+    const cod = inCodDest.value.trim().toUpperCase();
+    if (cod && !/^[A-Z0-9]{7}$/.test(cod)) return { errore: 'Codice destinatario: 7 lettere o cifre' };
+    const pec = inPecFatt.value.trim();
+    if (pec && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(pec)) return { errore: 'PEC per le fatture non valida' };
+    const g = inGiorni.value.trim() === '' ? null : Number(inGiorni.value);
+    if (g != null && !(Number.isInteger(g) && g >= 0)) return { errore: 'Giorni di pagamento non validi' };
+    const v = {
+      codice_destinatario: cod || null, pec: pec || null, iva: selIva.value || null,
+      intento: selIva.value === 'N3.5' ? { protocollo: inProt.value.trim() || null, data: inProtData.value || null } : null,
+      pagamento: selMod.value ? { modalita: selMod.value, giorni: g || 0, fine_mese: chkFm.checked } : null,
+    };
+    return { valore: Object.values(v).some(x => x != null) ? v : null };
+  };
+
   // Visibilità dei campi legata ai checkbox ruolo
   const aggiornaRuoli = () => {
     tariffaRow.style.display = chkFornitore.checked ? '' : 'none';
     tariffaCliRow.style.display = chkCliente.checked ? '' : 'none';
     contoLavRow.style.display = chkCliente.checked ? '' : 'none';
+    fattBox.style.display = chkCliente.checked ? '' : 'none';
   };
   aggiornaRuoli();
   chkFornitore.addEventListener('change', aggiornaRuoli);
@@ -3696,6 +3756,7 @@ function openClienteModal(c) {
       el('div', { class:'field' }, el('label', {}, 'Prov.'), inProvincia),
     ),
     el('div', { class:'field' }, el('label', {}, 'Luoghi di destinazione (DDT)'), boxDest),
+    fattBox,
     el('div', { class:'sub', style:'margin:14px 0 6px;color:var(--mut);text-transform:uppercase;letter-spacing:.1em;font-size:11px;' },
       '── Altri dati ──'),
     el('div', { class:'frow' },
@@ -3779,6 +3840,11 @@ function openClienteModal(c) {
         const senza = piene.find(x => !x.via || !x.citta);
         if (senza) return toast('Luogo di destinazione ' + (senza.nome || '') + ': servono via e città', 'err');
         payload.destinazioni = piene;
+      }
+      if (fattDisponibile) {
+        const fz = leggiFatturazione();
+        if (fz.errore) return toast(fz.errore, 'err');
+        payload.fatturazione = isCliente ? fz.valore : null;
       }
       if (!payload.nome) return toast('Nome obbligatorio', 'err');
       // P.IVA (27 nov): obbligatoria e controllata sulle NUOVE. Su una scheda
@@ -11567,7 +11633,7 @@ function apriFattureFacSimile() {
     zona.append(el('div', { class:'sub', style:'font-size:12px;margin-bottom:8px;' },
       fatture.length + (fatture.length === 1 ? ' fattura' : ' fatture') + ' · imponibile ' + cartaEuro(imp) + ' · data ' + fmtIT(fatture[0].data)));
     const tbl = el('table', { class:'rt' });
-    tbl.append(el('thead', {}, el('tr', {}, ...['Cliente', 'DDT', 'Righe', 'Imponibile', 'IVA 22%', 'Totale', '', ''].map(t => el('th', {}, t)))));
+    tbl.append(el('thead', {}, el('tr', {}, ...['Cliente', 'DDT', 'Righe', 'Imponibile', 'IVA', 'Totale', '', ''].map(t => el('th', {}, t)))));
     const tb = el('tbody');
     fatture.forEach(f => {
       const x = xmlFatturaPA(datiXmlFattura(f));
@@ -11578,7 +11644,8 @@ function apriFattureFacSimile() {
         el('td', { class:'mono', style:'font-size:11px;' }, f.ddt.map(d => d.numero).join(', ')),
         el('td', { class:'mono', style:'font-size:11px;text-align:right;' }, String(f.righe.length)),
         el('td', { class:'mono', style:'font-size:12px;text-align:right;white-space:nowrap;' }, cartaEuro(x.imponibile)),
-        el('td', { class:'mono', style:'font-size:12px;text-align:right;white-space:nowrap;' }, cartaEuro(x.imposta)),
+        el('td', { class:'mono', style:'font-size:12px;text-align:right;white-space:nowrap;' }, cartaEuro(x.imposta),
+          el('div', { class:'sub', style:'font-size:10px;' }, ivaInBreve(f))),
         el('td', { class:'mono', style:'font-size:12px;text-align:right;white-space:nowrap;font-weight:700;' }, cartaEuro(x.totale)),
         el('td', { style:'white-space:nowrap;' },
           el('button', { class:'btnsm', title:'Stampa fac simile sulla carta intestata',
@@ -11608,10 +11675,19 @@ function righeFatturaFacSimile(f) {
   t.append(b);
   return t;
 }
+// L'IVA del cliente in due parole (dall'anagrafica, `aziende.fatturazione`).
+function ivaInBreve(f) {
+  const fz = (f.cliente && f.cliente.fatturazione) || {};
+  return fz.iva === 'N3.5' ? 'N3.5 dich. intento' : (fz.iva ? '22%' : '22% di serie');
+}
 function stampaFatturaFacSimile(f, x) {
   const esc = cartaEsc;
   const c = f.cliente || {};
-  x = x || xmlFatturaPA(datiXmlFattura(f));
+  const d = datiXmlFattura(f);
+  x = x || xmlFatturaPA(d);
+  const fz = c.fatturazione || {};
+  const intento = fz.iva === 'N3.5';
+  const pag = fz.pagamento && fz.pagamento.modalita ? descrPagamento(fz.pagamento) : 'non in anagrafica';
   let html = '';
   f.ddt.forEach(d => {
     html += '<tr class="g"><td colspan="5"><b>DDT ' + esc(d.numero) + ' del ' + esc(fmtIT(d.data)) + '</b><em> (segue)</em><span>' + esc(d.causale) + '</span></td></tr>';
@@ -11630,14 +11706,16 @@ function stampaFatturaFacSimile(f, x) {
     schede: [{ lab: 'Cliente', nome: c.nome || '—', righe: cartaIndirizzo(c), nota: c.p_iva ? 'P.IVA ' + c.p_iva : 'P.IVA mancante' },
       { lab: 'DDT fatturati', nome: f.ddt.length + (f.ddt.length === 1 ? ' documento' : ' documenti'),
         righe: f.ddt.map(d => 'DDT ' + d.numero + ' del ' + fmtIT(d.data)) }],
-    striscia: [['Mese', f.mese.slice(5) + '/' + f.mese.slice(0, 4)], ['Tipo', 'Fattura differita'], ['Pagamento', 'non ancora in anagrafica'],
-      ['Operatore', state.profile && state.profile.nome ? state.profile.nome : '']],
+    striscia: [['Mese', f.mese.slice(5) + '/' + f.mese.slice(0, 4)], ['Pagamento', pag],
+      ['Scadenza', d.pagamento ? fmtIT(d.pagamento.scadenza) : '—'], ['IVA', ivaInBreve(f)]],
     colonne: [{ t: 'Codice', w: '20%' }, { t: 'Descrizione' }, { t: 'Q.tà', w: '8%', cls: 'q' }, { t: '€/pz', w: '11%', cls: 'q' }, { t: 'Totale', w: '13%', cls: 'q' }],
     righe: html,
-    piede: '<div class="tr">' + cartaCella('Imponibile', cartaEuro(x.imponibile)) + cartaCella('Aliquota IVA', '22%')
+    piede: '<div class="tr">' + cartaCella('Imponibile', cartaEuro(x.imponibile)) + cartaCella('IVA', intento ? 'N3.5 · non imponibile' : '22%')
       + cartaCella('Imposta', cartaEuro(x.imposta)) + cartaCella('Totale documento', cartaEuro(x.totale)) + '</div>'
       + '<div class="tot"><span class="lab">Totale documento</span><b>' + esc(cartaEuro(x.totale)) + '</b></div>'
-      + '<div class="an">' + cartaCella('Note', 'Fac simile ricavato dai DDT del gestionale, per il confronto con la fattura di Alnus. Non è una fattura.'
+      + '<div class="an">' + cartaCella('Note', (intento ? FPA_DICITURA_INTENTO.toUpperCase()
+          + (fz.intento && fz.intento.protocollo ? ' · RICEVUTA TELEMATICA NR. ' + fz.intento.protocollo : ' · ⚠ PROTOCOLLO DELLA DICHIARAZIONE MANCANTE') + '\n' : '')
+        + 'Fac simile ricavato dai DDT del gestionale, per il confronto con la fattura di Alnus. Non è una fattura.'
         + (f.avvisi.length ? '\n⚠ ' + f.avvisi.join(' · ') : '')) + '</div>',
     conta: f.righe.length + (f.righe.length === 1 ? ' riga' : ' righe'),
   });

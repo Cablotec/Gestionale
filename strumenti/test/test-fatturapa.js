@@ -33,7 +33,7 @@ t('ordini prima dei DDT', r.xml.indexOf('DatiOrdineAcquisto') < r.xml.indexOf('D
 t('nessun avviso', r.avvisi.length === 0, r.avvisi);
 const b = base(); b.cessionario.codiceDestinatario = ''; b.cessionario.pec = 'x@pec.it';
 r = F.xmlFatturaPA(b);
-t('senza codice: 0000000 + PEC + avviso', tag(r.xml, 'CodiceDestinatario')[0] === '0000000' && tag(r.xml, 'PECDestinatario')[0] === 'x@pec.it' && r.avvisi.length === 1);
+t('senza codice ma con PEC: 0000000 + PEC, nessun avviso', tag(r.xml, 'CodiceDestinatario')[0] === '0000000' && tag(r.xml, 'PECDestinatario')[0] === 'x@pec.it' && r.avvisi.length === 0, r.avvisi);
 const e = base(); e.righe = [{ descrizione: 'esente', quantita: 1, prezzo: 100, aliquota: 0, natura: 'N3.1', ddt: { numero: '1', data: '2026-11-01' } }];
 r = F.xmlFatturaPA(e);
 t('esente: natura in riga e riepilogo, niente esigibilita', (r.xml.match(/<Natura>N3.1</g) || []).length === 2 && !r.xml.includes('EsigibilitaIVA'));
@@ -41,7 +41,7 @@ t('esente oltre 77,47: avviso bollo', r.avvisi.some(a => /bollo/.test(a)));
 t('nome file SDI', F.nomeFileFatturaPA('IT02170690396', 'AB1') === 'IT02170690396_00AB1.xml');
 // ── fattureDaDdt ──
 const dati = {
-  aziende: [{ id: 'J', nome: 'JMA', p_iva: 'IT03272231204' }, { id: 'F', nome: 'Fabbri' }],
+  aziende: [{ id: 'J', nome: 'JMA', p_iva: 'IT03272231204', fatturazione: { iva: '22', pagamento: { modalita: 'MP05', giorni: 120, fine_mese: true } } }, { id: 'F', nome: 'Fabbri' }],
   articoli: [{ id: 'a1', codice: 'C1', descrizione: 'Uno' }, { id: 'a2', codice: 'C2', descrizione: 'Due' }],
   operazioni: [
     { id: 'o1', cliente_id: 'J', articolo_id: 'a1', numero_ordine: '2026/OD/00066', pos: '0030', riferimento_cliente: '1062686 / 70020606', prezzo_unitario: 45.68 },
@@ -72,7 +72,7 @@ t('data = fine mese', jma.data === '2026-11-30');
 t('nessun avviso JMA', jma.avvisi.length === 0, jma.avvisi);
 const fab = fs2[0];
 t('Fabbri: solo la vendita, non il conto visione', fab.righe.length === 1 && fab.righe[0].quantita === 4 && fab.righe[0].um === 'NR');
-t('Fabbri: avvisi prezzo e P.IVA', fab.avvisi.length === 2, fab.avvisi);
+t('Fabbri: avvisi prezzo, P.IVA e anagrafica fiscale', fab.avvisi.length === 3 && /anagrafica/.test(fab.avvisi[2]), fab.avvisi);
 t('reso al cliente escluso', !fs2.some(f => f.righe.some(r => r.codice === 'Z')));
 t('fine febbraio', F.fpaFineMese('2027-02') === '2027-02-28');
 const x = F.xmlFatturaPA(F.datiXmlFattura(jma));
@@ -81,4 +81,22 @@ t('XML: ordine 70020606', x.xml.includes('<IdDocumento>70020606</IdDocumento>'))
 const due = F.fattureDaDdt({ aziende: dati.aziende, articoli: dati.articoli, operazioni: dati.operazioni,
   spedizioni: [{ operazione_id: 'o1', ddt: '857', data: '2026-11-16', quantita: 1 }, { operazione_id: 'o2', ddt: '857', data: '2026-11-10', quantita: 1 }] }, '2026-11')[0];
 t('stessa bolla con due date: un DDT solo, la prima data', due.ddt.length === 1 && due.ddt[0].data === '2026-11-10' && due.righe.every(r => r.ddt.data === '2026-11-10'), due.ddt);
+// ── IVA e pagamento dall'anagrafica ──
+t('scadenza 120 gg F.M. da 30/11 = 31/03', F.fpaScadenza('2026-11-30', 120, true) === '2027-03-31');
+t('scadenza 90 gg F.M. da 30/11 = 28/02', F.fpaScadenza('2026-11-30', 90, true) === '2027-02-28');
+t('scadenza 30 gg D.F. da 30/11 = 30/12', F.fpaScadenza('2026-11-30', 30, false) === '2026-12-30');
+t('descrizione pagamento', F.descrPagamento({ modalita: 'MP12', giorni: 60, fine_mese: true }) === 'RiBa 60 gg F.M.');
+const xj = F.xmlFatturaPA(F.datiXmlFattura(jma, { iban: 'IT00X0000000000000000000000' }));
+t('22%: pagamento con scadenza e IBAN', /<ModalitaPagamento>MP05<\/ModalitaPagamento><DataScadenzaPagamento>2027-03-31<\/DataScadenzaPagamento>/.test(xj.xml) && xj.xml.includes('<IBAN>IT00X'));
+const jmaI = Object.assign({}, jma, { cliente: Object.assign({}, jma.cliente, { fatturazione: { iva: 'N3.5', intento: { protocollo: '00000000000-000001', data: '2026-01-15' }, pagamento: { modalita: 'MP12', giorni: 90, fine_mese: true } } }) });
+const xi = F.xmlFatturaPA(F.datiXmlFattura(jmaI, { bollo: true }));
+t('intento: righe e riepilogo N3.5 con aliquota 0', (xi.xml.match(/<AliquotaIVA>0.00<\/AliquotaIVA><Natura>N3.5<\/Natura>/g) || []).length === 3);
+t('cliente senza indirizzo: avviso', xi.avvisi.some(a => /ndirizzo/.test(a)), xi.avvisi);
+t('intento: INTENTO su ogni riga', (xi.xml.match(/<TipoDato>INTENTO<\/TipoDato><RiferimentoTesto>00000000000-000001<\/RiferimentoTesto><RiferimentoData>2026-01-15</g) || []).length === 2);
+t('intento: imposta zero, totale = imponibile', xi.imposta === 0 && xi.totale === xi.imponibile);
+t('intento: dicitura in causale', /<Causale>Non imponibile art. 8 lett. c DPR 633\/72 - ricevuta telematica nr. 00000000000-000001<\/Causale>/.test(xi.xml));
+t('intento: bollo virtuale 2 euro dopo il numero', /<\/Numero><DatiBollo><BolloVirtuale>SI<\/BolloVirtuale><ImportoBollo>2.00<\/ImportoBollo><\/DatiBollo>/.test(xi.xml));
+t('RiBa senza IBAN', /<ModalitaPagamento>MP12<\/ModalitaPagamento><DataScadenzaPagamento>2027-02-28</.test(xi.xml) && !xi.xml.includes('<IBAN>'));
+t('manca protocollo: avviso', F.mancaFatturazione({ fatturazione: { iva: 'N3.5', pagamento: { modalita: 'MP05' } } }).length === 1);
+if (process.env.FPA_XML_OUT) require('fs').writeFileSync(process.env.FPA_XML_OUT, xi.xml);
 console.log('\n' + ok + ' ok, ' + ko + ' KO'); process.exit(ko ? 1 : 0);
