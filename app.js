@@ -7816,10 +7816,8 @@ function renderOrdiniFornitore(root) {
   const ricarica = el('button', { class:'btnsm', title:'Rileggi gli ordini dal database',
     onclick: async () => { ricarica.disabled = true; await caricaOrdiniFornitore(); ridisegna(); } }, '⟳ Aggiorna');
   root.append(el('div', { class:'toolbar' }, el('h2', {}, 'Ordini fornitore'), ricarica,
-    (eAdminOra() && state.ordiniFornitore != null) ? tastoOf(el('button', { class:'btng', style:'margin-left:auto;',
-      title:'Una bozza per ogni fornitore abituale coi codici da ordinare di tutte le commesse, da rivedere ed emettere insieme',
-      onclick: () => apriOfMassivi(ridisegna) }, '⚡ Genera OF da ordinare')) : '',
-    (eAdminOra() && state.ordiniFornitore != null) ? el('button', { class:'btnp',
+    // «⚡ Genera OF da ordinare» sta in Produzione → Fabbisogno dal 4 dic (Nico).
+    (eAdminOra() && state.ordiniFornitore != null) ? el('button', { class:'btnp', style:'margin-left:auto;',
       title:'Ricrea qui un ordine d’acquisto emesso in Alnus, col suo numero: propone i codici da ordinare di cui il fornitore è abituale',
       onclick: () => apriOrdineAcquisto(ridisegna) }, '＋ Nuovo OF d’acquisto') : ''));
   if (state.ordiniFornitore == null) {
@@ -13634,7 +13632,13 @@ function renderFabbisogno(root) {
   // colonna Manca e il banner Da ordinare (`matMancaDettaglio`).
   calcolaDomandaNostra(righeAlnus);
 
-  root.append(el('div', { class:'toolbar' }, el('h2', {}, 'Fabbisogno')));
+  // «⚡ Genera OF da ordinare» qui e non in Ordini fornitore (4 dic, Nico): parte dai
+  // da ordinare di questa lista. Ancora col lucchetto (`tastoOf`) fino al cambio.
+  root.append(el('div', { class:'toolbar' }, el('h2', {}, 'Fabbisogno'),
+    (eAdminOra() && state.ordiniFornitore != null) ? tastoOf(el('button', { class:'btng', style:'margin-left:auto;',
+      title:'Una bozza per ogni fornitore abituale coi codici da ordinare di tutte le commesse, da rivedere ed emettere insieme',
+      onclick: () => apriOfMassivi(() => { if (state.currentTab === 'fabbisogno' && root.isConnected) renderFabbisogno(root); }) },
+      '⚡ Genera OF da ordinare')) : ''));
   if (fonteFabbProblema) {
     root.append(el('div', { class:'empty' }, '⚠ Fabbisogno non calcolato: ' + fonteFabbProblema + '.'));
     return;
