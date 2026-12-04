@@ -96,11 +96,16 @@ function leggiAlnus() {
     const a = c.alnus, n = c.nostra ? c.nostra.righe : [];
     const impA = a.reduce((s, r) => s + r.imponibile, 0), ivaA = a.reduce((s, r) => s + r.imposta, 0);
     const impN = n.reduce((s, r) => s + Math.round(r.quantita * (r.prezzo || 0) * 100) / 100, 0);
+    const xN = c.nostra ? F.xmlFatturaPA(F.datiXmlFattura(c.nostra)) : null;
+    const fzN = c.nostra && c.nostra.cliente ? (c.nostra.cliente.fatturazione || {}) : {};
+    const pagN = fzN.pagamento ? F.descrPagamento(fzN.pagamento) + ' → ' + F.fpaScadenza(c.nostra.data, fzN.pagamento.giorni, fzN.pagamento.fine_mese) : 'non in anagrafica';
     const codiciIva = [...new Set(a.map(r => r.iva))].join(',');
     const fatt = [...new Set(a.map(r => r.fattura))].join(', ');
     p('\n══ ' + c.nome + (fatt ? '  (Alnus fatt. ' + fatt + ')' : '  (NON fatturato da Alnus)'));
     p('   imponibile Alnus ' + eur(impA) + ' · gestionale ' + eur(impN) + ' · differenza ' + eur(impN - impA)
-      + (a.length ? '   | IVA Alnus ' + codiciIva + ' (' + eur(ivaA) + ')   | pagamento ' + [...new Set(a.map(r => r.pagamento))].join(', ') : ''));
+      + (a.length ? '   | IVA Alnus ' + codiciIva + ' (' + eur(ivaA) + ')' : '')
+      + (xN ? ' · gestionale ' + (fzN.iva || '22?') + ' (' + eur(xN.imposta) + ')' : ''));
+    p('   pagamento Alnus ' + ([...new Set(a.map(r => r.pagamento))].join(', ') || '—') + ' · gestionale ' + pagN);
     const usate = new Set();
     const chiaveN = (r) => r.ddt.numero + '|' + (r.ordineNostro ? r.ordineNostro.replace(/\/(\d+)$/, '|$1') : '|' + norm(r.codice));
     const chiaveA = (r) => r.bolla + '|' + (r.ordine ? r.ordine + '|' + r.pos : '|' + norm(r.codice));
