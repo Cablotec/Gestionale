@@ -11477,7 +11477,10 @@ function renderDocumenti(root) {
       onclick: () => apriDdtEntrataDaOrdini(ridisegna) }, '＋ DDT in entrata') : '',
     (eAdminOra() && Array.isArray(state.movimenti)) ? el('button', { class:'btnp',
       title:'Registra un DDT in uscita (vendita, reso, conto visione, riparazione…): le righe escono dal magazzino del gestionale',
-      onclick: () => apriDdtUscita(ridisegna) }, '＋ DDT in uscita') : ''));
+      onclick: () => apriDdtUscita(ridisegna) }, '＋ DDT in uscita') : '',
+    eAdminOra() ? el('button', { class:'btnsm',
+      title:'Le fatture differite del mese, una per cliente, dai DDT in uscita: fac simile senza numero, per il confronto con Alnus',
+      onclick: () => apriFattureFacSimile() }, '🧾 Fatture fac simile') : ''));
   // In cima il lavoro da fare: DDT da confermare e liste da preparare (23 nov).
   root.append(riquadroRicevimenti(ridisegna), riquadroCarrelloDdt(ridisegna), riquadroDaPreparare(ridisegna));
   const { lista: tutti, nonLetti } = documentiRegistro();
@@ -11527,6 +11530,124 @@ function renderDocumenti(root) {
   });
   tbl.append(tb);
   root.append(el('div', { style:'overflow-x:auto;' }, tbl));
+}
+
+// ═══ FATTURE FAC SIMILE (4 dic, Nico: "procedere come primo passo alla creazione
+// automatica delle fatture, ovviamente senza numero e fac simile, per vedere se
+// combaciano con quelle di Alnus") ═══
+// Niente tabella, niente numero: una fattura differita (TD24) per cliente e mese, ricavata
+// ogni volta dai DDT in uscita (`fattureDaDdt`, domain/fatturapa.js). Per ogni cliente:
+// le righe per DDT, 🖨 la stampa fac simile sulla carta intestata e ⬇ l'XML FatturaPA
+// (valido per lo schema, numero «FS-mese»: da caricare sul validatore, NON su ARXivar).
+// Il confronto con Alnus si fa a occhio, fattura per fattura. Codice destinatario, PEC e
+// pagamento non stanno ancora in anagrafica: l'XML porta 0000000 e niente pagamento.
+let fattMese = '';
+function apriFattureFacSimile() {
+  if (!fattMese) { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); fattMese = d.toISOString().slice(0, 7); }
+  const v = veloTerzista('🧾 Fatture fac simile', 1100);
+  const inMese = el('input', { type:'month', value: fattMese, onchange: (e) => { fattMese = e.target.value; disegna(); } });
+  const zona = el('div');
+  v.corpo.append(
+    el('div', { style:'display:flex;gap:10px;align-items:center;margin-bottom:10px;' },
+      el('label', { class:'sub', style:'font-size:12px;' }, 'Mese dei DDT'), inMese),
+    el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:12px;' },
+      'Una fattura differita per cliente con tutti i DDT in uscita del mese: spedizioni delle commesse (prezzo dalla commessa) e vendite da magazzino (senza prezzo). '
+      + 'Fuori i resi al cliente e le uscite in conto visione o riparazione. Sono FAC SIMILE senza numero, per il confronto con le fatture di Alnus: non si emettono da qui.'),
+    zona);
+  v.piede.append(el('button', { class:'btng', onclick: v.chiudi }, 'Chiudi'));
+  const disegna = () => {
+    zona.replaceChildren();
+    if (!/^\d{4}-\d{2}$/.test(fattMese || '')) return zona.append(el('div', { class:'empty' }, 'Scegli un mese.'));
+    const fatture = fattureDaDdt({ spedizioni: state.spedizioni, operazioni: state.operazioni, articoli: state.articoli,
+      aziende: state.aziende, movimenti: Array.isArray(state.movimenti) ? state.movimenti : [] }, fattMese);
+    if (!Array.isArray(state.movimenti)) zona.append(el('div', { class:'sub', style:'font-size:12px;color:var(--or);margin-bottom:8px;' },
+      'Movimenti non letti: mancano le vendite da magazzino. Premi ⟳ Aggiorna in Documenti.'));
+    if (!fatture.length) return zona.append(el('div', { class:'empty' }, 'Nessun DDT in uscita in questo mese.'));
+    const imp = fatture.reduce((s, f) => s + f.imponibile, 0);
+    zona.append(el('div', { class:'sub', style:'font-size:12px;margin-bottom:8px;' },
+      fatture.length + (fatture.length === 1 ? ' fattura' : ' fatture') + ' · imponibile ' + cartaEuro(imp) + ' · data ' + fmtIT(fatture[0].data)));
+    const tbl = el('table', { class:'rt' });
+    tbl.append(el('thead', {}, el('tr', {}, ...['Cliente', 'DDT', 'Righe', 'Imponibile', 'IVA 22%', 'Totale', '', ''].map(t => el('th', {}, t)))));
+    const tb = el('tbody');
+    fatture.forEach(f => {
+      const x = xmlFatturaPA(datiXmlFattura(f));
+      const dett = el('tr', { style:'display:none;' }, el('td', { colspan: 8, style:'background:var(--sur2);padding:8px 12px;' }, righeFatturaFacSimile(f)));
+      tb.append(el('tr', { style:'cursor:pointer;', title:'Mostra le righe', onclick: () => { dett.style.display = dett.style.display === 'none' ? '' : 'none'; } },
+        el('td', { style:'font-size:12px;' }, el('b', {}, f.cliente ? f.cliente.nome : 'Cliente sconosciuto'),
+          f.avvisi.length ? el('div', { style:'font-size:11px;color:var(--or);' }, '⚠ ' + f.avvisi.join(' · ')) : ''),
+        el('td', { class:'mono', style:'font-size:11px;' }, f.ddt.map(d => d.numero).join(', ')),
+        el('td', { class:'mono', style:'font-size:11px;text-align:right;' }, String(f.righe.length)),
+        el('td', { class:'mono', style:'font-size:12px;text-align:right;white-space:nowrap;' }, cartaEuro(x.imponibile)),
+        el('td', { class:'mono', style:'font-size:12px;text-align:right;white-space:nowrap;' }, cartaEuro(x.imposta)),
+        el('td', { class:'mono', style:'font-size:12px;text-align:right;white-space:nowrap;font-weight:700;' }, cartaEuro(x.totale)),
+        el('td', { style:'white-space:nowrap;' },
+          el('button', { class:'btnsm', title:'Stampa fac simile sulla carta intestata',
+            onclick: (e) => { e.stopPropagation(); stampaFatturaFacSimile(f, x); } }, '🖨 Fac simile'), ' ',
+          el('button', { class:'btnsm', title:'Scarica l’XML FatturaPA di prova (da controllare, non da inviare)',
+            onclick: (e) => { e.stopPropagation(); scaricaXmlFatturaFacSimile(f); } }, '⬇ XML')),
+        el('td', { class:'sub', style:'font-size:11px;' }, '▾')), dett);
+    });
+    tbl.append(tb);
+    zona.append(el('div', { style:'overflow-x:auto;' }, tbl));
+  };
+  disegna();
+}
+function righeFatturaFacSimile(f) {
+  const t = el('table', { class:'rt', style:'font-size:11px;' });
+  t.append(el('thead', {}, el('tr', {}, ...['Codice', 'Descrizione', 'Ns. ordine', 'Vs. ordine', 'Q.tà', '€/pz', 'Totale'].map(h => el('th', {}, h)))));
+  const b = el('tbody');
+  f.ddt.forEach(d => {
+    b.append(el('tr', {}, el('td', { colspan: 7, style:'font-weight:700;' }, 'DDT ' + d.numero + ' del ' + fmtIT(d.data) + ' · ' + d.causale)));
+    f.righe.filter(r => r.ddt.numero === d.numero && r.ddt.data === d.data).forEach(r => b.append(el('tr', {},
+      el('td', { class:'mono' }, r.codice || '—'), el('td', {}, r.descrizione || '—'),
+      el('td', { class:'mono' }, r.ordineNostro || '—'), el('td', { class:'mono' }, r.rifCliente || '—'),
+      el('td', { class:'mono', style:'text-align:right;' }, nfIT(r.quantita) + ' ' + (r.um || '').toLowerCase()),
+      el('td', { class:'mono', style:'text-align:right;' + (r.prezzo == null ? 'color:var(--red);' : '') }, r.prezzo == null ? 'senza prezzo' : cartaEuro(r.prezzo, 5)),
+      el('td', { class:'mono', style:'text-align:right;' }, r.prezzo == null ? '—' : cartaEuro(Math.round(r.quantita * r.prezzo * 100) / 100)))));
+  });
+  t.append(b);
+  return t;
+}
+function stampaFatturaFacSimile(f, x) {
+  const esc = cartaEsc;
+  const c = f.cliente || {};
+  x = x || xmlFatturaPA(datiXmlFattura(f));
+  let html = '';
+  f.ddt.forEach(d => {
+    html += '<tr class="g"><td colspan="5"><b>DDT ' + esc(d.numero) + ' del ' + esc(fmtIT(d.data)) + '</b><em> (segue)</em><span>' + esc(d.causale) + '</span></td></tr>';
+    f.righe.filter(r => r.ddt.numero === d.numero && r.ddt.data === d.data).forEach(r => {
+      html += '<tr><td class="c">' + esc(r.codice) + '</td><td>' + esc(r.descrizione)
+        + ((r.ordineNostro || r.rifCliente) ? '<span class="s">' + (r.ordineNostro ? 'Ns. ordine ' + esc(r.ordineNostro) : '')
+          + (r.rifCliente ? (r.ordineNostro ? ' · ' : '') + 'Vs. ordine ' + esc(r.rifCliente) : '') + '</span>' : '') + '</td>'
+        + '<td class="q">' + esc(nfIT(r.quantita)) + '</td>'
+        + '<td class="e">' + (r.prezzo == null ? 'senza prezzo' : esc(cartaEuro(r.prezzo, 5))) + '</td>'
+        + '<td class="e"><b>' + (r.prezzo == null ? '—' : esc(cartaEuro(Math.round(r.quantita * r.prezzo * 100) / 100))) + '</b></td></tr>';
+    });
+  });
+  return stampaCartaCablotec({
+    titolo: 'Fattura', sottotitolo: 'Differita (TD24) · senza numero', titoloFinestra: 'Fattura fac simile ' + (c.nome || '') + ' ' + f.mese,
+    numero: '—', data: fmtIT(f.data),
+    schede: [{ lab: 'Cliente', nome: c.nome || '—', righe: cartaIndirizzo(c), nota: c.p_iva ? 'P.IVA ' + c.p_iva : 'P.IVA mancante' },
+      { lab: 'DDT fatturati', nome: f.ddt.length + (f.ddt.length === 1 ? ' documento' : ' documenti'),
+        righe: f.ddt.map(d => 'DDT ' + d.numero + ' del ' + fmtIT(d.data)) }],
+    striscia: [['Mese', f.mese.slice(5) + '/' + f.mese.slice(0, 4)], ['Tipo', 'Fattura differita'], ['Pagamento', 'non ancora in anagrafica'],
+      ['Operatore', state.profile && state.profile.nome ? state.profile.nome : '']],
+    colonne: [{ t: 'Codice', w: '20%' }, { t: 'Descrizione' }, { t: 'Q.tà', w: '8%', cls: 'q' }, { t: '€/pz', w: '11%', cls: 'q' }, { t: 'Totale', w: '13%', cls: 'q' }],
+    righe: html,
+    piede: '<div class="tr">' + cartaCella('Imponibile', cartaEuro(x.imponibile)) + cartaCella('Aliquota IVA', '22%')
+      + cartaCella('Imposta', cartaEuro(x.imposta)) + cartaCella('Totale documento', cartaEuro(x.totale)) + '</div>'
+      + '<div class="tot"><span class="lab">Totale documento</span><b>' + esc(cartaEuro(x.totale)) + '</b></div>'
+      + '<div class="an">' + cartaCella('Note', 'Fac simile ricavato dai DDT del gestionale, per il confronto con la fattura di Alnus. Non è una fattura.'
+        + (f.avvisi.length ? '\n⚠ ' + f.avvisi.join(' · ') : '')) + '</div>',
+    conta: f.righe.length + (f.righe.length === 1 ? ' riga' : ' righe'),
+  });
+}
+function scaricaXmlFatturaFacSimile(f) {
+  const x = xmlFatturaPA(datiXmlFattura(f));
+  const nome = 'FS_' + f.mese + '_' + String((f.cliente && f.cliente.nome) || 'cliente').replace(/[^A-Za-z0-9]+/g, '_').slice(0, 30) + '.xml';
+  const a = el('a', { href: URL.createObjectURL(new Blob([x.xml], { type:'application/xml' })), download: nome });
+  document.body.append(a); a.click(); a.remove();
+  if (x.avvisi.length) toast('XML scaricato. ' + x.avvisi.join(' '), 'warn', 9000);
 }
 
 // ── 3. LA CONFERMA (quantita' reali -> movimenti) ───────────────────

@@ -216,6 +216,94 @@ function nomeFileFatturaPA(pivaCedente, progressivo) {
   return id.paese + id.codice + '_' + String(progressivo).padStart(5, '0').slice(-5) + '.xml';
 }
 
+// ── LE FATTURE DEL MESE DAI DDT (4 dic, fac simile per il confronto con Alnus) ──
+// Nico: "procedere come primo passo alla creazione automatica delle fatture, ovviamente
+// senza numero e fac simile, per vedere se combaciano con quelle di Alnus".
+// Una fattura differita (TD24) per CLIENTE e MESE, con tutti i DDT del mese:
+//  · le spedizioni delle commesse (`spedizioni` con ddt e pezzi > 0), prezzo dalla
+//    commessa (`operazioni.prezzo_unitario`), cliente = cliente della commessa;
+//  · le vendite da magazzino senza commessa (`movimenti_magazzino` USCITA, causale
+//    Vendita): non hanno prezzo, la riga c'e' ma «senza prezzo».
+// Fuori: i resi al cliente (il suo materiale che torna), le uscite con altre causali
+// (conto visione, riparazione), le spedizioni preparate (pezzi vuoti).
+// Il riferimento d'ordine del cliente e' la parte dopo « / » (JMA: «1062686 / 70020606»
+// → 70020606), come nella stampa del DDT.
+const CEDENTE_CABLOTEC = {
+  piva: 'IT02170690396', cf: '02170690396', nome: 'Cablotec S.R.L.',
+  via: 'Via Farlotta 12', cap: '48025', citta: 'Riolo Terme', provincia: 'RA', regime: 'RF01',
+};
+function fpaFineMese(mese) {
+  const [y, m] = String(mese).split('-').map(Number);
+  const d = new Date(Date.UTC(y, m, 0));
+  return d.toISOString().slice(0, 10);
+}
+function fattureDaDdt(dati, mese) {
+  const ops = new Map((dati.operazioni || []).map(o => [o.id, o]));
+  const art = new Map((dati.articoli || []).map(a => [a.id, a]));
+  const az = new Map((dati.aziende || []).map(a => [a.id, a]));
+  const nelMese = (d) => String(d || '').slice(0, 7) === mese;
+  const per = new Map();
+  const fattura = (cid) => {
+    if (!per.has(cid)) per.set(cid, { clienteId: cid, cliente: az.get(cid) || null, righe: [] });
+    return per.get(cid);
+  };
+  (dati.spedizioni || []).forEach(s => {
+    if (!s || !s.ddt || !(Number(s.quantita) > 0) || !nelMese(s.data)) return;
+    const o = ops.get(s.operazione_id);
+    if (!o) return;
+    const a = art.get(o.articolo_id) || {};
+    const rif = String(o.riferimento_cliente || '').split(' / ').pop().trim();
+    fattura(o.cliente_id || '').righe.push({
+      codice: a.codice || '', descrizione: a.descrizione || '', quantita: Number(s.quantita), um: 'PZ',
+      prezzo: o.prezzo_unitario == null ? null : Number(o.prezzo_unitario), aliquota: 22,
+      ordineCliente: rif || null, ordineNostro: [o.numero_ordine, o.pos].filter(Boolean).join('/'),
+      rifCliente: o.riferimento_cliente || '', causale: s.causale || 'Vendita',
+      ddt: { numero: String(s.ddt).trim(), data: String(s.data).slice(0, 10) },
+    });
+  });
+  (dati.movimenti || []).forEach(m => {
+    if (!m || m.documento_tipo !== 'USCITA' || !m.documento_numero) return;
+    if ((m.causale || 'Vendita') !== 'Vendita') return;
+    const data = String(m.documento_data || m.data || '').slice(0, 10);
+    if (!nelMese(data)) return;
+    fattura(m.azienda_id || '').righe.push({
+      codice: m.codice || '', descrizione: m.descrizione || '', quantita: Math.abs(Number(m.qta) || 0),
+      um: m.um ? String(m.um).toUpperCase() : 'PZ', prezzo: null, aliquota: 22,
+      ordineCliente: null, ordineNostro: '', rifCliente: '', causale: 'Vendita da magazzino',
+      ddt: { numero: String(m.documento_numero).trim(), data },
+    });
+  });
+  const num = (s) => String(s || '');
+  return [...per.values()].map(f => {
+    f.righe.sort((a, b) => a.ddt.data.localeCompare(b.ddt.data)
+      || num(a.ddt.numero).localeCompare(num(b.ddt.numero), 'it', { numeric: true })
+      || num(a.ordineNostro).localeCompare(num(b.ordineNostro), 'it', { numeric: true }));
+    const ddt = [];
+    f.righe.forEach(r => { if (!ddt.some(d => d.numero === r.ddt.numero && d.data === r.ddt.data)) ddt.push({ numero: r.ddt.numero, data: r.ddt.data, causale: r.causale }); });
+    const imponibile = f.righe.reduce((s, r) => s + Math.round(r.quantita * (r.prezzo || 0) * 100), 0) / 100;
+    const avvisi = [];
+    const sp = f.righe.filter(r => r.prezzo == null).length;
+    if (sp) avvisi.push(sp + (sp === 1 ? ' riga senza prezzo' : ' righe senza prezzo'));
+    if (!f.cliente) avvisi.push('cliente non trovato in anagrafica');
+    else if (!f.cliente.p_iva) avvisi.push('cliente senza partita IVA');
+    return Object.assign(f, { mese, data: fpaFineMese(mese), ddt, imponibile, avvisi });
+  }).sort((a, b) => String(a.cliente ? a.cliente.nome : '').localeCompare(String(b.cliente ? b.cliente.nome : ''), 'it'));
+}
+// L'oggetto per xmlFatturaPA da una fattura di fattureDaDdt.
+function datiXmlFattura(f, opts) {
+  opts = opts || {};
+  const c = f.cliente || {};
+  return {
+    tipo: 'TD24', numero: opts.numero || ('FS-' + f.mese), data: f.data, progressivo: opts.progressivo || 'FS001',
+    cedente: CEDENTE_CABLOTEC,
+    cessionario: { piva: c.p_iva, nome: c.nome, via: c.via, cap: c.cap, citta: c.citta, provincia: c.provincia,
+      codiceDestinatario: c.codice_destinatario || '', pec: c.pec || '' },
+    causale: opts.causale || '',
+    righe: f.righe,
+  };
+}
+
 if (typeof module !== 'undefined') module.exports = {
   xmlFatturaPA, nomeFileFatturaPA, fpaTesto, fpaDec, fpaIdFiscale,
+  CEDENTE_CABLOTEC, fpaFineMese, fattureDaDdt, datiXmlFattura,
 };

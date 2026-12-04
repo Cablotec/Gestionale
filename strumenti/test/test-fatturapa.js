@@ -39,4 +39,43 @@ r = F.xmlFatturaPA(e);
 t('esente: natura in riga e riepilogo, niente esigibilita', (r.xml.match(/<Natura>N3.1</g) || []).length === 2 && !r.xml.includes('EsigibilitaIVA'));
 t('esente oltre 77,47: avviso bollo', r.avvisi.some(a => /bollo/.test(a)));
 t('nome file SDI', F.nomeFileFatturaPA('IT02170690396', 'AB1') === 'IT02170690396_00AB1.xml');
+// ── fattureDaDdt ──
+const dati = {
+  aziende: [{ id: 'J', nome: 'JMA', p_iva: 'IT03272231204' }, { id: 'F', nome: 'Fabbri' }],
+  articoli: [{ id: 'a1', codice: 'C1', descrizione: 'Uno' }, { id: 'a2', codice: 'C2', descrizione: 'Due' }],
+  operazioni: [
+    { id: 'o1', cliente_id: 'J', articolo_id: 'a1', numero_ordine: '2026/OD/00066', pos: '0030', riferimento_cliente: '1062686 / 70020606', prezzo_unitario: 45.68 },
+    { id: 'o2', cliente_id: 'J', articolo_id: 'a2', numero_ordine: '2026/OC/00385', pos: '0010', riferimento_cliente: '10072710', prezzo_unitario: 37.76 },
+    { id: 'o3', cliente_id: 'J', articolo_id: 'a2', numero_ordine: '2026/OC/00400', pos: '0010', prezzo_unitario: null },
+  ],
+  spedizioni: [
+    { operazione_id: 'o1', ddt: '898', data: '2026-11-26', quantita: 8, causale: 'Reso da C/L' },
+    { operazione_id: 'o2', ddt: ' 885 ', data: '2026-11-18', quantita: 20 },
+    { operazione_id: 'o2', ddt: '911', data: '2026-12-01', quantita: 5 },          // altro mese
+    { operazione_id: 'o3', ddt: '890', data: '2026-11-20', quantita: null },       // preparata
+    { operazione_id: 'o3', ddt: '', data: '2026-11-20', quantita: 3 },             // senza DDT
+  ],
+  movimenti: [
+    { documento_tipo: 'USCITA', causale: 'Vendita', documento_numero: '909', documento_data: '2026-11-30', azienda_id: 'F', codice: 'X', qta: -4, um: 'nr' },
+    { documento_tipo: 'USCITA', causale: 'Conto visione', documento_numero: '910', documento_data: '2026-11-30', azienda_id: 'F', codice: 'Y', qta: -1 },
+    { documento_tipo: 'RESO', documento_numero: '907', documento_data: '2026-11-27', azienda_id: 'J', codice: 'Z', qta: -2 },
+  ],
+};
+const fs2 = F.fattureDaDdt(dati, '2026-11');
+t('due clienti (Fabbri, JMA) in ordine di nome', fs2.length === 2 && fs2[0].cliente.nome === 'Fabbri' && fs2[1].cliente.nome === 'JMA', fs2.map(f => f.clienteId));
+const jma = fs2[1];
+t('JMA: solo i 2 DDT di novembre con pezzi', jma.righe.length === 2 && jma.ddt.map(d => d.numero).join() === '885,898', jma.ddt);
+t('righe in ordine di data DDT', jma.righe[0].ddt.numero === '885');
+t('riferimento ordine: parte dopo la barra', jma.righe[1].ordineCliente === '70020606');
+t('imponibile JMA', jma.imponibile === 1120.64, jma.imponibile);
+t('data = fine mese', jma.data === '2026-11-30');
+t('nessun avviso JMA', jma.avvisi.length === 0, jma.avvisi);
+const fab = fs2[0];
+t('Fabbri: solo la vendita, non il conto visione', fab.righe.length === 1 && fab.righe[0].quantita === 4 && fab.righe[0].um === 'NR');
+t('Fabbri: avvisi prezzo e P.IVA', fab.avvisi.length === 2, fab.avvisi);
+t('reso al cliente escluso', !fs2.some(f => f.righe.some(r => r.codice === 'Z')));
+t('fine febbraio', F.fpaFineMese('2027-02') === '2027-02-28');
+const x = F.xmlFatturaPA(F.datiXmlFattura(jma));
+t('XML dalla fattura del mese: totale', x.totale === 1367.18, x.totale);
+t('XML: ordine 70020606', x.xml.includes('<IdDocumento>70020606</IdDocumento>'));
 console.log('\n' + ok + ' ok, ' + ko + ' KO'); process.exit(ko ? 1 : 0);
