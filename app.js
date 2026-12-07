@@ -800,6 +800,8 @@ async function loadAllData() {
   // Fuori dal Promise.all: le tabelle possono non esistere ancora (migrazione)
   // e un loro errore non deve far cadere tutto il caricamento.
   // Il tipo dei prodotti (2 dic): decide le righe di RIVENDITA (`eRivendita`).
+  // Anagrafica unica (8 dic): anche i codici delle righe di rivendita, che non sono prodotti.
+  state.articoli = await conArticoliDelleRighe(state.articoli, state.operazioni, '*');
   state.tipiArticoli = await caricaTipiArticoli(state.articoli);
   await caricaOreEsterne();
   await caricaMancanti();
@@ -945,8 +947,12 @@ function applyChange(tabella, payload) {
   } else if (tabella === 'articoli') {
     // Anagrafica unica (7 dic): in `articoli` ci sono tutti i codici; `state.articoli` tiene
     // solo quelli con la scheda prodotto. Un codice che la perde esce, uno che la prende entra.
-    if (ev !== 'DELETE' && row && row.scheda_prodotto === false) {
+    // Il codice di una riga d'ordine (rivendita) resta anche senza scheda.
+    const usato = row && (state.operazioni || []).some(o => o.articolo_id === row.id);
+    if (ev !== 'DELETE' && row && row.scheda_prodotto === false && !usato) {
       state.articoli = state.articoli.filter(x => x.id !== row.id);
+    } else if (ev === 'UPDATE' && row && row.scheda_prodotto === false) {
+      state.articoli = state.articoli.map(x => x.id === row.id ? row : x);
     } else if (ev === 'UPDATE' && row && !state.articoli.some(x => x.id === row.id)) {
       state.articoli.push(row);
       caricaTipiArticoli([row]).then(m => { if (state.tipiArticoli instanceof Map) m.forEach((t, k) => state.tipiArticoli.set(k, t)); });
@@ -982,6 +988,18 @@ function applyChange(tabella, payload) {
       state.operazioni = state.operazioni.map(x => x.id === row.id ? row : x);
     } else if (ev === 'DELETE') {
       state.operazioni = state.operazioni.filter(x => x.id !== oldRow.id);
+    }
+    // Una riga d'ordine nata altrove su un codice che qui non c'e' (rivendita, 8 dic):
+    // lo si va a prendere, col suo tipo, poi si ridisegna.
+    if (row && row.articolo_id && Array.isArray(state.articoli) && !state.articoli.some(a => a.id === row.articolo_id)) {
+      conArticoliDelleRighe([], [row], IS_KIOSK ? COLONNE_ARTICOLI_KIOSK : '*')
+        .then(async nuovi => {
+          nuovi.forEach(a => { if (!state.articoli.some(x => x.id === a.id)) state.articoli.push(a); });
+          const m = await caricaTipiArticoli(nuovi);
+          if (state.tipiArticoli instanceof Map) m.forEach((t, k) => state.tipiArticoli.set(k, t));
+          if (IS_KIOSK) { if (typeof kioskRefreshActive === 'function') kioskRefreshActive(); }
+          else if (state.currentTab) renderTab(state.currentTab);
+        }).catch(() => {});
     }
   } else if (tabella === 'sessioni_lavoro') {
     if (ev === 'INSERT') {
@@ -4405,7 +4423,7 @@ function righeArticoli() {
   (artAnag instanceof Map ? artAnag : new Map()).forEach((r, k) => per.set(k, {
     codice: String(r.codice).trim(), descrizione: r.descrizione || '', tipo: r.tipo_parte || '',
     um: r.um || '', fornitore: r.fornitore || '', attivo: r.attivo !== false, prodotto: null }));
-  (state.articoli || []).forEach(a => {
+  (state.articoli || []).filter(haSchedaProdotto).forEach(a => {
     const k = chiaveCodice(a.codice); if (!k) return;
     const x = per.get(k);
     if (x) { x.prodotto = a; if (!x.descrizione) x.descrizione = a.descrizione || ''; if (a.attivo === false) x.attivo = false; }
@@ -4639,7 +4657,7 @@ async function apriNuovoArticolo() {
     if (!k) return null;
     const a = artAnag instanceof Map ? artAnag.get(k) : null;
     if (a) return a.codice + ' è già in anagrafica' + (a.descrizione ? ': ' + a.descrizione : '');
-    const p = (state.articoli || []).find(x => chiaveCodice(x.codice) === k);
+    const p = (state.articoli || []).find(x => haSchedaProdotto(x) && chiaveCodice(x.codice) === k);
     return p ? p.codice + ' è già un nostro prodotto: il tipo si dà dal suo dettaglio' : null;
   };
   inCod.oninput = () => { const g = giaEsiste(); avvisoCod.textContent = g ? '⚠ ' + g : ''; avvisoCod.style.color = g ? 'var(--red)' : ''; };
@@ -4708,7 +4726,7 @@ function vociArticoloOrdine() {
     voci.length = 0;
     const anag = artAnag instanceof Map ? artAnag : new Map();
     const conScheda = new Set();
-    (state.articoli || []).filter(a => a.attivo).forEach(a => {
+    (state.articoli || []).filter(a => a.attivo && haSchedaProdotto(a)).forEach(a => {
       const k = chiaveCodice(a.codice); conScheda.add(k);
       const m = anag.get(k);
       voci.push({ id: a.id, codice: a.codice, descrizione: (m && m.descrizione) || a.descrizione || '', tipo: (m && m.tipo_parte) || '', prodotto: true });
@@ -4744,18 +4762,37 @@ async function schedaProdottoPerCodice(codice, campiNuovo, campiSempre) {
   return await sb.from('articoli').insert(Object.assign({ attivo: true }, campiNuovo || {}, campiSempre || {},
     { codice: cod, scheda_prodotto: true })).select().single();
 }
-// L'id dell'`articoli` per la commessa: accende la scheda prodotto se il codice e' solo in anagrafica.
+// Il codice di una riga d'ordine che arriva per testo (import degli ordini, 8 dic): un codice
+// che non costruiamo (ACQ, C/L, MAC) gia' in anagrafica resta com'e' (rivendita); gli altri
+// prendono la scheda prodotto o nascono. Restituisce { data, error } come supabase.
+async function rigaArticoloPerOrdine(codice, campiNuovo) {
+  const cod = String(codice).trim();
+  const r = await sb.from('articoli').select('*').eq('codice', cod);
+  if (r.error) return { data: null, error: r.error };
+  const a = (r.data || [])[0];
+  if (a && tipoNonCostruito(a.tipo_parte)) {
+    if (state.tipiArticoli instanceof Map) state.tipiArticoli.set(cod.toUpperCase(), a.tipo_parte);
+    return { data: a, error: null };
+  }
+  return await schedaProdottoPerCodice(cod, campiNuovo);
+}
+// L'id dell'`articoli` per la commessa (8 dic): il codice dell'anagrafica E' gia' una riga di
+// `articoli`, la riga d'ordine punta a lei. Niente scheda prodotto, niente scrittura: un ACQ
+// venduto resta un ACQ. Si legge la riga (per `state.articoli`) solo se qui non c'e'.
 async function idArticoloPerOrdine(id) {
   if (!id || !String(id).startsWith('mat:')) return id;
   const k = String(id).slice(4);
   const gia = (state.articoli || []).find(a => chiaveCodice(a.codice) === k);
   if (gia) return gia.id;
   const m = artAnag instanceof Map ? artAnag.get(k) : null;
-  const { data, error } = await schedaProdottoPerCodice(m ? String(m.codice).trim() : k,
-    { descrizione: (m && m.descrizione) || null });
-  if (error) throw new Error('articolo ' + k + ': ' + error.message);
+  const q = m && m.id ? sb.from('articoli').select('*').eq('id', m.id)
+    : sb.from('articoli').select('*').eq('codice', m ? String(m.codice).trim() : k);
+  const { data: righe, error } = await q;
+  const data = !error && righe && righe.length === 1 ? righe[0] : null;
+  if (error || !data) throw new Error('articolo ' + k + ': ' + (error ? error.message : 'non trovato in anagrafica'));
   if (!state.articoli.some(a => a.id === data.id)) state.articoli.push(data);
-  if (m && m.tipo_parte && state.tipiArticoli instanceof Map) state.tipiArticoli.set(k, m.tipo_parte);
+  const tipo = data.tipo_parte || (m && m.tipo_parte);
+  if (tipo && state.tipiArticoli instanceof Map) state.tipiArticoli.set(String(data.codice).trim().toUpperCase(), tipo);
   return data.id;
 }
 
@@ -13305,7 +13342,7 @@ async function apriSchedaCodice(codice, v0, opts) {
   const um = (m && m.um) || (movD && movD.um) || '';
   // Un nostro PRODOTTO (2 dic, scheda Articoli): la sua scheda prodotto (distinta,
   // lavorazioni, fasi, prezzi) si apre da qui, solo admin come la vecchia «Prodotti».
-  const prodotto = (state.articoli || []).find(a => chiaveCodice(a.codice) === cod) || null;
+  const prodotto = (state.articoli || []).find(a => haSchedaProdotto(a) && chiaveCodice(a.codice) === cod) || null;
   // Su un codice che compriamo la scheda prodotto e' solo il legame tecnico delle righe
   // d'ordine di rivendita: niente «nostro prodotto», niente «⚙ Scheda prodotto».
   const schedaTecnica = !!prodotto && !!m && TIPI_NON_COSTRUITI.includes(String(m.tipo_parte || '').toUpperCase());
@@ -17272,7 +17309,7 @@ function openArticoliImportPreviewModal(rows) {
   });
   const validi = parsed.filter(p => p.codice);
 
-  const codiciInDB = new Set(state.articoli.map(a => (a.codice||'').toLowerCase()));
+  const codiciInDB = new Set(state.articoli.filter(haSchedaProdotto).map(a => (a.codice||'').toLowerCase()));
   const nuovi = validi.filter(p => !codiciInDB.has(p.codice.toLowerCase()));
   const aggiornamenti = validi.filter(p => codiciInDB.has(p.codice.toLowerCase()));
 
@@ -17366,7 +17403,7 @@ async function articoliImportEsegui(nuovi, aggiornamenti) {
   }
 
   for (const p of aggiornamenti) {
-    const existing = state.articoli.find(a => (a.codice||'').toLowerCase() === p.codice.toLowerCase());
+    const existing = state.articoli.find(a => haSchedaProdotto(a) && (a.codice||'').toLowerCase() === p.codice.toLowerCase());
     if (!existing) { errUpd++; continue; }
     // Per l'update: i minuti vengono aggiornati SOLO se valorizzati nell'Excel.
     // Se l'utente lascia vuota la cella, non sovrascrivo il valore esistente.
@@ -18075,7 +18112,7 @@ async function operazioniImportEseguiOra(piano) {
       const payload = { codice: a.codice, attivo: true };
       if (a.descrizione) payload.descrizione = a.descrizione;
       const { data, error } = await eseguiConRetry(
-        () => schedaProdottoPerCodice(payload.codice, payload), { label:'articolo ' + a.codice });
+        () => rigaArticoloPerOrdine(payload.codice, payload), { label:'articolo ' + a.codice });
       if (error) throw new Error('articolo "' + a.codice + '": ' + error.message);
       state.articoli.push(data); creatiArt++;
     }
@@ -18172,7 +18209,7 @@ function articoliExportExcel() {
     toast('Libreria Excel non caricata', 'err');
     return;
   }
-  const rows = state.articoli.map(a => ({
+  const rows = state.articoli.filter(haSchedaProdotto).map(a => ({
     codice: a.codice,
     descrizione: a.descrizione || '',
     categoria: a.categoria || '',
@@ -19305,7 +19342,7 @@ function openNuovoOrdineModal(pre) {
       for (const cod of nuoviCodici) {
         const gia = state.articoli.find(a => (a.codice||'').toLowerCase() === cod.toLowerCase());
         if (gia) { codiceToId[cod] = gia.id; continue; }
-        const { data: na, error: ea } = await schedaProdottoPerCodice(cod);
+        const { data: na, error: ea } = await rigaArticoloPerOrdine(cod);
         if (ea) throw new Error('articolo "'+cod+'": '+ea.message);
         if (!state.articoli.find(x=>x.id===na.id)) state.articoli.push(na);
         codiceToId[cod] = na.id;
@@ -24011,7 +24048,7 @@ function openPrelievoModal(p, refresh) {
   // Articolo (anagrafica) + codice libero per i fuori-anagrafica
   const selArt = el('select', {});
   selArt.append(el('option', { value:'' }, '— non in anagrafica (usa codice) —'));
-  state.articoli.slice()
+  state.articoli.filter(haSchedaProdotto)
     .sort((a, b) => (a.codice || '').localeCompare(b.codice || ''))
     .forEach(a => selArt.append(el('option', { value: a.id },
       a.codice + (a.descrizione ? ' · ' + a.descrizione : ''))));
@@ -25764,7 +25801,7 @@ async function kioskLoadAll() {
     // Aggiungendo una colonna ad `articoli` che serva anche qui, va
     // aggiunta a questo elenco o al kiosk arrivera' sempre `undefined`.
     sb.from('articoli')
-      .select('id,codice,descrizione,categoria,note,attivo,created_at,updated_at,minuti_unitari')
+      .select(COLONNE_ARTICOLI_KIOSK)
       .eq('attivo', true).eq('scheda_prodotto', true).order('codice'),
     sb.from('tipi_lavorazione').select('*').eq('attivo', true).order('ordine'),
     fetchTutte(() => sb.from('operazioni').select('*').neq('stato', 'spedita').neq('stato', 'completata').order('scadenza').order('id')),
@@ -25792,7 +25829,9 @@ async function kioskLoadAll() {
   state.utenti = (util.data || []).filter(u => !eAssistente(u));
   state.utentiById = Object.fromEntries(state.utenti.map(u => [u.id, u]));
   state.aziende = (clienti.data || []).filter(a => !(a && a.is_reparto));
-  state.articoli = articoli.data || [];
+  // Anagrafica unica (8 dic): anche i codici delle righe di rivendita, per tenerle fuori dal kiosk.
+  state.articoli = await conArticoliDelleRighe(articoli.data || [], operazioni.data || [],
+    COLONNE_ARTICOLI_KIOSK);
   state.tipiArticoli = await caricaTipiArticoli(state.articoli);   // righe di rivendita fuori dal kiosk
   state.tipiLav = tipiLav.data || [];
   state.operazioni = operazioni.data || [];
@@ -25923,6 +25962,8 @@ async function kioskSyncAddetti(opId) {
 
 // Il kiosk tiene in cache solo le commesse ancora da fare: se una viene
 // spedita o completata deve sparire, come faceva il ricaricamento.
+// Le colonne di `articoli` che il kiosk carica (prodotti e codici delle righe d'ordine).
+const COLONNE_ARTICOLI_KIOSK = 'id,codice,descrizione,categoria,note,attivo,created_at,updated_at,minuti_unitari,scheda_prodotto';
 function kioskApplyOperazione(p) {
   applyChange('operazioni', p);
   state.operazioni = state.operazioni.filter(o => o.stato !== 'spedita' && o.stato !== 'completata');
@@ -25952,7 +25993,9 @@ function kioskApplyAnagrafica(tabella, chiave, p, ordinaPer) {
   // dall'ufficio resterebbe invisibile in reparto fino al riavvio.
   if (riga && riga.id && riga.attivo !== false && riga.scheda_prodotto !== false && !eAssistente(riga) && !arr.find(x => x.id === riga.id)) arr.push(riga);
   // scheda_prodotto (solo `articoli`, 7 dic): un codice d'anagrafica senza scheda non e' un prodotto.
-  let out = arr.filter(r => r && r.attivo !== false && r.scheda_prodotto !== false && !eAssistente(r));
+  // Il codice di una riga d'ordine (rivendita) resta: serve a tenerla fuori dal kiosk.
+  let out = arr.filter(r => r && r.attivo !== false && !eAssistente(r)
+    && (r.scheda_prodotto !== false || (state.operazioni || []).some(o => o.articolo_id === r.id)));
   if (ordinaPer) {
     out = out.slice().sort((a, b) => {
       const x = a[ordinaPer], y = b[ordinaPer];

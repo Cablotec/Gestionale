@@ -274,6 +274,26 @@ function erroreAccessoInItaliano(err) {
 // con `.in()` (codici con la virgola: niente filtro scritto a mano), in parallelo.
 // Un blocco che fallisce lascia fuori i suoi codici: per loro nessuna rivendita (si
 // comportano come prima). La regola che lo usa e' `eRigaRivendita` (domain/scheduling.js).
+// ⚠⚠ ANAGRAFICA UNICA (7-8 dic 2026): in `articoli` ci sono TUTTI i codici, i prodotti
+// sono quelli con `scheda_prodotto`. Una riga d'ordine di RIVENDITA (ACQ, C/L, MAC)
+// punta al codice dell'anagrafica SENZA che diventi un prodotto: ogni pagina carica i
+// prodotti e poi, con questa, i codici delle righe d'ordine che non lo sono.
+// Restituisce l'elenco completo (prodotti + codici delle righe). `colonne` = la stessa
+// select dei prodotti di quella pagina. Un blocco che fallisce lascia fuori i suoi codici.
+async function conArticoliDelleRighe(articoli, operazioni, colonne) {
+  const out = (articoli || []).slice();
+  const noti = new Set(out.map(a => a && a.id));
+  const ids = [...new Set((operazioni || []).map(o => o && o.articolo_id).filter(id => id && !noti.has(id)))];
+  const blocchi = [];
+  for (let i = 0; i < ids.length; i += 80)
+    blocchi.push(sb.from('articoli').select(colonne || '*').in('id', ids.slice(i, i + 80)));
+  (await Promise.all(blocchi.map(b => Promise.resolve(b).catch(() => ({ data: null })))))
+    .forEach(r => (r && r.data || []).forEach(a => { if (!noti.has(a.id)) { noti.add(a.id); out.push(a); } }));
+  return out;
+}
+// Il prodotto vero (con la scheda), non il codice di una riga di rivendita.
+function haSchedaProdotto(a) { return !!a && a.scheda_prodotto !== false; }
+
 async function caricaTipiArticoli(articoli) {
   const codici = [...new Set((articoli || []).map(a => String((a && a.codice) || '').trim()).filter(Boolean))];
   const out = new Map();
