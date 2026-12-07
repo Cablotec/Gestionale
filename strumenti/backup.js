@@ -7,8 +7,8 @@
    È stata fortuna. Questo script la sostituisce con una copia fatta apposta.
 
    Cosa fa: legge OGNI tabella via REST (paginando oltre il tetto di 1000
-   righe di PostgREST, come fetchTutte) e scrive un file JSON per tabella
-   dentro una cartella datata. Sola lettura: non scrive niente sul database.
+   righe di PostgREST, come fetchTutte) e scrive un file JSON compresso
+   (.json.gz, dal 7 dic 2026) per tabella dentro una cartella datata. Sola lettura: non scrive niente sul database.
 
    Uso:
      node strumenti/backup.js
@@ -22,23 +22,45 @@
    tutta l'azienda. Il percorso predefinito sta fuori apposta, e c'è anche
    un .gitignore come seconda rete.
 
-   Credenziali: le stesse di core/db.js (account kiosk, sola lettura utile),
-   lette da lì per non averne una seconda copia che invecchia.
+   Credenziali: account ai@ (admin) da PW.txt, fuori dal repo (vedi EMAIL_BACKUP).
    ═══════════════════════════════════════════════════════════════════ */
 
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 
-// Le tabelle caricate dall'app, più quelle nate dopo (mancanti, ore_esterne,
-// produttori). Se ne aggiungi una al gestionale, aggiungila anche qui.
+// TUTTE le tabelle di `public` (elenco del 7 dic 2026). Se ne aggiungi una al
+// gestionale, aggiungila anche qui: la scoperta automatica non c'e' (l'elenco
+// delle tabelle di PostgREST lo da' solo la chiave service_role).
+// ⚠ Dal 13 ott al 7 dic 2026 qui c'erano solo le 24 tabelle di agosto: magazzino,
+// ordini fornitore, DDT, specchio di Alnus NON finivano nel backup.
+// Fuori di proposito: `materiali` (dal 7 dic e' una VISTA su `articoli`, sarebbe
+// la stessa cosa due volte) e le copie ferme dentro il database (`_backup_*`,
+// `*_pre_unica`, `materiali_vecchia`), che l'app non puo' leggere.
 const TABELLE = [
-  'profili', 'utenti', 'aziende', 'articoli', 'tipi_lavorazione',
+  // persone e calendario
+  'profili', 'utenti', 'assenze', 'tipi_assenza', 'chiusure_aziendali', 'eventi',
+  'mezzi', 'prenotazioni', 'prenotazioni_utenti', 'consegne', 'attivita_extra',
+  'impostazioni',
+  // anagrafiche
+  'aziende', 'articoli', 'codici_fornitore', 'produttori', 'tipi_lavorazione',
+  // commesse e produzione
   'operazioni', 'operazioni_fasi', 'operazioni_addetti', 'operazioni_fornitori',
-  'sessioni_lavoro', 'spedizioni', 'consegne_commessa',
-  'mezzi', 'prenotazioni', 'prenotazioni_utenti', 'consegne',
-  'assenze', 'tipi_assenza', 'chiusure_aziendali', 'attivita_extra',
-  'impostazioni', 'mancanti', 'ore_esterne', 'produttori',
+  'sessioni_lavoro', 'spedizioni', 'consegne_commessa', 'ore_esterne', 'mancanti',
+  // magazzino, terzisti, documenti
+  'movimenti_magazzino', 'invii_terzista', 'rientri_terzista', 'prelievi_magazzino',
+  'ordini_fornitore', 'ddt_testate', 'ddt_ricevimenti', 'ddt_carrello',
+  // specchio di Alnus e collaudo (leggibili solo da admin)
+  'alnus_fotografie', 'alnus_giacenze', 'alnus_movimenti', 'alnus_of_righe',
+  'collaudo_allineati',
+  // riunioni (leggibili solo dai membri: con un account che non lo e' danno 0 righe)
+  'riunioni', 'riunioni_azioni', 'riunioni_membri',
 ];
+
+// ⚠⚠ L'ACCOUNT: ai@ (admin), NON quello del kiosk di core/db.js. Il kiosk e'
+// un utente semplice e le tabelle riservate agli admin gli rispondono HTTP 200
+// con ZERO righe, senza errore: un backup che sembra buono e non lo e'.
+const EMAIL_BACKUP = 'ai@cablotec.local';
 
 // ── Configurazione: indirizzo e chiave dal codice, PASSWORD da fuori ──
 // ⚠ Dal 22 set 2026 la password NON sta piu' in `core/db.js`: quel file lo
@@ -56,7 +78,7 @@ function leggiConfig() {
     if (!m) throw new Error('non trovo ' + nome + ' in core/db.js');
     return m[1];
   };
-  const email = prendi('APP_EMAIL');
+  const email = EMAIL_BACKUP;
   const cred = leggiCredenziali(email, { radice: path.join(__dirname, '..') });
   return {
     url: prendi('SUPABASE_URL'),
@@ -158,7 +180,9 @@ async function main() {
   for (const t of TABELLE) {
     try {
       const righe = await scaricaTabella(cfg, token, t);
-      fs.writeFileSync(path.join(cartella, t + '.json'), JSON.stringify(righe));
+      // Compresso (7 dic): con magazzino e specchio di Alnus il backup e' passato da
+      // ~7 a ~29 MB a notte. Si apre con 7-Zip, o in Node con zlib.gunzipSync.
+      fs.writeFileSync(path.join(cartella, t + '.json.gz'), zlib.gzipSync(JSON.stringify(righe)));
       riepilogo.tabelle[t] = righe.length;
       totRighe += righe.length;
       console.log('  ' + String(righe.length).padStart(6) + '  ' + t);
