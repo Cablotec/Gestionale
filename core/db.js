@@ -295,8 +295,16 @@ async function conArticoliDelleRighe(articoli, operazioni, colonne) {
 function haSchedaProdotto(a) { return !!a && a.scheda_prodotto !== false; }
 
 async function caricaTipiArticoli(articoli) {
-  const codici = [...new Set((articoli || []).map(a => String((a && a.codice) || '').trim()).filter(Boolean))];
+  // Anagrafica unica (7 dic): il tipo e' sulla riga di `articoli`. Si chiede al database
+  // solo per le righe lette senza la colonna `tipo_parte`.
   const out = new Map();
+  const daChiedere = [];
+  (articoli || []).forEach(a => {
+    const c = String((a && a.codice) || '').trim(); if (!c) return;
+    if ('tipo_parte' in a) { if (a.tipo_parte) out.set(c.toUpperCase(), a.tipo_parte); }
+    else daChiedere.push(c);
+  });
+  const codici = [...new Set(daChiedere)];
   const blocchi = [];
   for (let i = 0; i < codici.length; i += 80)
     blocchi.push(sb.from('materiali').select('codice,tipo_parte').in('codice', codici.slice(i, i + 80)));

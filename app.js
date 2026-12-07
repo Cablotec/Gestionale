@@ -13629,19 +13629,19 @@ async function apriSchedaCodice(codice, v0, opts) {
       if (tipoNuovo !== tipoPrima) await scriviTipoArticolo(m ? m.codice : cod, tipoNuovo, m ? null
         : { nuovo: true, descrizione: (prodotto && prodotto.descrizione) || (movD && movD.descrizione) || null, um: (movD && movD.um) || null });
       if (descrDaCambiare && descrNuova !== descr) {
-        if (m || tipoNuovo !== tipoPrima) {
-          const codAn = m ? m.codice : cod;
-          const { data, error } = await sb.from('materiali').update({ descrizione: descrNuova }).eq('codice', codAn).select('codice');
+        // Anagrafica unica (7 dic): codice e scheda prodotto sono la STESSA riga di `articoli`,
+        // una scrittura sola. Due righe solo se differiscono per le maiuscole (vb-/VB-).
+        const codAn = m ? m.codice : (tipoNuovo !== tipoPrima ? cod : null);
+        const scrivi = async (q, cosa) => {
+          const { data, error } = await q.select('id');
           if (error) throw error;
-          if (!(data || []).length) throw new Error('descrizione non salvata (serve un admin)');
-          ricordaArticoloAnagrafica({ codice: codAn, descrizione: descrNuova });
-        }
-        if (prodotto) {
-          const { data, error } = await sb.from('articoli').update({ descrizione: descrNuova }).eq('id', prodotto.id).select('id');
-          if (error) throw error;
-          if (!(data || []).length) throw new Error('descrizione della scheda prodotto non salvata (serve un admin)');
-          prodotto.descrizione = descrNuova;
-        }
+          if (!(data || []).length) throw new Error(cosa + ' non salvata (serve un admin)');
+        };
+        if (prodotto) await scrivi(sb.from('articoli').update({ descrizione: descrNuova }).eq('id', prodotto.id), 'descrizione');
+        if (codAn && (!prodotto || String(codAn).trim() !== String(prodotto.codice).trim()))
+          await scrivi(sb.from('articoli').update({ descrizione: descrNuova }).eq('codice', codAn), 'descrizione');
+        if (codAn) ricordaArticoloAnagrafica({ codice: codAn, descrizione: descrNuova });
+        if (prodotto) prodotto.descrizione = descrNuova;
       }
       if (puoAb && selAb.value !== abValoreIniziale) {
         await impostaFornitoreAbituale([cod], selAb.value, false);
@@ -25963,7 +25963,7 @@ async function kioskSyncAddetti(opId) {
 // Il kiosk tiene in cache solo le commesse ancora da fare: se una viene
 // spedita o completata deve sparire, come faceva il ricaricamento.
 // Le colonne di `articoli` che il kiosk carica (prodotti e codici delle righe d'ordine).
-const COLONNE_ARTICOLI_KIOSK = 'id,codice,descrizione,categoria,note,attivo,created_at,updated_at,minuti_unitari,scheda_prodotto';
+const COLONNE_ARTICOLI_KIOSK = 'id,codice,descrizione,categoria,note,attivo,created_at,updated_at,minuti_unitari,scheda_prodotto,tipo_parte';
 function kioskApplyOperazione(p) {
   applyChange('operazioni', p);
   state.operazioni = state.operazioni.filter(o => o.stato !== 'spedita' && o.stato !== 'completata');

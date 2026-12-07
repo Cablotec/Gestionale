@@ -10,7 +10,7 @@
 <title>Prelievo Magazzino — Cablotec</title>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="core/db.js?v=2026-12-07.02"></script>
+<script src="core/db.js?v=2026-12-07.03"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 
 <style>
@@ -316,7 +316,7 @@ async function loadData() {
     sb.from('utenti').select('*').order('nome'),   // '*': `assistente` (20 nov) nasce da una migrazione
     sb.from('operazioni').select('*').not('stato', 'in', '("spedita","completata")'),
     sb.from('aziende').select('id,nome'),
-    sb.from('articoli').select('id,codice,descrizione').eq('scheda_prodotto', true),
+    sb.from('articoli').select('id,codice,descrizione,tipo_parte').eq('scheda_prodotto', true),
   ]);
   for (const r of [ut, op, az, ar]) if (r.error) throw r.error;
   state.utenti = (ut.data || []).filter(u => u.attivo !== false && !eAssistente(u) &&
@@ -324,7 +324,7 @@ async function loadData() {
   state.operazioni = (op.data || []).sort(cmpCommessa);
   state.aziende = az.data || [];
   // Anagrafica unica (8 dic): anche i codici delle righe di rivendita.
-  state.articoli = await conArticoliDelleRighe(ar.data || [], state.operazioni, 'id,codice,descrizione');
+  state.articoli = await conArticoliDelleRighe(ar.data || [], state.operazioni, 'id,codice,descrizione,tipo_parte');
 }
 
 async function ricarica() {
