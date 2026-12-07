@@ -728,7 +728,7 @@ async function loadAllData() {
     // per rendere la paginazione stabile (niente righe perse/duplicate ai
     // confini di pagina quando i valori si ripetono).
     fetchTutte(() => sb.from('aziende').select('*').order('nome').order('id')),
-    fetchTutte(() => sb.from('articoli').select('*').order('codice').order('id')),
+    fetchTutte(() => sb.from('articoli').select('*').eq('scheda_prodotto', true).order('codice').order('id')),
     sb.from('tipi_lavorazione').select('*').order('ordine'),
     sb.from('chiusure_aziendali').select('*').order('data'),
     fetchTutte(() => sb.from('operazioni').select('*').order('scadenza').order('id')),
@@ -943,7 +943,14 @@ function applyChange(tabella, payload) {
       state.aziende = state.aziende.filter(x => x.id !== oldRow.id);
     }
   } else if (tabella === 'articoli') {
-    if (ev === 'INSERT') {
+    // Anagrafica unica (7 dic): in `articoli` ci sono tutti i codici; `state.articoli` tiene
+    // solo quelli con la scheda prodotto. Un codice che la perde esce, uno che la prende entra.
+    if (ev !== 'DELETE' && row && row.scheda_prodotto === false) {
+      state.articoli = state.articoli.filter(x => x.id !== row.id);
+    } else if (ev === 'UPDATE' && row && !state.articoli.some(x => x.id === row.id)) {
+      state.articoli.push(row);
+      caricaTipiArticoli([row]).then(m => { if (state.tipiArticoli instanceof Map) m.forEach((t, k) => state.tipiArticoli.set(k, t)); });
+    } else if (ev === 'INSERT') {
       if (!state.articoli.find(x => x.id === row.id)) state.articoli.push(row);
       // Il tipo del codice nuovo (riga di rivendita o no): si chiede all'anagrafica.
       caricaTipiArticoli([row]).then(m => { if (state.tipiArticoli instanceof Map) m.forEach((t, k) => state.tipiArticoli.set(k, t)); });
@@ -4664,7 +4671,7 @@ async function apriNuovoArticolo() {
       if (selForn.value && typeof matAbituali !== 'undefined' && matAbituali) matAbituali.set(codice, selForn.value);
       let prodotto = null;
       if (selTipo.value === 'PRD' && chkProd.checked) {
-        const r = await sb.from('articoli').insert({ codice, descrizione: inDesc.value.trim(), attivo: true }).select().single();
+        const r = await schedaProdottoPerCodice(codice, { descrizione: inDesc.value.trim() });
         if (r.error) toast('Articolo creato, ma la scheda prodotto no: ' + r.error.message, 'err', 9000);
         else { prodotto = r.data; if (!state.articoli.some(a => a.id === prodotto.id)) state.articoli.push(prodotto); }
       }
@@ -4722,15 +4729,30 @@ function esitoVoceArticolo(v) {
   return '✓ prodotto' + (t ? ' ' + t : '');
 }
 const NUOVO_ARTICOLO_DALL_ORDINE = 'non esiste in anagrafica: crealo da Produzione → Articoli → «+ Nuovo articolo», col suo tipo';
-// L'id dell'`articoli` per la commessa: crea la scheda (tecnica) se il codice e' solo in anagrafica.
+// ⚠⚠ ANAGRAFICA UNICA (7 dic 2026): `articoli` contiene TUTTI i codici (materiali + prodotti),
+// `materiali` e' una vista su di lei. La scheda prodotto e' la stessa riga con
+// `scheda_prodotto` = true. Mai piu' insert diretti in `articoli` per un codice che
+// potrebbe esserci gia': si accende la riga che c'e', e solo se manca la si crea.
+// campiNuovo valgono solo per la riga creata, campiSempre anche per quella accesa.
+// Restituisce { data, error } come supabase.
+async function schedaProdottoPerCodice(codice, campiNuovo, campiSempre) {
+  const cod = String(codice).trim();
+  const up = await sb.from('articoli').update(Object.assign({}, campiSempre || {}, { scheda_prodotto: true }))
+    .eq('codice', cod).select();
+  if (up.error) return { data: null, error: up.error };
+  if (up.data && up.data.length) return { data: up.data[0], error: null };
+  return await sb.from('articoli').insert(Object.assign({ attivo: true }, campiNuovo || {}, campiSempre || {},
+    { codice: cod, scheda_prodotto: true })).select().single();
+}
+// L'id dell'`articoli` per la commessa: accende la scheda prodotto se il codice e' solo in anagrafica.
 async function idArticoloPerOrdine(id) {
   if (!id || !String(id).startsWith('mat:')) return id;
   const k = String(id).slice(4);
   const gia = (state.articoli || []).find(a => chiaveCodice(a.codice) === k);
   if (gia) return gia.id;
   const m = artAnag instanceof Map ? artAnag.get(k) : null;
-  const { data, error } = await sb.from('articoli').insert({ codice: m ? String(m.codice).trim() : k,
-    descrizione: (m && m.descrizione) || null, attivo: true }).select().single();
+  const { data, error } = await schedaProdottoPerCodice(m ? String(m.codice).trim() : k,
+    { descrizione: (m && m.descrizione) || null });
   if (error) throw new Error('articolo ' + k + ': ' + error.message);
   if (!state.articoli.some(a => a.id === data.id)) state.articoli.push(data);
   if (m && m.tipo_parte && state.tipiArticoli instanceof Map) state.tipiArticoli.set(k, m.tipo_parte);
@@ -17018,7 +17040,7 @@ function openArticoloModal(a, opts) {
       btnSave.textContent = 'Salvataggio…';
       try {
         const { data, error } = await eseguiConRetry(
-        () => isNew ? sb.from('articoli').insert(payload).select().single() : sb.from('articoli').update(payload).eq('id', a.id).select().single(),
+        () => isNew ? schedaProdottoPerCodice(payload.codice, null, Object.assign({}, payload, { codice: undefined })) : sb.from('articoli').update(payload).eq('id', a.id).select().single(),
         { label: 'salvataggio articoli' }
       );
         if (error) {
@@ -17052,7 +17074,15 @@ function openArticoloModal(a, opts) {
 // Ritorna true solo a eliminazione avvenuta (il chiamante decide se chiudere).
 async function deleteArticolo(a) {
   if (!confirm(`Eliminare l'articolo "${a.codice}"?\nNon sarà possibile se ha operazioni associate.`)) return false;
-  const { data, error } = await sb.from('articoli').delete().eq('id', a.id).select();
+  // Anagrafica unica (7 dic): un codice che sta in anagrafica (ha UM o tipo) perde solo la
+  // scheda prodotto e resta come codice; uno nato solo come prodotto si cancella come prima.
+  if ((state.operazioni || []).some(o => o.articolo_id === a.id)) {
+    toast('Impossibile: ci sono operazioni legate a questo articolo', 'err'); return false;
+  }
+  const inAnagrafica = !!((a.um && String(a.um).trim()) || (a.tipo_parte && String(a.tipo_parte).trim()));
+  const { data, error } = inAnagrafica
+    ? await sb.from('articoli').update({ scheda_prodotto: false }).eq('id', a.id).select()
+    : await sb.from('articoli').delete().eq('id', a.id).select();
   if (error) {
     if (error.code === '23503') { toast('Impossibile: ci sono operazioni legate a questo articolo', 'err'); return false; }
     toast(error.message, 'err'); return false;
@@ -17326,15 +17356,12 @@ async function articoliImportEsegui(nuovi, aggiornamenti) {
       categoria: p.categoria, note: p.note,
       minuti_unitari: p.minuti_unitari, // null se vuoto nell'Excel
     }));
-    const { data, error } = await sb.from('articoli').insert(batch).select();
-    if (error) {
-      errIns += batch.length;
-      toast('Errore insert: '+error.message, 'err');
-    } else {
-      okIns += data.length;
-      data.forEach(d => {
-        if (!state.articoli.find(x => x.id === d.id)) state.articoli.push(d);
-      });
+    // Anagrafica unica: un codice gia' in anagrafica prende la scheda, uno nuovo nasce.
+    for (const riga of batch) {
+      const { data: d, error } = await schedaProdottoPerCodice(riga.codice, null, Object.assign({}, riga, { codice: undefined }));
+      if (error) { errIns++; toast('Errore su ' + riga.codice + ': ' + error.message, 'err'); continue; }
+      okIns++;
+      if (!state.articoli.find(x => x.id === d.id)) state.articoli.push(d);
     }
   }
 
@@ -18048,7 +18075,7 @@ async function operazioniImportEseguiOra(piano) {
       const payload = { codice: a.codice, attivo: true };
       if (a.descrizione) payload.descrizione = a.descrizione;
       const { data, error } = await eseguiConRetry(
-        () => sb.from('articoli').insert(payload).select().single(), { label:'articolo ' + a.codice });
+        () => schedaProdottoPerCodice(payload.codice, payload), { label:'articolo ' + a.codice });
       if (error) throw new Error('articolo "' + a.codice + '": ' + error.message);
       state.articoli.push(data); creatiArt++;
     }
@@ -19278,7 +19305,7 @@ function openNuovoOrdineModal(pre) {
       for (const cod of nuoviCodici) {
         const gia = state.articoli.find(a => (a.codice||'').toLowerCase() === cod.toLowerCase());
         if (gia) { codiceToId[cod] = gia.id; continue; }
-        const { data: na, error: ea } = await sb.from('articoli').insert({ codice: cod, attivo:true }).select().single();
+        const { data: na, error: ea } = await schedaProdottoPerCodice(cod);
         if (ea) throw new Error('articolo "'+cod+'": '+ea.message);
         if (!state.articoli.find(x=>x.id===na.id)) state.articoli.push(na);
         codiceToId[cod] = na.id;
@@ -23568,9 +23595,7 @@ function openOperazioneModal(o, opts) {
         articoloId = await idArticoloPerOrdine(articoloId);
         // Crea articolo nuovo se serve (non piu' raggiungibile: bloccato sopra)
         if (artVal.mode === 'new') {
-          const { data: nuovoArt, error: errArt } = await sb.from('articoli')
-            .insert({ codice: artVal.text, attivo: true })
-            .select().single();
+          const { data: nuovoArt, error: errArt } = await schedaProdottoPerCodice(artVal.text);
           if (errArt) {
             stopWatchdog();
             btnSave.disabled = false; btnSave.textContent = 'Salva';
@@ -25740,7 +25765,7 @@ async function kioskLoadAll() {
     // aggiunta a questo elenco o al kiosk arrivera' sempre `undefined`.
     sb.from('articoli')
       .select('id,codice,descrizione,categoria,note,attivo,created_at,updated_at,minuti_unitari')
-      .eq('attivo', true).order('codice'),
+      .eq('attivo', true).eq('scheda_prodotto', true).order('codice'),
     sb.from('tipi_lavorazione').select('*').eq('attivo', true).order('ordine'),
     fetchTutte(() => sb.from('operazioni').select('*').neq('stato', 'spedita').neq('stato', 'completata').order('scadenza').order('id')),
     // Sessioni: le APERTE (tutte, anche di giorni passati) + le CHIUSE
@@ -25925,8 +25950,9 @@ function kioskApplyAnagrafica(tabella, chiave, p, ordinaPer) {
   // qui sotto l'aveva tolta), e l'UPDATE di applyChange sostituisce soltanto
   // — non aggiunge. Senza questo, un mezzo o un operatore riacceso
   // dall'ufficio resterebbe invisibile in reparto fino al riavvio.
-  if (riga && riga.id && riga.attivo !== false && !eAssistente(riga) && !arr.find(x => x.id === riga.id)) arr.push(riga);
-  let out = arr.filter(r => r && r.attivo !== false && !eAssistente(r));
+  if (riga && riga.id && riga.attivo !== false && riga.scheda_prodotto !== false && !eAssistente(riga) && !arr.find(x => x.id === riga.id)) arr.push(riga);
+  // scheda_prodotto (solo `articoli`, 7 dic): un codice d'anagrafica senza scheda non e' un prodotto.
+  let out = arr.filter(r => r && r.attivo !== false && r.scheda_prodotto !== false && !eAssistente(r));
   if (ordinaPer) {
     out = out.slice().sort((a, b) => {
       const x = a[ordinaPer], y = b[ordinaPer];

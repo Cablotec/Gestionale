@@ -10,12 +10,12 @@
 <title>Cablotec Mobile</title>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="core/db.js?v=2026-12-04.13"></script>
+<script src="core/db.js?v=2026-12-07.01"></script>
 <!-- Il MOTORE (30 set): il telefono usa le regole del gestionale invece di copiarle. -->
-<script src="domain/calendario.js?v=2026-12-04.13"></script>
-<script src="domain/mezzi.js?v=2026-12-04.13"></script>
-<script src="domain/scheduling.js?v=2026-12-04.13"></script>
-<script src="core/timbri.js?v=2026-12-04.13"></script>
+<script src="domain/calendario.js?v=2026-12-07.01"></script>
+<script src="domain/mezzi.js?v=2026-12-07.01"></script>
+<script src="domain/scheduling.js?v=2026-12-07.01"></script>
+<script src="core/timbri.js?v=2026-12-07.01"></script>
 
 <style>
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap');
@@ -456,7 +456,7 @@ async function loadData() {
     sb.from('utenti').select('*').order('nome'),
     sb.from('operazioni').select('*').not('stato', 'in', '("spedita","completata")'),
     sb.from('aziende').select('id,nome,citta,provincia,attivo'),
-    sb.from('articoli').select('id,codice,descrizione'),
+    sb.from('articoli').select('id,codice,descrizione').eq('scheda_prodotto', true),
     // '*' e non l'elenco: chiedi_descrizione (6 ott) nasce da una migrazione, e
     // nominarla prima che esista farebbe fallire tutta la lettura.
     sb.from('tipi_lavorazione').select('*'),
