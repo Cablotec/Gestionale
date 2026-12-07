@@ -291,8 +291,18 @@ async function conArticoliDelleRighe(articoli, operazioni, colonne) {
     .forEach(r => (r && r.data || []).forEach(a => { if (!noti.has(a.id)) { noti.add(a.id); out.push(a); } }));
   return out;
 }
-// Il prodotto vero (con la scheda), non il codice di una riga di rivendita.
-function haSchedaProdotto(a) { return !!a && a.scheda_prodotto !== false; }
+// ⚠⚠ PRODOTTO = TIPO PRD (7 dic 2026, Nico: "una delle due!"). Un'etichetta sola: e' un
+// nostro prodotto il codice col tipo PRD, da qualunque parte arrivi; la scheda prodotto
+// (distinta, lavorazioni, fasi, prezzi) e' la parte che si compila quando serve.
+// `scheda_prodotto` non decide piu' niente: vale solo per un codice ancora SENZA tipo
+// (nato dagli ordini prima della regola), che conta come PRD finche' non lo si battezza.
+function eProdottoPRD(a) {
+  if (!a) return false;
+  const t = String(a.tipo_parte || '').trim().toUpperCase();
+  return t ? t === 'PRD' : a.scheda_prodotto !== false;
+}
+// Il filtro dei prodotti per le letture di `articoli` (PostgREST).
+const FILTRO_PRODOTTI = 'tipo_parte.eq.PRD,scheda_prodotto.eq.true';
 
 async function caricaTipiArticoli(articoli) {
   // Anagrafica unica (7 dic): il tipo e' sulla riga di `articoli`. Si chiede al database

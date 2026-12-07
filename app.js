@@ -728,7 +728,7 @@ async function loadAllData() {
     // per rendere la paginazione stabile (niente righe perse/duplicate ai
     // confini di pagina quando i valori si ripetono).
     fetchTutte(() => sb.from('aziende').select('*').order('nome').order('id')),
-    fetchTutte(() => sb.from('articoli').select('*').eq('scheda_prodotto', true).order('codice').order('id')),
+    fetchTutte(() => sb.from('articoli').select('*').or(FILTRO_PRODOTTI).order('codice').order('id')),
     sb.from('tipi_lavorazione').select('*').order('ordine'),
     sb.from('chiusure_aziendali').select('*').order('data'),
     fetchTutte(() => sb.from('operazioni').select('*').order('scadenza').order('id')),
@@ -946,13 +946,10 @@ function applyChange(tabella, payload) {
     }
   } else if (tabella === 'articoli') {
     // Anagrafica unica (7 dic): in `articoli` ci sono tutti i codici; `state.articoli` tiene
-    // solo quelli con la scheda prodotto. Un codice che la perde esce, uno che la prende entra.
-    // Il codice di una riga d'ordine (rivendita) resta anche senza scheda.
+    // i prodotti (PRD, `eProdottoPRD`) e i codici delle righe d'ordine (rivendite).
     const usato = row && (state.operazioni || []).some(o => o.articolo_id === row.id);
-    if (ev !== 'DELETE' && row && row.scheda_prodotto === false && !usato) {
+    if (ev !== 'DELETE' && row && !eProdottoPRD(row) && !usato) {
       state.articoli = state.articoli.filter(x => x.id !== row.id);
-    } else if (ev === 'UPDATE' && row && row.scheda_prodotto === false) {
-      state.articoli = state.articoli.map(x => x.id === row.id ? row : x);
     } else if (ev === 'UPDATE' && row && !state.articoli.some(x => x.id === row.id)) {
       state.articoli.push(row);
       caricaTipiArticoli([row]).then(m => { if (state.tipiArticoli instanceof Map) m.forEach((t, k) => state.tipiArticoli.set(k, t)); });
@@ -4423,7 +4420,7 @@ function righeArticoli() {
   (artAnag instanceof Map ? artAnag : new Map()).forEach((r, k) => per.set(k, {
     codice: String(r.codice).trim(), descrizione: r.descrizione || '', tipo: r.tipo_parte || '',
     um: r.um || '', fornitore: r.fornitore || '', attivo: r.attivo !== false, prodotto: null }));
-  (state.articoli || []).filter(haSchedaProdotto).forEach(a => {
+  (state.articoli || []).filter(eProdottoPRD).forEach(a => {
     const k = chiaveCodice(a.codice); if (!k) return;
     const x = per.get(k);
     if (x) { x.prodotto = a; if (!x.descrizione) x.descrizione = a.descrizione || ''; if (a.attivo === false) x.attivo = false; }
@@ -4476,7 +4473,9 @@ function renderArticoli(root) {
   // tecnico di una riga d'ordine di rivendita: non si mostra (2 dic, Nico: "non voglio
   // nessuna etichetta rivenduto").
   const tecnica = (r) => !!r.prodotto && TIPI_NON_COSTRUITI.includes(String(r.tipo || '').toUpperCase());
-  const etTipo = (r) => r.tipo || (r.prodotto ? 'prodotto' : '');
+  // Un'etichetta sola (7 dic, Nico: "lasciare PRD evidenziato in verde e togliere prodotto"):
+  // un prodotto senza tipo (nato dagli ordini) vale PRD.
+  const etTipo = (r) => r.tipo || (r.prodotto ? 'PRD' : '');
 
   const fabb = fabbisognoPerCodice();
   const fabbDi = (r) => fabb.get(chiaveCodice(r.codice)) || null;
@@ -4491,8 +4490,7 @@ function renderArticoli(root) {
         + (r.attivo ? '' : 'color:var(--mut);'), title: r.descrizione }, r.descrizione || '—') },
     { k:'tipo', t:'Tipo', ord: r => etTipo(r),
       cella: r => el('span', { style:'display:inline-flex;gap:4px;white-space:nowrap;' },
-        r.tipo ? el('span', { class:'mono', style:'font-size:11px;' }, r.tipo) : '',
-        r.prodotto && !tecnica(r) ? el('span', { class:'badge bok', title:'Nostro prodotto: ha la scheda prodotto (distinta, lavorazioni, prezzi)' }, 'prodotto') : '',
+        etTipo(r) ? badgeTipoArticolo(etTipo(r)) : '',
         r.attivo ? '' : el('span', { class:'badge bgry' }, 'disatt.')) },
     { k:'um', t:'UM', ord: r => r.um, cella: r => el('span', { class:'sub', style:'font-size:11px;' }, r.um || '') },
     { k:'fornitore', t:'Fornitore abituale', ord: r => String(r.fornitore).toUpperCase(),
@@ -4516,9 +4514,9 @@ function renderArticoli(root) {
     }),
   ];
 
-  const tipi = [...new Set(tutte.map(r => r.tipo).filter(Boolean))].sort();
+  const tipi = [...new Set(tutte.map(etTipo).filter(Boolean))].sort();
+  if (artTipo === '§prodotti') artTipo = 'PRD';   // il filtro «Solo i nostri prodotti» di prima
   const selTipo = el('select', {}, el('option', { value:'' }, 'Tutti i tipi'),
-    el('option', { value:'§prodotti' }, 'Solo i nostri prodotti'),
     ...tipi.map(t => el('option', { value: t }, t)));
   selTipo.value = artTipo;
   const spunta = (testo, val, cambia) => { const c = el('input', { type:'checkbox' }); c.checked = val;
@@ -4531,8 +4529,7 @@ function renderArticoli(root) {
   const filtrate = () => {
     let r = tutte;
     if (!artDisattivi) r = r.filter(x => x.attivo);
-    if (artTipo === '§prodotti') r = r.filter(x => x.prodotto && !tecnica(x));
-    else if (artTipo) r = r.filter(x => x.tipo === artTipo);
+    if (artTipo) r = r.filter(x => etTipo(x) === artTipo);
     if (artSoloGiac) r = r.filter(x => { const t = tre(x).totale; return t != null && Math.abs(t) > 1e-9; });
     if (artCerca.trim()) {
       const q = artCerca.trim().toUpperCase();
@@ -4596,6 +4593,12 @@ const TIPI_ARTICOLO = [
   { v:'MAC', d:'materiale di consumo' },
   { v:'FAN', d:'tipo di Alnus' }, { v:'INT', d:'tipo di Alnus' }, { v:'MIN', d:'tipo di Alnus' },
 ];
+// Il tipo a schermo: PRD (i nostri prodotti) evidenziato in verde, gli altri in chiaro.
+function badgeTipoArticolo(tipo) {
+  const t = String(tipo || '').trim().toUpperCase();
+  return t === 'PRD' ? el('span', { class:'badge bok', title:'PRD · lo produciamo noi: nostro prodotto (distinta, lavorazioni, fasi, prezzi)' }, 'PRD')
+    : el('span', { class:'mono', style:'font-size:11px;' }, t);
+}
 function selectTipoArticolo(valore) {
   const s = el('select', { style:'min-width:300px;' }, el('option', { value:'' }, '— scegli —'),
     ...TIPI_ARTICOLO.map(t => el('option', { value: t.v }, t.v + ' · ' + t.d)));
@@ -4647,18 +4650,14 @@ async function apriNuovoArticolo() {
     .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'it'));
   const selForn = el('select', { style:'min-width:300px;' }, el('option', { value:'' }, '— nessuno —'),
     ...fornitori.map(a => el('option', { value: a.nome }, a.nome)));
-  const chkProd = el('input', { type:'checkbox' }); chkProd.checked = true;
-  const rigaProd = el('label', { class:'sub', style:'display:none;gap:6px;align-items:center;font-size:12px;margin:0 0 10px 160px;cursor:pointer;' },
-    chkProd, 'Crea anche la scheda prodotto (distinta, lavorazioni, fasi, prezzi)');
-  selTipo.onchange = () => { rigaProd.style.display = selTipo.value === 'PRD' ? 'flex' : 'none'; };
   const avvisoCod = el('div', { class:'sub', style:'font-size:11px;margin-top:3px;' });
   const giaEsiste = () => {
     const k = chiaveCodice(inCod.value);
     if (!k) return null;
     const a = artAnag instanceof Map ? artAnag.get(k) : null;
     if (a) return a.codice + ' è già in anagrafica' + (a.descrizione ? ': ' + a.descrizione : '');
-    const p = (state.articoli || []).find(x => haSchedaProdotto(x) && chiaveCodice(x.codice) === k);
-    return p ? p.codice + ' è già un nostro prodotto: il tipo si dà dal suo dettaglio' : null;
+    const p = (state.articoli || []).find(x => eProdottoPRD(x) && chiaveCodice(x.codice) === k);
+    return p ? p.codice + ' è già un PRD: il tipo si dà dal suo dettaglio' : null;
   };
   inCod.oninput = () => { const g = giaEsiste(); avvisoCod.textContent = g ? '⚠ ' + g : ''; avvisoCod.style.color = g ? 'var(--red)' : ''; };
   v.corpo.append(dl,
@@ -4666,7 +4665,6 @@ async function apriNuovoArticolo() {
     riga('Descrizione *', inDesc),
     riga('UM *', inUm),
     riga('Tipo *', selTipo),
-    rigaProd,
     riga('Fornitore abituale', selForn),
     el('div', { class:'sub', style:'font-size:11px;margin-top:6px;' },
       'Il codice nasce solo nel gestionale: in Alnus va creato a parte finché Alnus resta il riferimento.'));
@@ -4688,10 +4686,12 @@ async function apriNuovoArticolo() {
       ricordaArticoloAnagrafica(data);
       if (selForn.value && typeof matAbituali !== 'undefined' && matAbituali) matAbituali.set(codice, selForn.value);
       let prodotto = null;
-      if (selTipo.value === 'PRD' && chkProd.checked) {
-        const r = await schedaProdottoPerCodice(codice, { descrizione: inDesc.value.trim() });
-        if (r.error) toast('Articolo creato, ma la scheda prodotto no: ' + r.error.message, 'err', 9000);
-        else { prodotto = r.data; if (!state.articoli.some(a => a.id === prodotto.id)) state.articoli.push(prodotto); }
+      // PRD = nostro prodotto (7 dic): niente spunta, la riga e' gia' il prodotto; si apre
+      // la sua scheda (distinta, lavorazioni…) da compilare.
+      if (selTipo.value === 'PRD') {
+        const r = await sb.from('articoli').select('*').eq('codice', codice).limit(1);
+        if (r.error || !(r.data || []).length) toast('Articolo creato; la scheda prodotto si apre da Articoli', 'err', 9000);
+        else { prodotto = r.data[0]; if (!state.articoli.some(a => a.id === prodotto.id)) state.articoli.push(prodotto); }
       }
       v.chiudi();
       toast('Articolo ' + codice + ' creato', 'ok');
@@ -4726,7 +4726,7 @@ function vociArticoloOrdine() {
     voci.length = 0;
     const anag = artAnag instanceof Map ? artAnag : new Map();
     const conScheda = new Set();
-    (state.articoli || []).filter(a => a.attivo && haSchedaProdotto(a)).forEach(a => {
+    (state.articoli || []).filter(a => a.attivo && eProdottoPRD(a)).forEach(a => {
       const k = chiaveCodice(a.codice); conScheda.add(k);
       const m = anag.get(k);
       voci.push({ id: a.id, codice: a.codice, descrizione: (m && m.descrizione) || a.descrizione || '', tipo: (m && m.tipo_parte) || '', prodotto: true });
@@ -4744,23 +4744,30 @@ function esitoVoceArticolo(v) {
   if (t === 'ACQ') return '✓ ACQ in anagrafica · rivendita: alla spedizione scala la giacenza';
   if (t === 'C/L') return '✓ C/L in anagrafica · materiale del cliente: alla spedizione scala la giacenza';
   if (t === 'MAC') return '✓ MAC in anagrafica · alla spedizione scala la giacenza';
-  return '✓ prodotto' + (t ? ' ' + t : '');
+  return '✓ PRD';
 }
 const NUOVO_ARTICOLO_DALL_ORDINE = 'non esiste in anagrafica: crealo da Produzione → Articoli → «+ Nuovo articolo», col suo tipo';
 // ⚠⚠ ANAGRAFICA UNICA (7 dic 2026): `articoli` contiene TUTTI i codici (materiali + prodotti),
-// `materiali` e' una vista su di lei. La scheda prodotto e' la stessa riga con
-// `scheda_prodotto` = true. Mai piu' insert diretti in `articoli` per un codice che
-// potrebbe esserci gia': si accende la riga che c'e', e solo se manca la si crea.
-// campiNuovo valgono solo per la riga creata, campiSempre anche per quella accesa.
+// `materiali` e' una vista su di lei. Un prodotto e' un codice col tipo PRD (`eProdottoPRD`).
+// Mai piu' insert diretti in `articoli` per un codice che potrebbe esserci gia': si usa la
+// riga che c'e' (e se non ha ancora un tipo diventa PRD), e solo se manca la si crea PRD.
+// Un codice di un altro tipo (ACQ, C/L, MAC…) non diventa un prodotto: errore.
+// campiNuovo valgono solo per la riga creata, campiSempre anche per quella esistente.
 // Restituisce { data, error } come supabase.
 async function schedaProdottoPerCodice(codice, campiNuovo, campiSempre) {
   const cod = String(codice).trim();
-  const up = await sb.from('articoli').update(Object.assign({}, campiSempre || {}, { scheda_prodotto: true }))
-    .eq('codice', cod).select();
-  if (up.error) return { data: null, error: up.error };
-  if (up.data && up.data.length) return { data: up.data[0], error: null };
+  const r = await sb.from('articoli').select('id,codice,tipo_parte').eq('codice', cod);
+  if (r.error) return { data: null, error: r.error };
+  const gia = (r.data || [])[0];
+  if (gia) {
+    const tipo = String(gia.tipo_parte || '').trim().toUpperCase();
+    if (tipo && tipo !== 'PRD')
+      return { data: null, error: { message: cod + ' in anagrafica è ' + tipo + ', non PRD: non si fa la scheda prodotto (il tipo si cambia solo con SQL)' } };
+    return await sb.from('articoli').update(Object.assign({}, campiSempre || {}, { scheda_prodotto: true },
+      tipo ? {} : { tipo_parte: 'PRD' })).eq('id', gia.id).select().single();
+  }
   return await sb.from('articoli').insert(Object.assign({ attivo: true }, campiNuovo || {}, campiSempre || {},
-    { codice: cod, scheda_prodotto: true })).select().single();
+    { codice: cod, scheda_prodotto: true, tipo_parte: 'PRD' })).select().single();
 }
 // Il codice di una riga d'ordine che arriva per testo (import degli ordini, 8 dic): un codice
 // che non costruiamo (ACQ, C/L, MAC) gia' in anagrafica resta com'e' (rivendita); gli altri
@@ -13342,7 +13349,7 @@ async function apriSchedaCodice(codice, v0, opts) {
   const um = (m && m.um) || (movD && movD.um) || '';
   // Un nostro PRODOTTO (2 dic, scheda Articoli): la sua scheda prodotto (distinta,
   // lavorazioni, fasi, prezzi) si apre da qui, solo admin come la vecchia «Prodotti».
-  const prodotto = (state.articoli || []).find(a => haSchedaProdotto(a) && chiaveCodice(a.codice) === cod) || null;
+  const prodotto = (state.articoli || []).find(a => eProdottoPRD(a) && chiaveCodice(a.codice) === cod) || null;
   // Su un codice che compriamo la scheda prodotto e' solo il legame tecnico delle righe
   // d'ordine di rivendita: niente «nostro prodotto», niente «⚙ Scheda prodotto».
   const schedaTecnica = !!prodotto && !!m && TIPI_NON_COSTRUITI.includes(String(m.tipo_parte || '').toUpperCase());
@@ -13387,7 +13394,7 @@ async function apriSchedaCodice(codice, v0, opts) {
 
   const selTipoArt = selectTipoArticolo(tipoPrima);
   const tipoCella = tipoPrima
-    ? el('span', {}, el('span', { class:'mono', style:'font-weight:700;' }, tipoPrima),
+    ? el('span', {}, String(tipoPrima).toUpperCase() === 'PRD' ? badgeTipoArticolo(tipoPrima) : el('span', { class:'mono', style:'font-weight:700;' }, tipoPrima),
         el('span', { class:'sub', style:'font-size:11px;' }, ' · ' + ((TIPI_ARTICOLO.find(t => t.v === tipoPrima) || {}).d || '')))
     : sbloccato && tipoDaDare
       ? el('div', {}, selTipoArt, el('div', { class:'sub', style:'font-size:11px;margin-top:3px;' },
@@ -13447,7 +13454,6 @@ async function apriSchedaCodice(codice, v0, opts) {
     voce('Descrizione', sbloccato && descrDaCambiare ? inDescr
       : el('span', { style:'font-size:14px;font-weight:600;' + (descr ? '' : 'color:var(--mut);') }, descr || 'Descrizione non nota'), 2),
     el('div', { style:'display:flex;justify-content:flex-end;align-items:flex-start;gap:6px;flex-wrap:wrap;' },
-      prodotto && !schedaTecnica ? el('span', { class:'badge bok', title:'Ha la scheda prodotto (distinta, lavorazioni, prezzi)' }, 'nostro prodotto') : '',
       !m && !prodotto ? el('span', { class:'badge bgry' }, 'non in anagrafica') : '',
       prodotto && admin && !schedaTecnica ? el('button', { type:'button', class:'btnp',
         onclick: vaiA(() => openArticoloModal(prodotto)) }, '⚙ Scheda prodotto') : ''),
@@ -17111,14 +17117,14 @@ function openArticoloModal(a, opts) {
 // Ritorna true solo a eliminazione avvenuta (il chiamante decide se chiudere).
 async function deleteArticolo(a) {
   if (!confirm(`Eliminare l'articolo "${a.codice}"?\nNon sarà possibile se ha operazioni associate.`)) return false;
-  // Anagrafica unica (7 dic): un codice che sta in anagrafica (ha UM o tipo) perde solo la
-  // scheda prodotto e resta come codice; uno nato solo come prodotto si cancella come prima.
+  // Anagrafica unica (7 dic): un codice che sta in anagrafica (ha UM o tipo) non si cancella,
+  // si DISATTIVA (resta nei documenti e nelle distinte); uno senza niente si cancella come prima.
   if ((state.operazioni || []).some(o => o.articolo_id === a.id)) {
     toast('Impossibile: ci sono operazioni legate a questo articolo', 'err'); return false;
   }
   const inAnagrafica = !!((a.um && String(a.um).trim()) || (a.tipo_parte && String(a.tipo_parte).trim()));
   const { data, error } = inAnagrafica
-    ? await sb.from('articoli').update({ scheda_prodotto: false }).eq('id', a.id).select()
+    ? await sb.from('articoli').update({ attivo: false }).eq('id', a.id).select()
     : await sb.from('articoli').delete().eq('id', a.id).select();
   if (error) {
     if (error.code === '23503') { toast('Impossibile: ci sono operazioni legate a questo articolo', 'err'); return false; }
@@ -17127,8 +17133,9 @@ async function deleteArticolo(a) {
   if (!data || data.length === 0) {
     toast('Eliminazione bloccata: verifica le policy DELETE su articoli', 'err'); return false;
   }
-  state.articoli = state.articoli.filter(x => x.id !== a.id);
-  toast('Articolo eliminato'); renderTab('articoli');
+  if (inAnagrafica) state.articoli = state.articoli.map(x => x.id === a.id ? data[0] : x);
+  else state.articoli = state.articoli.filter(x => x.id !== a.id);
+  toast(inAnagrafica ? 'Articolo disattivato (resta in anagrafica)' : 'Articolo eliminato'); renderTab('articoli');
   return true;
 }
 
@@ -17309,7 +17316,7 @@ function openArticoliImportPreviewModal(rows) {
   });
   const validi = parsed.filter(p => p.codice);
 
-  const codiciInDB = new Set(state.articoli.filter(haSchedaProdotto).map(a => (a.codice||'').toLowerCase()));
+  const codiciInDB = new Set(state.articoli.filter(eProdottoPRD).map(a => (a.codice||'').toLowerCase()));
   const nuovi = validi.filter(p => !codiciInDB.has(p.codice.toLowerCase()));
   const aggiornamenti = validi.filter(p => codiciInDB.has(p.codice.toLowerCase()));
 
@@ -17403,7 +17410,7 @@ async function articoliImportEsegui(nuovi, aggiornamenti) {
   }
 
   for (const p of aggiornamenti) {
-    const existing = state.articoli.find(a => haSchedaProdotto(a) && (a.codice||'').toLowerCase() === p.codice.toLowerCase());
+    const existing = state.articoli.find(a => eProdottoPRD(a) && (a.codice||'').toLowerCase() === p.codice.toLowerCase());
     if (!existing) { errUpd++; continue; }
     // Per l'update: i minuti vengono aggiornati SOLO se valorizzati nell'Excel.
     // Se l'utente lascia vuota la cella, non sovrascrivo il valore esistente.
@@ -18209,7 +18216,7 @@ function articoliExportExcel() {
     toast('Libreria Excel non caricata', 'err');
     return;
   }
-  const rows = state.articoli.filter(haSchedaProdotto).map(a => ({
+  const rows = state.articoli.filter(eProdottoPRD).map(a => ({
     codice: a.codice,
     descrizione: a.descrizione || '',
     categoria: a.categoria || '',
@@ -24048,7 +24055,7 @@ function openPrelievoModal(p, refresh) {
   // Articolo (anagrafica) + codice libero per i fuori-anagrafica
   const selArt = el('select', {});
   selArt.append(el('option', { value:'' }, '— non in anagrafica (usa codice) —'));
-  state.articoli.filter(haSchedaProdotto)
+  state.articoli.filter(eProdottoPRD)
     .sort((a, b) => (a.codice || '').localeCompare(b.codice || ''))
     .forEach(a => selArt.append(el('option', { value: a.id },
       a.codice + (a.descrizione ? ' · ' + a.descrizione : ''))));
@@ -25800,9 +25807,8 @@ async function kioskLoadAll() {
     // in `operazioni.materiali`, che infatti resta.
     // Aggiungendo una colonna ad `articoli` che serva anche qui, va
     // aggiunta a questo elenco o al kiosk arrivera' sempre `undefined`.
-    sb.from('articoli')
-      .select(COLONNE_ARTICOLI_KIOSK)
-      .eq('attivo', true).eq('scheda_prodotto', true).order('codice'),
+    fetchTutte(() => sb.from('articoli').select(COLONNE_ARTICOLI_KIOSK)
+      .eq('attivo', true).or(FILTRO_PRODOTTI).order('codice').order('id')),
     sb.from('tipi_lavorazione').select('*').eq('attivo', true).order('ordine'),
     fetchTutte(() => sb.from('operazioni').select('*').neq('stato', 'spedita').neq('stato', 'completata').order('scadenza').order('id')),
     // Sessioni: le APERTE (tutte, anche di giorni passati) + le CHIUSE
@@ -25991,11 +25997,11 @@ function kioskApplyAnagrafica(tabella, chiave, p, ordinaPer) {
   // qui sotto l'aveva tolta), e l'UPDATE di applyChange sostituisce soltanto
   // — non aggiunge. Senza questo, un mezzo o un operatore riacceso
   // dall'ufficio resterebbe invisibile in reparto fino al riavvio.
-  if (riga && riga.id && riga.attivo !== false && riga.scheda_prodotto !== false && !eAssistente(riga) && !arr.find(x => x.id === riga.id)) arr.push(riga);
-  // scheda_prodotto (solo `articoli`, 7 dic): un codice d'anagrafica senza scheda non e' un prodotto.
-  // Il codice di una riga d'ordine (rivendita) resta: serve a tenerla fuori dal kiosk.
-  let out = arr.filter(r => r && r.attivo !== false && !eAssistente(r)
-    && (r.scheda_prodotto !== false || (state.operazioni || []).some(o => o.articolo_id === r.id)));
+  // Solo `articoli` (7 dic): i prodotti (PRD) e i codici delle righe d'ordine (rivendite,
+  // per tenerle fuori dal kiosk); gli altri codici dell'anagrafica no.
+  const tieni = (r) => tabella !== 'articoli' || eProdottoPRD(r) || (state.operazioni || []).some(o => o.articolo_id === r.id);
+  if (riga && riga.id && riga.attivo !== false && !eAssistente(riga) && tieni(riga) && !arr.find(x => x.id === riga.id)) arr.push(riga);
+  let out = arr.filter(r => r && r.attivo !== false && !eAssistente(r) && tieni(r));
   if (ordinaPer) {
     out = out.slice().sort((a, b) => {
       const x = a[ordinaPer], y = b[ordinaPer];
