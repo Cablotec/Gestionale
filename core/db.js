@@ -210,16 +210,26 @@ async function eseguiConRetry(fn, opts) {
 // Questa helper pagina finché le pagine arrivano piene.
 // costruisciQuery: funzione che RITORNA la query base (from/select/order/filtri),
 // rifatta a ogni pagina. Ritorna { data, error } come una query normale.
+// VELOCITA' (8 dic): la prima pagina da sola; se e' piena, le successive a gruppi
+// di 5 IN PARALLELO (movimenti: 17 pagine = 5 attese invece di 17). Stesso
+// risultato di prima: le pagine si accodano in ordine e ci si ferma alla prima
+// non piena; quelle chieste oltre la fine tornano vuote (PostgREST: 200 e []).
 async function fetchTutte(costruisciQuery) {
-  const PAGINA = 1000;
+  const PAGINA = 1000, INSIEME = 5;
+  const pagina = (n) => costruisciQuery().range(n * PAGINA, (n + 1) * PAGINA - 1);
   const out = [];
-  for (let da = 0; ; da += PAGINA) {
-    const { data, error } = await costruisciQuery().range(da, da + PAGINA - 1);
-    if (error) return { data: null, error };
-    out.push(...(data || []));
-    if (!data || data.length < PAGINA) break;
+  const prima = await pagina(0);
+  if (prima.error) return { data: null, error: prima.error };
+  out.push(...(prima.data || []));
+  if (!prima.data || prima.data.length < PAGINA) return { data: out, error: null };
+  for (let n = 1; ; n += INSIEME) {
+    const giro = await Promise.all(Array.from({ length: INSIEME }, (_, i) => pagina(n + i)));
+    for (const { data, error } of giro) {
+      if (error) return { data: null, error };
+      out.push(...(data || []));
+      if (!data || data.length < PAGINA) return { data: out, error: null };
+    }
   }
-  return { data: out, error: null };
 }
 
 // ─── Refresh preventivo: rinnova la sessione se scade entro 5 minuti ───

@@ -713,7 +713,36 @@ if (APP_VERSIONE) {
 // dentro installaProtezioneSalvataggi() — vedi sezione RESILIENZA CONNESSIONE.
 // Avere un solo handler evita race condition tra ricreazione client e refresh.
 
+// VELOCITA' (8 dic, Nico: "ottimizza senza compromettere nulla"). Prima movimenti,
+// specchio di Alnus, tipi dei materiali, ore esterne, fabbisogno e ricevimenti si
+// leggevano UNO DOPO L'ALTRO dopo il blocco principale (~9 s a ogni aggiornamento).
+// Ora partono subito, insieme al blocco: si leggono le STESSE cose, e il Fabbisogno
+// si calcola una volta sola in fondo, con tutto letto (`_caricamentoInCorso`).
+let _caricamentoInCorso = 0;
 async function loadAllData() {
+  _caricamentoInCorso++;
+  let contorno;
+  try {
+    contorno = Promise.all([
+      caricaOreEsterne(),
+      caricaMancanti(),
+      caricaMovimenti(),
+      caricaRicevimenti(),
+      // Come prima: al primo caricamento lo specchio si leggeva sempre (i movimenti
+      // non erano ancora letti), i tipi se mancavano.
+      state.alnus === undefined ? caricaAlnus() : null,
+      alnusTipi ? null : caricaTipiMateriali(),
+    ]);
+    await caricaDatiPrincipali();
+    await contorno;
+  } finally {
+    // Anche se il blocco principale fallisce, il contorno non resta a meta'.
+    if (contorno) await contorno.catch(() => {});
+    _caricamentoInCorso--;
+  }
+  await applicaFonteFabbisogno();
+}
+async function caricaDatiPrincipali() {
   const [profili, mezzi, utenti, prenotazioni, consegne, prenOp, aziende, articoli, tipiLav, chiusure, operazioni, sessioni, tipiAssenza, attivitaExtra, assenze, opAddetti, impostazioni, consegneCommessa, opFornitori, opFasi, spedizioni] = await Promise.all([
     sb.from('profili').select('*').order('nome'),
     sb.from('mezzi').select('*').order('nome'),
@@ -803,10 +832,6 @@ async function loadAllData() {
   // Anagrafica unica (8 dic): anche i codici delle righe di rivendita, che non sono prodotti.
   state.articoli = await conArticoliDelleRighe(state.articoli, state.operazioni, '*');
   state.tipiArticoli = await caricaTipiArticoli(state.articoli);
-  await caricaOreEsterne();
-  await caricaMancanti();
-  await caricaMovimenti();
-  await caricaRicevimenti();
 }
 
 // Realtime: ascolto le modifiche su tutte le tabelle e tengo gli array sincronizzati
@@ -4886,15 +4911,21 @@ async function caricaMovimenti() {
 // null = tabella assente o illeggibile (allora niente bottoni, non "nessuna").
 let movFuoriOk = null;
 async function caricaInviiTerzista() {
-  try {
-    const { data, error } = await fetchTutte(() =>
-      sb.from('invii_terzista').select('*').order('creato_il', { ascending: false }).order('id'));
-    state.inviiTerzista = error ? null : (data || []);
-  } catch (e) { state.inviiTerzista = null; }
-  await caricaRientriTerzista();
+  // VELOCITA' (8 dic): le quattro letture indipendenti insieme; gli OF per ultimi,
+  // perche' alla fine rifanno il Fabbisogno e lo vogliono con tutto gia' letto.
+  await Promise.all([
+    (async () => {
+      try {
+        const { data, error } = await fetchTutte(() =>
+          sb.from('invii_terzista').select('*').order('creato_il', { ascending: false }).order('id'));
+        state.inviiTerzista = error ? null : (data || []);
+      } catch (e) { state.inviiTerzista = null; }
+    })(),
+    caricaRientriTerzista(),
+    caricaCodiciFornitore(),
+    caricaCarrelloDdt(),
+  ]);
   await caricaOrdiniFornitore();
-  await caricaCodiciFornitore();
-  await caricaCarrelloDdt();
 }
 // CARRELLO DEL DDT (4 dic, Nico: "la produzione una volta prodotto vorrebbe andare a
 // riempire questo carrello, quando è a posto si parla con chi emette il DDT"). Tabella
@@ -8534,6 +8565,9 @@ let fonteFabbProblema = null;   // perche' il fabbisogno non si e' potuto calcol
 // Legge quello che manca (tipi dall'anagrafica; lo Specchio solo se i movimenti
 // non sono allineati) e ricalcola.
 async function applicaFonteFabbisogno() {
+  // Durante loadAllData si rifa' UNA volta alla fine, con tutto letto (8 dic): a meta'
+  // caricamento le commesse possono mancare e la pillola rossa lampeggerebbe.
+  if (_caricamentoInCorso) return;
   if (!alnusTipi) { try { await caricaTipiMateriali(); } catch (e) {} }
   if (!movimentiReali() && state.alnus === undefined) { try { await caricaAlnus(); } catch (e) {} }
   ricalcolaFabbisogno();
