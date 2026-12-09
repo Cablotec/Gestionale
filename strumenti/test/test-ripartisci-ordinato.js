@@ -39,6 +39,17 @@ t('00385: in arrivo, non da ordinare', s385.stato === 'in_arrivo' && s385.of ===
 t('00492: resta da ordinare', statoMaterialeCommessa(m, { manca: 100, ordinato: 0, arrivo: null }, oggi).stato === 'da_ordinare');
 t('coperto solo in parte: resta da ordinare',
   statoMaterialeCommessa(m, { manca: 50, ordinato: 35, arrivo: r.get('a').arrivo }, oggi).stato === 'da_ordinare');
+// 9 dic, 05 095 3410 sulla 00542/0040: mancano 50, 33 dall'OF 779, 17 da comprare.
+const parz = statoMaterialeCommessa(m, { manca: 50, ordinato: 33, arrivo: { data: '2026-12-17', ordine: 'OF 779/2026' } }, oggi);
+t('in parte: 33 in arrivo e 17 da ordinare, con OF e data',
+  parz.stato === 'da_ordinare' && parz.inArrivo === 33 && parz.daOrdinare === 17
+  && parz.of === 'OF 779/2026' && parz.data === '2026-12-17' && parz.arrivoStato === 'in_arrivo');
+const parzR = statoMaterialeCommessa(m, { manca: 50, ordinato: 33, arrivo: { data: '2026-10-01', ordine: 'X' } }, oggi);
+t('in parte con consegna passata: in ritardo la parte ordinata', parzR.arrivoStato === 'in_ritardo');
+const tutto = statoMaterialeCommessa(m, { manca: 100, ordinato: 0, arrivo: null }, oggi);
+t('niente ordinato: tutto da ordinare', tutto.inArrivo === 0 && tutto.daOrdinare === 100);
+t('tutto ordinato: in arrivo, niente da ordinare', s385.stato === 'in_arrivo'
+  && statoMaterialeCommessa(m, { manca: 35, ordinato: 35, arrivo: r.get('a').arrivo }, oggi).daOrdinare === 0);
 t('consegna gia passata: in ritardo',
   statoMaterialeCommessa(m, { manca: 35, ordinato: 35, arrivo: { data: '2026-10-20', ordine: 'X' } }, oggi).stato === 'in_ritardo');
 t('codice gia in arrivo per Alnus: invariato',

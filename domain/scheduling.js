@@ -1510,13 +1510,31 @@ function statoMateriale(m, oggiIso) {
 // merce gia' ordinata, ripartita come la giacenza, copre tutto il mancante di
 // questa commessa, la parola e' quella della consegna che glielo porta.
 // Coperto solo in parte resta "da ordinare": qualcosa va ancora comprato.
+// QUANTI IN ARRIVO E QUANTI DA ORDINARE (9 dic, Nico su 05 095 3410 nella
+// 2026/OC/00542/0040: "lo stato e' fuorviante su quanti esattamente mancano o
+// sono da ordinare"). Mancavano 50: 33 coperti dall'OF 779 e 17 da comprare, e
+// lo stato diceva solo "mancano 50 · da ordinare". Ora, oltre alla parola,
+// `inArrivo` (la parte del mancante gia' ordinata, ripartita come la giacenza)
+// e `daOrdinare` (il resto), con data e OF della consegna che porta `inArrivo`
+// (`arrivoStato`: in_arrivo / in_ritardo). La PAROLA non cambia: coperto in
+// parte resta "da ordinare", perche' qualcosa va ancora comprato.
+// Senza `q.ordinato` (non si sa) i due campi restano null.
 function statoMaterialeCommessa(m, q, oggiIso) {
   const st = statoMateriale(m, oggiIso);
-  if (st.stato !== 'da_ordinare' || !q || !(q.manca > 0) || !(q.ordinato >= q.manca)) return st;
+  if (!q || !(q.manca > 0) || q.ordinato == null) return st;
   const oggi = oggiIso || new Date().toISOString().slice(0, 10);
   const a = q.arrivo || {};
-  return { stato: a.data && a.data < oggi ? 'in_ritardo' : 'in_arrivo',
-    data: a.data || null, of: a.ordine || null, fornitore: a.fornitore || null, qta: null };
+  const arrivoStato = a.data && a.data < oggi ? 'in_ritardo' : 'in_arrivo';
+  if (st.stato === 'da_ordinare' && q.ordinato >= q.manca) {
+    return { stato: arrivoStato, data: a.data || null, of: a.ordine || null, fornitore: a.fornitore || null,
+      qta: null, inArrivo: q.manca, daOrdinare: 0 };
+  }
+  if (st.stato !== 'da_ordinare') return st;
+  const inArrivo = +Math.max(0, Math.min(Number(q.ordinato) || 0, q.manca)).toFixed(4);
+  const daOrdinare = +(q.manca - inArrivo).toFixed(4);
+  if (!(inArrivo > 0)) return Object.assign({}, st, { inArrivo: 0, daOrdinare });
+  return Object.assign({}, st, { inArrivo, daOrdinare, arrivoStato,
+    data: a.data || null, of: a.ordine || null, fornitore: a.fornitore || null });
 }
 
 // Mancanti di una commessa + coerenza con la tendina "Preparazione materiale".

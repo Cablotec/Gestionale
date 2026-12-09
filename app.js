@@ -13007,6 +13007,11 @@ function materialiStatoCommessa(op, righeMancanti, base) {
 // Che parola tocca a UN componente. `tipo` e' il tipo parte della riga
 // SALVATA sulla commessa (sta sull'arco della distinta, non sul codice).
 // Ritorna { stato, testo, colore, titolo, manca, lavorazione }.
+// Il numero d'ordine come lo si legge: «OF 779/2026», senza raddoppiare «OF».
+function etichettaOf(n) {
+  const x = String(n == null ? '' : n).trim();
+  return /^(OF|OL|OFS)\b/i.test(x) ? x : 'OF ' + x;
+}
 function materialeStatoRiga(codice, tipo, ctx) {
   const nf = (n) => Number(n).toLocaleString('it-IT', { maximumFractionDigits: 3 });
   const cod = String(codice == null ? '' : codice).trim();
@@ -13099,11 +13104,23 @@ function materialeStatoRiga(codice, tipo, ctx) {
   // Adesso comanda lo STATO, e `lav` aggiunge solo la parola giusta.
   const lav = typeof eLavorazione === 'function' && eLavorazione(cod);
   let t = 'mancano ' + nf(q.manca), c = 'var(--red)';
-  if (st.stato === 'in_ritardo') { t += ' · in ritardo dal ' + fmtIT(st.data)
-    + (st.of ? ' · OF ' + st.of : ''); if (lav) t += ' · lavorazione'; }
-  else if (st.stato === 'in_arrivo') { t += st.data ? ' · arriva il ' + fmtIT(st.data) : ' · ordinato';
-    if (st.of) t += ' · OF ' + st.of; if (lav) t += ' · lavorazione'; c = 'var(--blu)'; }
+  // SEMPRE QUANTI (9 dic, Nico): «mancano 150 · 150 in arrivo il 17/12 (OF 779/2026)».
+  const ofTxt = st.of ? ' (' + etichettaOf(st.of) + ')' : '';
+  if (st.stato === 'in_ritardo') { t += ' · ' + nf(q.manca) + ' in ritardo' + (st.data ? ' dal ' + fmtIT(st.data) : '') + ofTxt;
+    if (lav) t += ' · lavorazione'; }
+  else if (st.stato === 'in_arrivo') { t += ' · ' + nf(q.manca) + (st.data ? ' in arrivo il ' + fmtIT(st.data) : ' ordinati') + ofTxt;
+    if (lav) t += ' · lavorazione'; c = 'var(--blu)'; }
   else if (st.stato === 'attesa_cliente') { t += ' · lo manda il cliente'; c = 'var(--or)'; }
+  // Coperto IN PARTE da un ordine (9 dic, Nico): quanti arrivano e quanti vanno
+  // ancora comprati, non solo «da ordinare» sul totale.
+  else if (st.inArrivo > 0) {
+    t += ' · ' + nf(st.inArrivo) + (st.arrivoStato === 'in_ritardo'
+      ? ' in ritardo' + (st.data ? ' dal ' + fmtIT(st.data) : '')
+      : ' in arrivo' + (st.data ? ' il ' + fmtIT(st.data) : ''))
+      + ofTxt
+      + ' · ' + nf(st.daOrdinare) + (lav ? ' da ordinare a terzista' : ' da ordinare');
+    if (lav) c = 'var(--vio)';
+  }
   else if (lav) { t += ' · da ordinare a terzista'; c = 'var(--vio)'; }
   else t += ' · da ordinare';
   return { stato: st.stato, testo: t, colore: c, manca: q.manca, lavorazione: lav,
@@ -13482,6 +13499,23 @@ async function apriSchedaCodice(codice, v0, opts) {
       onclick: () => { righe.push({ azienda_id:'', codice_fornitore:'', nota:'' }); disegnaCodici(); aggiornaSalva(); } }, '+ Codice fornitore'));
   };
 
+  // ✉ CONTATTA (9 dic, Nico): tolto dalla riga dei materiali della commessa, sta qui.
+  // Lo stesso menu: scrivere a chi lo manda (fornitore dell'OF, abituale, cliente
+  // per il C/L, terzista per la lavorazione), aprire o copiare l'OF, copiare il codice.
+  // Aperta da una commessa porta lo stato di quella; se no quello del Fabbisogno.
+  const btnContatta = el('button', { type:'button', class:'btnsm', title:'Scrivi a chi lo manda, apri o copia l’OF, copia il codice' }, '✉ Contatta');
+  btnContatta.onclick = (ev) => {
+    ev.stopPropagation();
+    let stato = opts && opts.statoMat, op = (opts && opts.op) || null;
+    if (!stato) {
+      const f = fabbisognoPerCodice().get(cod) || null;
+      const c0 = f ? mancanteConsegne(f)[0] : null;
+      stato = { stato: f ? mancanteCategoria(f) : 'disponibile', fornitore: (c0 && c0.fornitore) || null, of: (c0 && c0.ordine) || null,
+        lavorazione: typeof eLavorazione === 'function' && eLavorazione(cod) };
+      if (!op) { const u = usiArticolo(cod).commesse; op = u.slice().sort((a, b) => String(a.scadenza || '9999').localeCompare(String(b.scadenza || '9999')))[0] || null; }
+    }
+    apriMenuMateriale(btnContatta, { codice: cod, stato, op, daScheda: true });
+  };
   const testata = el('div', { style:'border:1px solid var(--brd);border-radius:10px;padding:12px 14px;background:var(--sur2);'
     + 'display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 18px;' },
     voce('Codice', el('span', { class:'mono', style:'font-size:16px;font-weight:700;' }, cod)),
@@ -13489,6 +13523,7 @@ async function apriSchedaCodice(codice, v0, opts) {
       : el('span', { style:'font-size:14px;font-weight:600;' + (descr ? '' : 'color:var(--mut);') }, descr || 'Descrizione non nota'), 2),
     el('div', { style:'display:flex;justify-content:flex-end;align-items:flex-start;gap:6px;flex-wrap:wrap;' },
       !m && !prodotto ? el('span', { class:'badge bgry' }, 'non in anagrafica') : '',
+      btnContatta,
       prodotto && admin && !schedaTecnica ? el('button', { type:'button', class:'btnp',
         onclick: vaiA(() => openArticoloModal(prodotto)) }, '⚙ Scheda prodotto') : ''),
     voce('Tipo', tipoCella),
@@ -13519,7 +13554,11 @@ async function apriSchedaCodice(codice, v0, opts) {
     el('div', { style:'flex:1 1 120px;border:1px solid var(--brd);border-radius:10px;padding:8px 12px;min-width:0;' },
       el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' }, 'Stato'),
       el('div', { style:'margin-top:6px;' }, eti ? el('span', { class:'badge ' + eti.cls, title: eti.tip }, eti.txt)
-        : el('span', { class:'sub', style:'font-size:12px;' }, 'nessuna commessa lo chiede'))));
+        : el('span', { class:'sub', style:'font-size:12px;' }, 'nessuna commessa lo chiede')),
+      // Aperta da una commessa: il suo stato, con i quanti (in arrivo / da ordinare).
+      opts && opts.op && opts.statoMat && opts.statoMat.testo ? el('div', { style:'font-size:11px;margin-top:5px;color:' + (opts.statoMat.colore || 'var(--txt)') + ';',
+        title: opts.statoMat.titolo || '' }, el('span', { class:'sub', style:'font-size:11px;' },
+          (opts.op.numero_ordine || '') + (opts.op.pos ? '/' + opts.op.pos : '') + ': '), opts.statoMat.testo) : ''));
   // Tolta la riga «Giacenza N · apertura … · gestionale …» (4 dic, Nico): ripeteva il
   // Totale e il «di cui fuori sede», che stanno gia' nei riquadri e in «Dove si trova».
   v.corpo.append(numeri);
@@ -13733,13 +13772,15 @@ async function apriOfDaNumero(numero) {
 
 function apriMenuMateriale(ancora, info) {
   document.querySelectorAll('.menu-mat').forEach(m => m.remove());
+  // L'Esc di chi sta sotto (la scheda del codice): chiuso il menu, torna a lei.
+  const escPrima = window.__confermaChiudi;
   const { codice, stato: r, op } = info;
   const menu = el('div', { class:'menu-mat', style:'position:fixed;z-index:3000;min-width:240px;max-width:360px;'
     + 'background:var(--sur);border:1px solid var(--brd);border-radius:6px;box-shadow:0 6px 24px rgba(0,0,0,.35);padding:4px;' });
   const chiudi = () => {
     menu.remove();
     document.removeEventListener('mousedown', fuori, true);
-    if (window.__confermaChiudi === chiudi) window.__confermaChiudi = null;
+    if (window.__confermaChiudi === chiudi) window.__confermaChiudi = escPrima || null;
   };
   const fuori = (e) => { if (!menu.contains(e.target)) chiudi(); };
   const subEl = (t) => el('div', { class:'sub', style:'font-size:10px;margin-top:2px;' }, t);
@@ -13806,7 +13847,7 @@ function apriMenuMateriale(ancora, info) {
     if (r.lavorazione && op) {
       getOperazioneFornitori(op.id).forEach(id => aggiungi({ aziendaId: id }, nomeAziendaDi(id), 'terzista della commessa'));
     }
-    if (r.fornitore) aggiungi({ nome: r.fornitore }, r.fornitore, 'fornitore dell’OF' + (r.of ? ' ' + r.of : ''));
+    if (r.fornitore) aggiungi({ nome: r.fornitore }, r.fornitore, 'fornitore ' + (r.of ? 'dell’ordine ' + r.of : 'dell’OF'));
     dests.forEach(d => contatti(d.dest, d.nome, d.perche.join(' · ')));
     // Il fornitore ABITUALE si legge al momento: e' un dato del codice, non
     // della lista, e la lista non lo carica.
@@ -13834,7 +13875,7 @@ function apriMenuMateriale(ancora, info) {
       }
     });
   }
-  voce('📇 Scheda del codice', () => apriSchedaCodice(codice), 'fornitore abituale, codici dei fornitori, ultimi movimenti');
+  if (!info.daScheda) voce('📇 Scheda del codice', () => apriSchedaCodice(codice), 'fornitore abituale, codici dei fornitori, ultimi movimenti');
   voce('⧉ Copia codice', () => copiaTesto(codice, 'Codice'));
   if (r.of) voce('⧉ Copia ' + r.of, () => copiaTesto(r.of, 'OF'));
 
@@ -20551,9 +20592,12 @@ function renderPianificazione(root) {
           let s = '· ' + cod + '  mancano ' + nf(q.manca);
           if (x.lav) s += '  (lavorazione)';
           if (x.st.stato === 'in_ritardo') s += '  in ritardo dal ' + fmtIT(x.st.data)
-            + (x.st.of ? ' · OF ' + x.st.of : '');
+            + (x.st.of ? ' · ' + etichettaOf(x.st.of) : '');
           else if (x.st.stato === 'in_arrivo' && x.st.data) s += '  arriva il ' + fmtIT(x.st.data);
           else if (x.st.stato === 'attesa_cliente') s += '  lo manda il cliente';
+          else if (x.st.inArrivo > 0) s += '  ' + nf(x.st.inArrivo) + (x.st.arrivoStato === 'in_ritardo' ? ' in ritardo' : ' in arrivo')
+            + (x.st.of ? ' (' + etichettaOf(x.st.of) + ')' : '') + ' · ' + nf(x.st.daOrdinare) + ' da ordinare';
+          else if (x.st.stato === 'da_ordinare') s += '  da ordinare';
           return s;
         });
         prepCell.append(el('span', {
@@ -22032,8 +22076,9 @@ function openOperazioneModal(o, opts) {
     // dai movimenti reali se allineati, altrimenti da Alnus (Specchio o
     // Fabbisogno). Sempre visibile; null = non la sappiamo.
     const giacDi = giacenzaScaffaleFn();
-    const COLR = COL.replace('70px 90px 44px', conResto ? '70px 80px 70px 70px 80px 44px' : '70px 90px 80px 44px')
-      .replace('minmax(160px,1.2fr);', 'minmax(160px,1.2fr) 26px;');  // l'ultima: l'icona ✉ (25 nov)
+    // ✉ TOLTA DALLA RIGA (9 dic, Nico): il contatto al fornitore sta nella scheda del
+    // codice (clic sulla riga), col «✉ Contatta» in testata.
+    const COLR = COL.replace('70px 90px 44px', conResto ? '70px 80px 70px 70px 80px 44px' : '70px 90px 80px 44px');
     listaBox.append(el('div', { style: COLR + 'padding-bottom:4px;border-bottom:1px solid var(--brd);' },
       et('Codice'), et('Descrizione'), et('Per pz', 'text-align:right;'),
       et('Necessari', 'text-align:right;'),
@@ -22043,7 +22088,7 @@ function openOperazioneModal(o, opts) {
           title:'Quanto la commessa chiede ancora allo scaffale: necessari − dati, mai più di quanto chiedono i pezzi ancora da fare' }, 'Restano')] : []),
       el('span', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;text-align:right;',
         title:'Giacenza del codice in sede (' + giacDi.fonte + '), per tutte le commesse: lo stato dice quanta ne tocca a questa' }, 'Giacenza'),
-      et('UM'), et('Stato'), el('span', { class:'sub', style:'font-size:11px;text-align:center;', title:'Scrivi al fornitore, copia codice/OF' }, '✉')));
+      et('UM'), et('Stato')));
 
     const celleStato = new Map();
     // Il tipo sta sulla RIGA salvata, non sul codice: qui sotto si gira per
@@ -22055,9 +22100,8 @@ function openOperazioneModal(o, opts) {
       // su TUTTE le righe, anche non mancanti, dall'icona e non dal testo.
       // In una colonna sua (25 nov, Nico: «fai una colonna apposita»).
       const testoStato = el('span', { class:'sub', style:'font-size:11px;min-width:0;' }, '…');
-      const icoStato = el('button', { type:'button', class:'ico-mat', title:'Scrivi al fornitore, copia codice/OF' }, '✉');
       const stato = testoStato;
-      celleStato.set(r.codice, { testo: testoStato, ico: icoStato });
+      celleStato.set(r.codice, { testo: testoStato });
       // Sotto il codice, DA DOVE VIENE: senza, un materiale che nella
       // distinta non compare sembra spuntato dal nulla (7 set, segnalato da
       // Nico su `83010FILO00101042GVM`). La distinta mostra un livello, la
@@ -22084,7 +22128,9 @@ function openOperazioneModal(o, opts) {
       // Clic sulla riga = scheda del codice (19 nov, Nico: al posto del 📇).
       const dR = datoRiga.get(iRiga) || 0, rR = restaRiga.get(iRiga) || 0;
       const rigaEl = el('div', { style: COLR + 'padding:4px 0;border-bottom:1px solid var(--brd);cursor:pointer;',
-          title:'Clic: scheda del codice ' + r.codice, onclick: () => apriSchedaCodice(r.codice) });
+          title:'Clic: scheda del codice ' + r.codice,
+          // La scheda sa da che commessa arriva: il «✉ Contatta» porta il suo stato.
+          onclick: () => apriSchedaCodice(r.codice, null, { op: o, statoMat: (celleStato.get(r.codice) || {}).statoMat || null }) });
       Object.assign(celleStato.get(r.codice), { riga: rigaEl, cod: cellaCod });
       if (!primaRigaLista) primaRigaLista = rigaEl;
       listaBox.append(rigaEl);
@@ -22102,7 +22148,7 @@ function openOperazioneModal(o, opts) {
           return el('span', { class:'mono', style:'font-size:11px;text-align:right;color:' + (g == null ? 'var(--mut)' : g <= 0 ? 'var(--red)' : 'var(--txt)') + ';' },
             g == null ? '—' : nf(g), g == null ? '' : notaRiservato(r.codice, r.um)); })(),
         el('span', { class:'sub', style:'font-size:11px;' }, r.um || ''),
-        stato, icoStato);
+        stato);
     });
 
     // Il riquadro «Arrivati con i DDT dell'ordine ma non in questa lista»
@@ -22138,11 +22184,12 @@ function openOperazioneModal(o, opts) {
       // Quanto resta da servire per codice (righe dello stesso codice sommate).
       const restaCod = new Map();
       righe.forEach((r, i) => restaCod.set(r.codice, (restaCod.get(r.codice) || 0) + (restaRiga.get(i) || 0)));
-      celleStato.forEach(({ testo: cella, ico, riga: rigaEl, cod: cellaCod }, codice) => {
+      celleStato.forEach((cs, codice) => {
+        const { testo: cella, riga: rigaEl, cod: cellaCod } = cs;
         const r = materialeStatoRiga(codice, tipoDi.get(codice), ctx);
-        // L'icona apre il menu del materiale su ogni riga (scrivere a chi lo
-        // manda, copiare codice e OF); il testo dello stato non e' piu' cliccabile.
-        ico.onclick = (e) => { e.stopPropagation(); apriMenuMateriale(ico, { codice, stato: r, op: o }); };
+        // Il menu del materiale (scrivere a chi lo manda, copiare codice e OF) si
+        // apre dalla scheda del codice: le si passa lo stato di questa commessa.
+        cs.statoMat = r;
         // Niente piu' da prendere dallo scaffale: lo si dice, e non si cerca altro.
         if (conResto && !(restaCod.get(codice) > 0)) {
           const chi = datoChi.get(chiaveCodice(codice));
