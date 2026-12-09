@@ -13502,7 +13502,8 @@ async function apriSchedaCodice(codice, v0, opts) {
   // ✉ CONTATTA (9 dic, Nico): tolto dalla riga dei materiali della commessa, sta qui.
   // Lo stesso menu: scrivere a chi lo manda (fornitore dell'OF, abituale, cliente
   // per il C/L, terzista per la lavorazione), aprire o copiare l'OF, copiare il codice.
-  // Aperta da una commessa porta lo stato di quella; se no quello del Fabbisogno.
+  // Aperta da una commessa il menu porta lo stato di quella (OF, chi lo manda); se
+  // no quello del Fabbisogno. Lo STATO mostrato nella scheda e' sempre quello del codice.
   const btnContatta = el('button', { type:'button', class:'btnsm', title:'Scrivi a chi lo manda, apri o copia l’OF, copia il codice' }, '✉ Contatta');
   btnContatta.onclick = (ev) => {
     ev.stopPropagation();
@@ -13555,10 +13556,9 @@ async function apriSchedaCodice(codice, v0, opts) {
       el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' }, 'Stato'),
       el('div', { style:'margin-top:6px;' }, eti ? el('span', { class:'badge ' + eti.cls, title: eti.tip }, eti.txt)
         : el('span', { class:'sub', style:'font-size:12px;' }, 'nessuna commessa lo chiede')),
-      // Aperta da una commessa: il suo stato, con i quanti (in arrivo / da ordinare).
-      opts && opts.op && opts.statoMat && opts.statoMat.testo ? el('div', { style:'font-size:11px;margin-top:5px;color:' + (opts.statoMat.colore || 'var(--txt)') + ';',
-        title: opts.statoMat.titolo || '' }, el('span', { class:'sub', style:'font-size:11px;' },
-          (opts.op.numero_ordine || '') + (opts.op.pos ? '/' + opts.op.pos : '') + ': '), opts.statoMat.testo) : ''));
+      // Lo stato della commessa (con i quanti) resta nella sua lista materiali: qui
+      // solo quello del codice, uguale da dovunque si apra la scheda (9 dic, Nico).
+      ''));
   // Tolta la riga «Giacenza N · apertura … · gestionale …» (4 dic, Nico): ripeteva il
   // Totale e il «di cui fuori sede», che stanno gia' nei riquadri e in «Dove si trova».
   v.corpo.append(numeri);
@@ -14192,22 +14192,8 @@ function matColonne(nf, oggi, opDelGest, usiDi, apriChiudi) {
           onclick:(e)=>{ e.preventDefault(); openOperazioneModal(o, { scheda:'mat' }); } },
           (o.numero_ordine || '—') + '/' + (o.pos || '—'));
       } },
-    // ✉ IN UNA COLONNA SUA (25 nov, Nico): lo stesso menu della commessa
-    // (scrivere a chi lo manda, copia codice/OF), su ogni riga. Senza `ord`.
-    { k:'mail', t:'✉', titolo:'Scrivi al fornitore, copia codice/OF',
-      cella: (m) => {
-        const b = el('button', { type:'button', class:'ico-mat', title:'Scrivi al fornitore, copia codice/OF' }, '✉');
-        b.onclick = (e) => {
-          e.stopPropagation();
-          const cod = String(m.codice || '').trim();
-          const c = primaCons(m);
-          const u = usiDi(cod);
-          apriMenuMateriale(b, { codice: cod, op: (u[0] && u[0].commessa) || null,
-            stato: { stato: mancanteCategoria(m), fornitore: (c && c.fornitore) || null, of: (c && c.ordine) || null,
-              lavorazione: typeof eLavorazione === 'function' && eLavorazione(cod) } });
-        };
-        return b;
-      } },
+    // ✉ TOLTA (9 dic, Nico): il contatto sta nella scheda del codice (clic sulla
+    // riga → «✉ Contatta»), come nella lista materiali della commessa.
   ];
 }
 
