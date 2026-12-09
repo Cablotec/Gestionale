@@ -4349,13 +4349,15 @@ function storicoProdotto(articoloId) {
   return out.sort((x, y) => String(y.data || '').localeCompare(String(x.data || '')) || (x.tipo === 'spedizione' ? -1 : 1));
 }
 // La linguetta «Magazzino» della scheda prodotto.
-function pannelloMagazzinoProdotto(a) {
+// `opts.senzaGiacenza` (9 dic): nella scheda articolo la giacenza la dice gia' la Panoramica.
+function pannelloMagazzinoProdotto(a, opts) {
   const box = el('div', {});
   const cod = String(a.codice || '').trim().toUpperCase();
   const etiOp = (o) => (o.numero_ordine || '—') + (o.pos ? '/' + o.pos : '');
   const apriOp = (o) => openOperazioneModal(o);   // sopra la scheda prodotto (4 dic)
   // 1. La giacenza, e da cosa e' fatta.
-  if (!Array.isArray(state.movimenti)) {
+  if (opts && opts.senzaGiacenza) { /* la dice la Panoramica */ }
+  else if (!Array.isArray(state.movimenti)) {
     box.append(el('div', { class: 'sub' }, 'Movimenti non letti: la giacenza non si può dire. Riprova dopo «⟳ Aggiorna» in Movimenti.'));
   } else {
     const righe = inConto(state.movimenti).filter(m => String(m.codice || '').trim().toUpperCase() === cod);
@@ -4722,7 +4724,7 @@ async function apriNuovoArticolo() {
       toast('Articolo ' + codice + ' creato', 'ok');
       artCerca = codice; artQuante = 400;
       if (state.currentTab === 'articoli') renderTab('articoli');
-      if (prodotto) openArticoloModal(prodotto);
+      if (prodotto) openArticoloModal(prodotto, { scheda: 'materiali', sblocca: true });
     } catch (e) {
       ok.disabled = false; ok.textContent = '💾 Crea articolo';
       msg.textContent = e.message || String(e);
@@ -6400,7 +6402,7 @@ function apriRichiestaTerzistaOra(o, poi, opts) {
     v.corpo.append(el('div', { class:'sub', style:'font-size:13px;line-height:1.7;' },
       o ? 'Nella lista di questa riga d’ordine nessun materiale va a un terzista.'
         : 'Nessuna riga d’ordine aperta ha materiale da mandare a un terzista.',
-      el('br'), 'Compila Prodotti → ', el('b', {}, art ? art.codice : 'il prodotto'),
+      el('br'), 'Compila Articoli → ', el('b', {}, art ? art.codice : 'il prodotto'),
       ' → linguetta «Fasi»; poi premi «⟳ Rigenera dalla distinta» nelle righe d’ordine.'));
     v.piede.append(annulla);
     return;
@@ -13380,6 +13382,13 @@ async function apriSchedaCodice(codice, v0, opts) {
   const sbloccato = !!(opts && opts.sblocca);
   if (state.codiciFornitore === undefined) await caricaCodiciFornitore();
   const v = veloRiusa(v0, 'Scheda articolo', 1180);
+  // Chi l'ha aperta riprende il controllo alla chiusura (la riga d'ordine dalla matita
+  // delle lavorazioni). Una volta sola, sulla finestra nuova: i ridisegni la tengono.
+  if (!v0 && opts && typeof opts.dopoChiusura === 'function') {
+    const chiudiPrima = v.chiudi, dopo = opts.dopoChiusura;
+    v.chiudi = () => { chiudiPrima(); dopo(); };
+    window.__confermaChiudi = v.chiudi;
+  }
   const admin = eAdminOra();
   const nf = (n) => (n == null || !Number.isFinite(Number(n))) ? '—' : Number(n).toLocaleString('it-IT', { maximumFractionDigits: 3 });
   const titoloSez = (t, nota) => el('div', { style:'font-weight:700;font-size:12px;margin:16px 0 6px;display:flex;gap:8px;align-items:baseline;' },
@@ -13406,6 +13415,19 @@ async function apriSchedaCodice(codice, v0, opts) {
   // d'ordine di rivendita: niente «nostro prodotto», niente «⚙ Scheda prodotto».
   const schedaTecnica = !!prodotto && !!m && TIPI_NON_COSTRUITI.includes(String(m.tipo_parte || '').toUpperCase());
   const descr = (m && m.descrizione) || (prodotto && prodotto.descrizione) || (movD && movD.descrizione) || '';
+  // SCHEDA PRODOTTO DENTRO (9 dic, Nico): per un nostro prodotto le sue parti (distinta,
+  // fasi, lavorazioni, prezzi, note, lotti e spedizioni) sono linguette accanto alla
+  // Panoramica, che e' la scheda del codice di sempre. In lettura a tutti, prezzi solo
+  // admin; le modifica lo stesso «🔓 Sblocca» del resto.
+  const pano = el('div', {});
+  let aggiornaSalvaPoi = () => {};
+  const parti = prodotto && !schedaTecnica ? schedaProdottoParti(prodotto, {
+    readonly: !(sbloccato && admin),
+    primo: { id: 'panoramica', nome: 'Panoramica', contenuto: pano },
+    scheda: opts && opts.scheda,
+    onModifica: () => aggiornaSalvaPoi(),
+  }) : null;
+  const schedaOra = () => (parti ? parti.attiva() : null);
 
   // Cosa si puo' modificare. TIPO (2 dic, Nico): si BATTEZZA UNA VOLTA, solo un codice
   // SENZA tipo lo riceve qui, da admin (seconda serratura: trigger `materiali_tipo_fisso`).
@@ -13420,7 +13442,7 @@ async function apriSchedaCodice(codice, v0, opts) {
   // allineano). I documenti gia' emessi tengono la loro; Alnus resta con la sua.
   const descrDaCambiare = admin && abOk && (!!m || !!prodotto);
   const inDescr = el('input', { type:'text', value: descr, style:'width:100%;font-size:14px;font-weight:600;' });
-  const modificabile = tipoDaDare || puoAb || (admin && codiciOk) || descrDaCambiare;
+  const modificabile = tipoDaDare || puoAb || (admin && codiciOk) || descrDaCambiare || (admin && !!parti);
 
   // Uscire da una scheda sbloccata con modifiche: si chiede.
   let modificata = () => false;
@@ -13525,15 +13547,21 @@ async function apriSchedaCodice(codice, v0, opts) {
       : el('span', { style:'font-size:14px;font-weight:600;' + (descr ? '' : 'color:var(--mut);') }, descr || 'Descrizione non nota'), 2),
     el('div', { style:'display:flex;justify-content:flex-end;align-items:flex-start;gap:6px;flex-wrap:wrap;' },
       !m && !prodotto ? el('span', { class:'badge bgry' }, 'non in anagrafica') : '',
-      btnContatta,
-      prodotto && admin && !schedaTecnica ? el('button', { type:'button', class:'btnp',
-        onclick: vaiA(() => openArticoloModal(prodotto)) }, '⚙ Scheda prodotto') : ''),
+      btnContatta),
     voce('Tipo', tipoCella),
     voce('UM', el('span', { class:'mono' }, um || '—')),
-    voce('Fornitore abituale', abCella, 2),
+    // Del prodotto: categoria e stato, in testata come il resto dell'identita'.
+    ...(parti ? [
+      voce('Categoria', sbloccato && admin ? parti.inCategoria
+        : el('span', { style: prodotto.categoria ? '' : 'color:var(--mut);' }, prodotto.categoria || '—')),
+      voce('Stato', sbloccato && admin ? parti.selAttivo
+        : prodotto.attivo === false ? el('span', { class:'badge bgry' }, 'disattivato') : el('span', { class:'badge bok' }, 'attivo')),
+    ] : []),
+    voce('Fornitore abituale', abCella, parti ? 4 : 2),
     voce('Codici fornitore', listaCodici, 4));
   disegnaCodici();
   v.corpo.append(testata);
+  v.corpo.append(parti ? parti.radice : pano);
 
   // ── 2. RIQUADRI DEI NUMERI ──
   const g = treGiacenzeFn()({ codice: cod });
@@ -13562,11 +13590,11 @@ async function apriSchedaCodice(codice, v0, opts) {
       ''));
   // Tolta la riga «Giacenza N · apertura … · gestionale …» (4 dic, Nico): ripeteva il
   // Totale e il «di cui fuori sede», che stanno gia' nei riquadri e in «Dove si trova».
-  v.corpo.append(numeri);
+  pano.append(numeri);
 
   // ── 3. DUE COLONNE ──
   const sx = el('div', { style:'min-width:0;' }), dx = el('div', { style:'min-width:0;' });
-  v.corpo.append(el('div', { style:'display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 24px;' }, sx, dx));
+  pano.append(el('div', { style:'display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 24px;' }, sx, dx));
   const riga = (stile, ...celle) => el('div', { style: stile + 'padding:4px 0;border-bottom:1px solid var(--brd);font-size:12px;' }, ...celle);
   const link = (testo, fare, tit) => el('a', { href:'#', class:'mono', style:'font-size:11px;color:var(--blu);', title: tit || '', onclick: vaiA(fare) }, testo);
 
@@ -13684,7 +13712,9 @@ async function apriSchedaCodice(codice, v0, opts) {
   const ok = el('button', { class:'btnp' }, '💾 Salva');
   const firma = (rr) => JSON.stringify(rr.map(r => [r.id || '', r.azienda_id || '', String(r.codice_fornitore || '').trim(), String(r.nota || '').trim()]));
   const firmaPrima = firma(prima);
-  modificata = () => (descrDaCambiare && inDescr.value.trim() !== descr) || (tipoDaDare && selTipoArt.value !== tipoPrima) || (puoAb && selAb.value !== abValoreIniziale) || (admin && codiciOk && firma(righe) !== firmaPrima);
+  modificata = () => (descrDaCambiare && inDescr.value.trim() !== descr) || (tipoDaDare && selTipoArt.value !== tipoPrima) || (puoAb && selAb.value !== abValoreIniziale) || (admin && codiciOk && firma(righe) !== firmaPrima)
+    || (!!parti && parti.modificata());
+  aggiornaSalvaPoi = () => aggiornaSalva();
   function aggiornaSalva() {
     const mod = modificata();
     ok.textContent = mod ? '💾 Salva *' : '💾 Salva';
@@ -13696,11 +13726,11 @@ async function apriSchedaCodice(codice, v0, opts) {
   if (!sbloccato) {
     v.piede.append(msg, el('button', { class:'btng', onclick: v.chiudi }, 'Chiudi'));
     if (modificabile) v.piede.append(el('button', { class:'btnp', title:'I campi modificabili diventano caselle, al loro posto',
-      onclick: () => apriSchedaCodice(cod, v, { sblocca: true }) }, '🔓 Sblocca per modificare'));
+      onclick: () => apriSchedaCodice(cod, v, { sblocca: true, scheda: schedaOra() }) }, '🔓 Sblocca per modificare'));
     return;
   }
   v.piede.append(msg, el('button', { class:'btng', title:'Torna in lettura senza salvare',
-    onclick: () => esci(() => apriSchedaCodice(cod, v)) }, '🔒 Blocca'), ok);
+    onclick: () => esci(() => apriSchedaCodice(cod, v, { scheda: schedaOra() })) }, '🔒 Blocca'), ok);
   ok.onclick = async () => {
     // Il TIPO prima di tutto: si da' una volta sola, quindi si conferma sempre.
     const tipoNuovo = tipoDaDare ? selTipoArt.value : tipoPrima;
@@ -13730,6 +13760,9 @@ async function apriSchedaCodice(codice, v0, opts) {
       : null;
     if (err) { msg.textContent = err; msg.style.color = 'var(--red)'; return; }
     ok.disabled = true; ok.textContent = 'Salvataggio…';
+    // Prima il PRODOTTO (distinta, fasi, lavorazioni…): ha i suoi controlli e le sue
+    // domande; se si ferma non si scrive nient'altro.
+    if (parti && parti.modificata() && !(await parti.salva())) { ok.disabled = false; aggiornaSalva(); return; }
     try {
       if (tipoNuovo !== tipoPrima) await scriviTipoArticolo(m ? m.codice : cod, tipoNuovo, m ? null
         : { nuovo: true, descrizione: (prodotto && prodotto.descrizione) || (movD && movD.descrizione) || null, um: (movD && movD.um) || null });
@@ -13775,7 +13808,7 @@ async function apriSchedaCodice(codice, v0, opts) {
       toast('Scheda di ' + cod + ' salvata', 'ok');
       // La colonna Fornitore delle liste si aggiorna ridisegnando la scheda aperta.
       if (state.currentTab) renderTab(state.currentTab);
-      apriSchedaCodice(cod, v);
+      apriSchedaCodice(cod, v, { scheda: schedaOra() });
     } catch (e) {
       ok.disabled = false; aggiornaSalva();
       msg.textContent = /duplicate|unique/i.test(e.message || '') ? 'Quel codice di quel fornitore è già su un altro nostro codice' : (e.message || String(e));
@@ -16032,60 +16065,42 @@ function renderCodifica(root) {
   }
 }
 
+// ⚠⚠ SCHEDA PRODOTTO DENTRO LA SCHEDA ARTICOLO (9 dic, Nico: "la scheda prodotti potrebbe
+// essere meglio integrata nella scheda codice?", poi "sì, procedi, lettura a tutti tranne
+// prezzi"). Non c'e' piu' una finestra a parte: chi chiamava `openArticoloModal` apre la
+// scheda del codice (`apriSchedaCodice`) sulla linguetta giusta. `opts.scheda` = linguetta
+// (materiali, fasi, lavoro, prezzi, note, storico), `opts.sblocca`, `opts.dopoChiusura`.
 function openArticoloModal(a, opts) {
-  const isNew = !a;
-  const isAdmin = state.profile?.ruolo === 'admin';
-  // ⚠ Sempre l'ULTIMA versione salvata (9 dic, Nico: «aggiungo fase con terzista
-  // in un prodotto, non resta salvata»). Chi apre la scheda puo' tenere una copia
-  // vecchia: la scheda del codice, rimasta sotto dopo il Salva, riapriva il prodotto
-  // di quando si era aperta lei, senza la fase appena salvata.
+  opts = opts || {};
+  if (!a || !a.codice) return;
+  apriSchedaCodice(a.codice, null, { scheda: opts.scheda, sblocca: !!opts.sblocca && eAdminOra(), dopoChiusura: opts.dopoChiusura });
+}
+
+// I pezzi della scheda prodotto (distinta, fasi, lavorazioni, prezzi cliente, note,
+// lotti e spedizioni), da montare nella scheda articolo. Il SALVATAGGIO e' quello di
+// sempre (`salva`), senza codice e descrizione: il codice non si rinomina da qui e la
+// descrizione la scrive la testata della scheda articolo.
+//   opts = { readonly, primo: { id, nome, contenuto }, scheda, onModifica }
+// Ritorna { radice, inCategoria, selAttivo, modificata(), salva() → true|false, attiva() }.
+// Prezzi cliente e prezzi dei fornitori: solo admin (Nico, 9 dic).
+function schedaProdottoParti(a, opts) {
+  opts = opts || {};
+  const isNew = false;
+  const isAdmin = eAdminOra();
+  // Sempre l'ULTIMA versione salvata (9 dic: una copia vecchia riapriva il prodotto senza
+  // la fase appena salvata).
   if (a && a.id) a = (state.articoli || []).find(x => x && x.id === a.id) || a;
-  a = a || { codice:'', descrizione:'', categoria:'', note:'', attivo:true, minuti_unitari:null };
-  const readonly = !isAdmin;
-  // Chiusura: se chi ha aperto la scheda vuole riprendere il controllo dopo
-  // (es. modal commessa → matita fasi → anagrafica → ritorno alla commessa),
-  // passa opts.dopoChiusura. In quel caso NIENTE salto alla tab articoli.
-  // ⚠ Stessa guardia del modal commessa: da quando dalla distinta si salta
-  // in un sottoassieme, uscire di qui con delle modifiche scritte e un gesto
-  // che capita per sbaglio. `openModal` svuota la radice e si porta via
-  // tutto, in silenzio.
+  const readonly = !isAdmin || !!opts.readonly;
   let artModificato = false;
-  const chiudi = () => {
-    closeModal();
-    if (opts && typeof opts.dopoChiusura === 'function') opts.dopoChiusura();
-  };
-  // `poi` si esegue solo se si e deciso di andare. Una domanda sola per la
-  // ✕, per Esc e per il salto a un sottoassieme.
-  const lasciaArticolo = async (poi) => {
-    if (!artModificato || readonly) return poi();
-    const scelta = await chiediConferma({
-      titolo: 'Modifiche non salvate',
-      testo: 'Su questo prodotto ci sono modifiche che non hai ancora salvato.\n'
-        + 'Uscendo adesso vanno perse.',
-      bottoni: [{ id:'esci', etichetta:'Esci senza salvare', tipo:'pericolo' },
-        { id:'annulla', etichetta:'Annulla' }],
-    });
-    if (scelta === 'esci') return poi();
-  };
-  const chiudiArticolo = () => lasciaArticolo(chiudi);
+  const segnaModifica = () => { artModificato = true; if (typeof opts.onModifica === 'function') opts.onModifica(); };
   // Valore originale dei minuti, per chiedere conferma se cambia
   const minutiOrig = (a.minuti_unitari != null && a.minuti_unitari !== '')
     ? Number(a.minuti_unitari) : null;
 
-  // 900px come il modal commessa: la distinta ha tre colonne piu la
-  // descrizione sotto, e a 560 stava stretta.
-  const modal = el('div', { class:'modal', style:'max-width:900px;' });
-  ['input', 'change'].forEach(ev => modal.addEventListener(ev, () => { artModificato = true; }, true));
-  modal.append(el('div', { class:'mhd' },
-    el('h2', {}, isNew ? 'Nuovo prodotto' : (readonly ? 'Prodotto' : 'Modifica prodotto')),
-    el('button', { class:'mclose', onclick:chiudiArticolo }, '✕'),
-  ));
+  const radice = el('div', {});
+  ['input', 'change'].forEach(ev => radice.addEventListener(ev, segnaModifica, true));
+  const form = el('form', { onsubmit: (ev) => ev.preventDefault() });
 
-  const body = el('div', { class:'mbody' });
-  const form = el('form');
-
-  const inCodice = el('input', { type:'text', name:'codice', value:a.codice||'', required:'true' });
-  const inDesc = el('input', { type:'text', name:'descrizione', value:a.descrizione||'' });
   const inCategoria = el('input', { type:'text', name:'categoria', value:a.categoria||'' });
   const inMinuti = el('input', {
     type:'number', name:'minuti_unitari', step:'0.5', min:'0',
@@ -16097,10 +16112,12 @@ function openArticoloModal(a, opts) {
   const selAttivo = el('select', { name:'attivo' },
     el('option', { value:'true' }, 'Attivo'),
     el('option', { value:'false' }, 'Disattivato'));
-  selAttivo.value = String(!!a.attivo);
+  selAttivo.value = String(a.attivo !== false);
+  // Categoria e stato stanno nella testata della scheda articolo, fuori dalla radice.
+  [inCategoria, selAttivo].forEach(i => ['input', 'change'].forEach(ev => i.addEventListener(ev, segnaModifica)));
 
   if (readonly) {
-    [inCodice, inDesc, inCategoria, inMinuti, inNote, selAttivo].forEach(i => i.disabled = true);
+    [inCategoria, inMinuti, inNote, selAttivo].forEach(i => i.disabled = true);
   }
 
   // --- Editor fasi: scomposizione INTERNA. Non tocca il tempo pagato
@@ -16408,11 +16425,8 @@ function openArticoloModal(a, opts) {
             + 'ci sono i suoi materiali.\n\nClicca per aprirlo.',
           onclick: (ev) => {
             ev.stopPropagation();
-            // Passa dalla guardia: si sta lasciando QUESTA scheda.
-            lasciaArticolo(() => openArticoloModal(sub, {
-              dopoChiusura: () => openArticoloModal(
-                (state.articoli || []).find(x => x.id === a.id) || a, opts),
-            }));
+            // La scheda del sottoassieme si apre SOPRA: questa resta sotto con le sue modifiche.
+            apriSchedaCodice(sub.codice, null, { scheda: 'materiali' });
           },
         }, '▸ ' + sub.distinta.length + ' righe'));
       }
@@ -16672,7 +16686,7 @@ function openArticoloModal(a, opts) {
       .sort((x, y) => String(x.nome || '').localeCompare(String(y.nome || ''), 'it'));
     fasiEstWrap.append(el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
       'Le fasi del prodotto, in ordine. Per ogni fornitore '
-      + (prezziFornAttivo ? 'il prezzo concordato a pezzo (il conto della riga d’ordine lo moltiplica per i pezzi) e ' : '')
+      + (prezziFornAttivo && isAdmin ? 'il prezzo concordato a pezzo (il conto della riga d’ordine lo moltiplica per i pezzi) e ' : '')
       + 'i materiali da mandargli (MAC compresi), quanti per pezzo. Il reparto prende quello che resta in casa: '
       + 'non si scrive, si calcola. Le righe d’ordine nuove ereditano i materiali; quelle già nate con «⟳ Rigenera dalla distinta».'));
     if (!perPezzo.size && fasiEst.some(f => f.righe.length)) {
@@ -16733,7 +16747,8 @@ function openArticoloModal(a, opts) {
         selFor.disabled = readonly;
         selFor.onchange = () => { f.fornitore = selFor.value || null; renderFasiEsterne(); aggiornaEtichette(); };
         testa.append(selFor);
-        if (prezziFornAttivo) {
+        // Il prezzo del fornitore lo vede solo un admin (9 dic, Nico: "lettura a tutti tranne prezzi").
+        if (prezziFornAttivo && isAdmin) {
           const inP = el('input', { type:'number', min:'0', step:'any', value: f.prezzo_pz ?? '', placeholder:'—',
             title:'Prezzo concordato con questo fornitore, a pezzo', style:'width:90px;text-align:right;' });
           inP.disabled = readonly;
@@ -16862,33 +16877,29 @@ function openArticoloModal(a, opts) {
     return out.some(f => f.fornitore) ? out : null;
   }
 
-  // Corpo a SEZIONI (stile scheda azienda): anagrafica → tempi → listino
-  // → note. Hint corti, uno per campo dove serve davvero.
   inCategoria.placeholder = 'es. Cablaggi';
 
-  // ── IDENTITA sempre in vista, il resto in linguette ──
-  // Codice e descrizione dicono DI CHE PEZZO si sta parlando: nascosti dentro
-  // una linguetta, uno non saprebbe piu cosa sta modificando. Tutto il resto
-  // sono approfondimenti, e uno alla volta basta.
+  // ── LINGUETTE ──
+  // La prima e' quella del chiamante (la Panoramica della scheda articolo), poi le
+  // parti del prodotto. «Prezzi cliente» solo agli admin; «Lotti e spedizioni» e' la
+  // vecchia «Magazzino» senza la giacenza, che la Panoramica dice gia'.
   // Si riusa `.nav`/`.navtab` dell'app: nessun componente nuovo da imparare.
-  // ⚠ Le sezioni si NASCONDONO, non si smontano: il salvataggio legge il form
-  // con FormData, e un campo tolto dal DOM sparirebbe dal salvataggio.
   const schede = [
+    ...(opts.primo ? [{ id: opts.primo.id, nome: opts.primo.nome }] : []),
     { id:'materiali', nome:'Materiali' },
     // «Fasi» (16 nov, Nico): era «Fornitori»; con la WIP la
     // linguetta dice cosa va fuori e cosa resta in casa. I passi del ciclo
     // nei testi si chiamano «lavorazioni» (vedi CLAUDE.md, VOCABOLARIO).
     { id:'fasi',      nome:'Fasi' },
     { id:'lavoro',    nome:'Lavorazioni e tempo' },
-    { id:'prezzi',    nome:'Prezzi cliente' },
+    ...(isAdmin ? [{ id:'prezzi', nome:'Prezzi cliente' }] : []),
     { id:'note',      nome:'Note' },
+    { id:'storico',   nome:'Lotti e spedizioni' },
   ];
-  // MAGAZZINO (27 nov): giacenza, pronti per commessa e storico di lotti e spedizioni.
-  if (!isNew) schede.push({ id:'magazzino', nome:'Magazzino' });
   const pannelli = {};
   const linguette = {};
-  const navSchede = el('div', { class:'nav nav-sub', style:'margin:18px 0 16px;' });
-  let schedaAttiva = 'materiali';
+  const navSchede = el('div', { class:'nav nav-sub', style:'margin:16px 0 12px;' });
+  let schedaAttiva = schede.some(sc => sc.id === opts.scheda) ? opts.scheda : schede[0].id;
   const mostraScheda = (id) => {
     schedaAttiva = id;
     // La distinta puo' essere cambiata nell'altra linguetta: si ridisegna.
@@ -16915,10 +16926,11 @@ function openArticoloModal(a, opts) {
     // Il reparto conta come fase solo accanto a un fornitore (c'e' sempre).
     const nFasi = fasiEst.some(f => !f.reparto) ? fasiEst.length : 0;
     linguette.fasi.textContent = 'Fasi' + (nFasi ? ' · ' + nFasi : '');
-    linguette.prezzi.textContent = 'Prezzi cliente' + (listinoRighe.length ? ' · ' + listinoRighe.length : '');
+    if (linguette.prezzi) linguette.prezzi.textContent = 'Prezzi cliente' + (listinoRighe.length ? ' · ' + listinoRighe.length : '');
   }
   aggiornaEtichette();
 
+  if (opts.primo) pannelli[opts.primo.id].append(opts.primo.contenuto);
   pannelli.materiali.append(
     el('div', { class:'field' },
       distWrap,
@@ -16930,152 +16942,107 @@ function openArticoloModal(a, opts) {
     el('div', { class:'field' }, el('label', {}, 'Tempo pagato (min/pz)'), inMinuti, notaMinuti),
     el('div', { class:'field' },
       el('label', {}, 'Lavorazioni (opzionale)'),
-      fasiWrap, btnAddFase, notaConfronto,
+      fasiWrap, btnAddFase || '', notaConfronto,
       el('div', { class:'sub', style:'margin-top:6px;' },
         'Auto-compilate dalla media storica. La somma dovrebbe stare entro il tempo pagato.')));
-  pannelli.prezzi.append(
+  if (pannelli.prezzi) pannelli.prezzi.append(
     el('div', { class:'field' },
       listinoWrap,
       el('div', { class:'sub', style:'margin-top:6px;' },
         'Ultimo prezzo per cliente, dagli ordini. Click per l\'andamento; pre-compila i nuovi ordini.')));
   pannelli.note.append(el('div', { class:'field' }, inNote));
-  if (pannelli.magazzino) {
-    pannelli.magazzino.append(pannelloMagazzinoProdotto(a));
-    const g = (giacenzeProdottiFinitiMappa() || new Map()).get(String(a.codice || '').trim().toUpperCase());
-    if (g) linguette.magazzino.textContent = 'Magazzino · ' + nfIT(g);
-  }
+  pannelli.storico.append(pannelloMagazzinoProdotto(a, { senzaGiacenza: true }));
 
-  form.append(
-    el('div', { style:'display:grid;grid-template-columns:minmax(200px,2fr) minmax(140px,1fr) 130px;gap:12px;' },
-      el('div', { class:'field' }, el('label', {}, 'Codice *'), inCodice),
-      el('div', { class:'field' }, el('label', {}, 'Categoria'), inCategoria),
-      el('div', { class:'field' }, el('label', {}, 'Stato'), selAttivo),
-    ),
-    el('div', { class:'field' }, el('label', {}, 'Descrizione'), inDesc),
-    navSchede,
-    ...schede.map(sc => pannelli[sc.id]),
-  );
+  form.append(...schede.map(sc => pannelli[sc.id]));
+  radice.append(navSchede, form);
   mostraScheda(schedaAttiva);
 
-  body.append(form);
-  modal.append(body);
-
-  const foot = el('div', { class:'mfoot' });
-  // Elimina: vive QUI dentro (la tabella non ha più pulsanti), a sinistra
-  // e lontano da Salva. deleteArticolo chiede già conferma e ridisegna.
-  if (isAdmin && !isNew) {
-    foot.append(el('button', { class:'btnd', style:'margin-right:auto;',
-      onclick: async () => { if (await deleteArticolo(a)) closeModal(); } }, 'Elimina articolo'));
-  }
-  foot.append(el('button', { class:'btng', onclick:chiudi }, 'Chiudi'));
-  if (isAdmin) {
-    const btnSave = el('button', { class:'btnp' }, 'Salva');
-    btnSave.onclick = async () => {
-      const fd = new FormData(form);
-      // Fasi valide (con tipo). ordine = posizione in lista.
-      const fasiPayload = fasi
-        .filter(f => f.tipo_lavorazione_id)
-        .map((f, i) => ({ tipo_lavorazione_id: f.tipo_lavorazione_id, minuti_unitari: Number(f.minuti_unitari) || 0, ordine: i + 1 }));
-      // Le fasi con storico che NON sono in lista sono state tolte col ✕: si
-      // dichiarano `escluso`, o fasiEffettiveArticolo le rimetterebbe dallo
-      // storico alla prossima apertura. Ricalcolate a ogni salvataggio:
-      // rimettere la fase in lista toglie da sola l'esclusione.
-      if (!isNew) {
-        const inLista = new Set(fasiPayload.map(f => f.tipo_lavorazione_id));
-        (state.tipiLav || []).forEach(t => {
-          if (inLista.has(t.id)) return;
-          const st = storicoMinutiPz(a.id, t.id);
-          if (st && st.minPz > 0) fasiPayload.push({ tipo_lavorazione_id: t.id, escluso: true });
-        });
-      }
-      // minuti_unitari = tempo PAGATO, sempre manuale (mai sovrascritto dalle fasi).
-      const minutiRaw = (fd.get('minuti_unitari') || '').toString().trim();
-      const minutiVal = minutiRaw === '' ? null : Number(minutiRaw);
-      if (minutiRaw !== '' && (!Number.isFinite(minutiVal) || minutiVal < 0)) {
-        return toast('Minuti unitari: valore non valido', 'err');
-      }
-      // Conferma se il valore minuti cambia su un articolo esistente.
-      // Motivo: influenzerà le commesse future create con questo codice.
-      if (!isNew && minutiOrig !== minutiVal) {
-        const prima = minutiOrig != null ? `${minutiOrig} min` : '(vuoto)';
-        const dopo = minutiVal != null ? `${minutiVal} min` : '(vuoto)';
-        const ok = confirm(
-          `Stai cambiando i minuti unitari di questo articolo:\n` +
-          `   ${prima} → ${dopo}\n\n` +
-          `Questo influenzerà le NUOVE righe d’ordine create con questo codice.\n` +
-          `Le righe d’ordine esistenti non verranno modificate.\n\n` +
-          `Procedere?`
-        );
-        if (!ok) return;
-      }
-      const payload = {
-        codice: (fd.get('codice')||'').trim(),
-        descrizione: (fd.get('descrizione')||'').trim() || null,
-        categoria: (fd.get('categoria')||'').trim() || null,
-        note: (fd.get('note')||'').trim() || null,
-        attivo: fd.get('attivo') === 'true',
-        minuti_unitari: minutiVal,
-        fasi: fasiPayload,
-        // Righe incomplete scartate. `null` vuol dire SOLO "mai adottata":
-        // una distinta adottata si scrive anche se e rimasta vuota, perche
-        // vuota vuol dire "questo prodotto non ha materiali" e non "rimetti
-        // quella di Alnus".
-        distinta: (() => {
-          if (!distintaAdottata) return null;
-          return distinta
-            .filter(r => r && String(r.codice || '').trim() && Number(r.qta) > 0)
-            .map(r => ({ codice: String(r.codice).trim(), qta: Number(r.qta),
-              um: r.um || null,
-              // Senza questa, la descrizione entrava nella scheda e moriva al
-              // primo salvataggio: si vedeva finche il modal era aperto.
-              descrizione: (r.descrizione || '').trim() || null,
-              // Stessa trappola della descrizione, un gradino piu' in la':
-              // senza questa riga il MAC letto dal file muore al primo
-              // salvataggio e la minuteria torna a fare fabbisogno.
-              tipo: r.tipo || null }));
-        })(),
-        // Fasi esterne (5 nov): cosa va al terzista, per lavorazione e per pezzo.
-        fasi_esterne: fasiEsterneDaSalvare(),
-        ...(prezziFornAttivo ? { prezzi_fornitori: prezziFornitoriDaSalvare() } : {}),
-      };
-      if (!payload.codice) return toast('Codice obbligatorio', 'err');
-      const errPF = prezziFornAttivo ? errorePrezziFornitori() : null;
-      if (errPF) { mostraScheda('prezzi'); return toast(errPF, 'err', 9000); }
-      const errFasi = erroreFasiEsterne();
-      if (errFasi) { mostraScheda('fasi'); return toast(errFasi, 'err', 9000); }
-      btnSave.disabled = true;
-      btnSave.textContent = 'Salvataggio…';
-      try {
-        const { data, error } = await eseguiConRetry(
-        () => isNew ? schedaProdottoPerCodice(payload.codice, null, Object.assign({}, payload, { codice: undefined })) : sb.from('articoli').update(payload).eq('id', a.id).select().single(),
-        { label: 'salvataggio articoli' }
+  // ── SALVATAGGIO ── quello di sempre, chiamato dal «💾 Salva» della scheda articolo.
+  // true = salvato (o niente da salvare); false = fermato (errore detto con un toast).
+  async function salva() {
+    if (readonly || !artModificato) return true;
+    // Fasi valide (con tipo). ordine = posizione in lista.
+    const fasiPayload = fasi
+      .filter(f => f.tipo_lavorazione_id)
+      .map((f, i) => ({ tipo_lavorazione_id: f.tipo_lavorazione_id, minuti_unitari: Number(f.minuti_unitari) || 0, ordine: i + 1 }));
+    // Le fasi con storico che NON sono in lista sono state tolte col ✕: si
+    // dichiarano `escluso`, o fasiEffettiveArticolo le rimetterebbe dallo
+    // storico alla prossima apertura. Ricalcolate a ogni salvataggio:
+    // rimettere la fase in lista toglie da sola l'esclusione.
+    const inLista = new Set(fasiPayload.map(f => f.tipo_lavorazione_id));
+    (state.tipiLav || []).forEach(t => {
+      if (inLista.has(t.id)) return;
+      const st = storicoMinutiPz(a.id, t.id);
+      if (st && st.minPz > 0) fasiPayload.push({ tipo_lavorazione_id: t.id, escluso: true });
+    });
+    // minuti_unitari = tempo PAGATO, sempre manuale (mai sovrascritto dalle fasi).
+    const minutiRaw = String(inMinuti.value || '').trim();
+    const minutiVal = minutiRaw === '' ? null : Number(minutiRaw);
+    if (minutiRaw !== '' && (!Number.isFinite(minutiVal) || minutiVal < 0)) {
+      mostraScheda('lavoro'); toast('Minuti unitari: valore non valido', 'err'); return false;
+    }
+    const errPF = prezziFornAttivo ? errorePrezziFornitori() : null;
+    if (errPF) { mostraScheda('fasi'); toast(errPF, 'err', 9000); return false; }
+    const errFasi = erroreFasiEsterne();
+    if (errFasi) { mostraScheda('fasi'); toast(errFasi, 'err', 9000); return false; }
+    // Conferma se il valore minuti cambia: influenzerà le righe d'ordine future.
+    if (minutiOrig !== minutiVal) {
+      const prima = minutiOrig != null ? `${minutiOrig} min` : '(vuoto)';
+      const dopo = minutiVal != null ? `${minutiVal} min` : '(vuoto)';
+      const ok = confirm(
+        `Stai cambiando i minuti unitari di questo articolo:\n` +
+        `   ${prima} → ${dopo}\n\n` +
+        `Questo influenzerà le NUOVE righe d’ordine create con questo codice.\n` +
+        `Le righe d’ordine esistenti non verranno modificate.\n\n` +
+        `Procedere?`
       );
-        if (error) {
-          btnSave.disabled = false;
-          btnSave.textContent = 'Salva';
-          if (error.code === '23505') return toast('Codice già esistente', 'err');
-          return toast(error.message, 'err');
-        }
-        if (isNew) {
-          if (!state.articoli.find(x => x.id === data.id)) state.articoli.push(data);
-        } else {
-          state.articoli = state.articoli.map(x => x.id === a.id ? data : x);
-        }
-        toast(isNew ? 'Articolo creato' : 'Articolo aggiornato');
-        if (opts && typeof opts.dopoChiusura === 'function') { chiudi(); }
-        else { closeModal(); renderTab('articoli'); }
-      } catch (e) {
-        btnSave.disabled = false;
-        btnSave.textContent = 'Salva';
-        toast('Errore di rete: '+(e.message||e), 'err');
-      }
+      if (!ok) return false;
+    }
+    const payload = {
+      categoria: String(inCategoria.value || '').trim() || null,
+      note: String(inNote.value || '').trim() || null,
+      attivo: selAttivo.value === 'true',
+      minuti_unitari: minutiVal,
+      fasi: fasiPayload,
+      // Righe incomplete scartate. `null` vuol dire SOLO "mai adottata":
+      // una distinta adottata si scrive anche se e rimasta vuota, perche
+      // vuota vuol dire "questo prodotto non ha materiali" e non "rimetti
+      // quella di Alnus".
+      distinta: (() => {
+        if (!distintaAdottata) return null;
+        return distinta
+          .filter(r => r && String(r.codice || '').trim() && Number(r.qta) > 0)
+          .map(r => ({ codice: String(r.codice).trim(), qta: Number(r.qta),
+            um: r.um || null,
+            // Senza questa, la descrizione entrava nella scheda e moriva al
+            // primo salvataggio: si vedeva finche il modal era aperto.
+            descrizione: (r.descrizione || '').trim() || null,
+            // Stessa trappola della descrizione, un gradino piu' in la':
+            // senza questa riga il MAC letto dal file muore al primo
+            // salvataggio e la minuteria torna a fare fabbisogno.
+            tipo: r.tipo || null }));
+      })(),
+      // Fasi esterne (5 nov): cosa va al terzista, per lavorazione e per pezzo.
+      fasi_esterne: fasiEsterneDaSalvare(),
+      ...(prezziFornAttivo ? { prezzi_fornitori: prezziFornitoriDaSalvare() } : {}),
     };
-    foot.append(btnSave);
+    try {
+      const { data, error } = await eseguiConRetry(
+        () => sb.from('articoli').update(payload).eq('id', a.id).select().single(),
+        { label: 'salvataggio articoli' });
+      if (error) { toast('Prodotto non salvato: ' + error.message, 'err', 9000); return false; }
+      state.articoli = state.articoli.map(x => x.id === a.id ? data : x);
+      artModificato = false;
+      return true;
+    } catch (e) {
+      toast('Prodotto non salvato, errore di rete: ' + (e.message || e), 'err', 9000);
+      return false;
+    }
   }
-  modal.append(foot);
-  openModal(modal);
-  // Anche questa scheda dichiara la sua guardia: Esc deve chiedere come la ✕.
-  window.__modalGuardia = chiudiArticolo;
+
+  return { radice, inCategoria, selAttivo, salva,
+    modificata: () => !readonly && artModificato,
+    attiva: () => schedaAttiva };
 }
 
 // Ritorna true solo a eliminazione avvenuta (il chiamante decide se chiudere).
@@ -22401,7 +22368,7 @@ function openOperazioneModal(o, opts) {
         // Anche di qui si lascia la scheda: `openArticoloModal` passa da
         // `openModal`, che svuota la radice dei modal e si porta via questa
         // commessa con tutto quello che c'e scritto dentro. Prima si chiede.
-        onclick: () => lasciaCommessa(() => openArticoloModal(art, {
+        onclick: () => lasciaCommessa(() => openArticoloModal(art, { scheda: 'lavoro', sblocca: true,
           dopoChiusura: () => openOperazioneModal(state.operazioni.find(x => x.id === o.id) || o),
         }), 'Salva e vai in anagrafica'),
       }, '✎ Modifica in anagrafica'));
