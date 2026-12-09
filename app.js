@@ -14302,7 +14302,7 @@ function fabbStato(m, oggi) {
   if (cat === 'in_arrivo') { const c = mancanteConsegne(m)[0]; if (c && c.data < oggi) return 'in_ritardo'; }
   return cat;
 }
-// Le sei colonne di Fabbisogno. Codice, Manca e Righe d'ordine vengono da
+// Le cinque colonne di Fabbisogno. Codice e Manca vengono da
 // `matColonne` (stesse celle di Articoli); il resto accorpa quello che prima
 // stava in quindici colonne: descrizione/tipo/UM sotto il codice, Libero e WIP
 // in una cella (Totale al passaggio del mouse), consegna + OF + fornitore in
@@ -14315,7 +14315,7 @@ function fabbColonne(nf, oggi, opDelGest, usiDi, apriChiudi) {
   const statoMemo = new Map();
   const statoDi = (m) => { if (!statoMemo.has(m)) statoMemo.set(m, fabbStato(m, oggi)); return statoMemo.get(m); };
   const sub = 'display:block;font-size:11px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-  const colCodice = di('codice'), colManca = di('manca'), colRighe = di('commesse');
+  const colCodice = di('codice'), colManca = di('manca');
   return [
     { k:'stato', t:'Stato', num:true, ord: m => FABB_STATO_ORDINE[statoDi(m)],
       cella: (m) => { const e = FABB_STATO_ETI[statoDi(m)] || FABB_STATO_ETI.da_ordinare;
@@ -14384,13 +14384,15 @@ function fabbColonne(nf, oggi, opDelGest, usiDi, apriChiudi) {
         const altro = [c.ordine ? etichettaOf(c.ordine) : '', c.fornitore].filter(Boolean).join(' · ');
         return el('div', { style:'max-width:200px;' }, riga1, el('span', { style: sub, title: altro }, altro || '—'));
       } },
-    Object.assign({}, colRighe, { t:'Righe d’ordine' }),
+    // «Righe d’ordine» TOLTA (9 dic, `.09`, Nico): il clic sulla riga apre la
+    // scheda articolo, che le elenca gia' («Ordini che lo usano»). Resta il ▸
+    // sul codice per il dettaglio sotto la riga.
   ];
 }
 // Chiavi di ordinamento della lista di prima → colonne nuove (la scelta si ricorda fra un giro e l'altro).
 const FABB_SORT_VECCHIE = { codice:'articolo', descrizione:'articolo', tipo_parte:'articolo', um:'articolo',
   libero:'giacenza', wip:'giacenza', totale:'giacenza', impegno:'manca', qta_richiesta:'manca',
-  prima_consegna:'arrivo', ordine:'arrivo', fornitore:'arrivo' };
+  prima_consegna:'arrivo', ordine:'arrivo', fornitore:'arrivo', commesse:'stato' };
 
 function renderFabbisogno(root) {
   root.innerHTML = '';
