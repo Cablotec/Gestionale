@@ -16035,6 +16035,11 @@ function renderCodifica(root) {
 function openArticoloModal(a, opts) {
   const isNew = !a;
   const isAdmin = state.profile?.ruolo === 'admin';
+  // ⚠ Sempre l'ULTIMA versione salvata (9 dic, Nico: «aggiungo fase con terzista
+  // in un prodotto, non resta salvata»). Chi apre la scheda puo' tenere una copia
+  // vecchia: la scheda del codice, rimasta sotto dopo il Salva, riapriva il prodotto
+  // di quando si era aperta lei, senza la fase appena salvata.
+  if (a && a.id) a = (state.articoli || []).find(x => x && x.id === a.id) || a;
   a = a || { codice:'', descrizione:'', categoria:'', note:'', attivo:true, minuti_unitari:null };
   const readonly = !isAdmin;
   // Chiusura: se chi ha aperto la scheda vuole riprendere il controllo dopo
