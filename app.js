@@ -22188,13 +22188,9 @@ function openOperazioneModal(o, opts) {
         cella.textContent = r.testo;
         cella.style.color = r.colore;
         cella.title = r.titolo || '';
-        // CLIC SULLO STATO = L'OF (3 dic, Nico): con un ordine si apre l'ordine intero.
-        if (r.of) {
-          cella.style.cursor = 'pointer';
-          cella.style.textDecoration = 'underline dotted';
-          cella.title = 'Apri l’ordine ' + r.of + (r.titolo ? ' · ' + r.titolo : '');
-          cella.onclick = (e) => { e.stopPropagation(); apriOfDaNumero(r.of); };
-        }
+        // Il clic sullo stato che apriva l'OF (3 dic) e' TOLTO il 9 dic (Nico): il clic
+        // sulla riga apre la scheda del codice, l'OF si apre da «✉ Contatta» o dalla
+        // sezione «In arrivo» della scheda.
         // MANCANTI IN ARANCIO (25 nov, Nico): come i «da dare / da portare» delle
         // fasi: riga su fondo arancio, codice e stato in grassetto arancio.
         if (r.manca > 0) {
