@@ -350,6 +350,13 @@ input.search:focus{border-color:var(--acc);}
 .kpi{background:var(--sur);border:1px solid var(--brd);border-radius:4px;padding:12px 15px;flex:1;min-width:120px;}
 .kl{font-family:'JetBrains Mono',monospace;font-size:calc(11px + var(--fp));letter-spacing:.1em;text-transform:uppercase;color:var(--mut);margin-bottom:4px;}
 .kv{font-family:'JetBrains Mono',monospace;font-size:22px;font-weight:500;color:var(--txt);}
+/* Riquadri-filtro del Fabbisogno (9 dic): il clic filtra la lista */
+.kpis.fabb-kpis{margin-bottom:12px;}
+.kpi.filtro{cursor:pointer;transition:border-color .12s;user-select:none;}
+.kpi.filtro:hover{border-color:var(--mut);}
+.kpi.filtro.attiva{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc);}
+.fabb-bar{display:flex;height:4px;border-radius:2px;background:var(--sur2);overflow:hidden;margin-top:4px;}
+.fabb-bar i{display:block;height:100%;}
 .ka{color:var(--acc);} .kg{color:var(--grn);} .kb{color:var(--blu);} .ky{color:var(--yel);} .kr{color:var(--red);}
 
 /* Toast */

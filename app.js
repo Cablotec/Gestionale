@@ -14278,6 +14278,120 @@ function matDettaglioUsi(m, usi, manPerCodice, nf) {
   return box;
 }
 
+// ═══ RESTYLING DEL FABBISOGNO (9 dic, Nico: "restyling totale") ══════════
+// Lo STATO della lista: le categorie di `mancanteCategoria` piu' due cose che
+// prima stavano nei riquadri sopra la lista, cosi' ogni codice sta in UN posto:
+//  - «da ordinare» anche quando Alnus lo dice coperto o in arrivo ma le righe
+//    d'ordine aperte ne vogliono di piu' (la parte che nessuno ha comprato);
+//  - «in ritardo» = ordinato, con la prima consegna prevista gia' passata.
+// ⚠ Solo per Fabbisogno: Articoli usa ancora il badge di `matColonne`.
+const FABB_STATO_ORDINE = { da_ordinare:0, in_ritardo:1, attesa_cliente:2, in_arrivo:3, consumo:4, coperto:5 };
+const FABB_STATO_ETI = Object.assign({}, MAT_CAT_ETI, {
+  in_ritardo: { txt:'in ritardo', cls:'berr', tip:'Ordinato, ma la consegna prevista è passata: da sollecitare' },
+});
+// Quanto c'e' da comprare di una riga (lo stesso conto del vecchio riquadro «Da ordinare»).
+function fabbDaOrdinareQta(m) {
+  const cat = mancanteCategoria(m);
+  if (cat === 'da_ordinare') return matManca(m);
+  if (cat === 'in_arrivo' || cat === 'coperto') { const d = matMancaDettaglio(m); return Math.max(0, d.manca - d.mancaAlnus); }
+  return 0;
+}
+function fabbStato(m, oggi) {
+  const cat = mancanteCategoria(m);
+  if (cat !== 'attesa_cliente' && fabbDaOrdinareQta(m) > 0) return 'da_ordinare';
+  if (cat === 'in_arrivo') { const c = mancanteConsegne(m)[0]; if (c && c.data < oggi) return 'in_ritardo'; }
+  return cat;
+}
+// Le sei colonne di Fabbisogno. Codice, Manca e Righe d'ordine vengono da
+// `matColonne` (stesse celle di Articoli); il resto accorpa quello che prima
+// stava in quindici colonne: descrizione/tipo/UM sotto il codice, Libero e WIP
+// in una cella (Totale al passaggio del mouse), consegna + OF + fornitore in
+// «Prossimo arrivo». Impegno e Richiesto stanno nel titolo di Manca.
+function fabbColonne(nf, oggi, opDelGest, usiDi, apriChiudi) {
+  const base = matColonne(nf, oggi, opDelGest, usiDi, apriChiudi);
+  const di = (k) => base.find(c => c.k === k);
+  const treFn = treGiacenzeFn(), treMemo = new Map();
+  const treDi = (m) => { if (!treMemo.has(m)) treMemo.set(m, treFn(m)); return treMemo.get(m); };
+  const statoMemo = new Map();
+  const statoDi = (m) => { if (!statoMemo.has(m)) statoMemo.set(m, fabbStato(m, oggi)); return statoMemo.get(m); };
+  const sub = 'display:block;font-size:11px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+  const colCodice = di('codice'), colManca = di('manca'), colRighe = di('commesse');
+  return [
+    { k:'stato', t:'Stato', num:true, ord: m => FABB_STATO_ORDINE[statoDi(m)],
+      cella: (m) => { const e = FABB_STATO_ETI[statoDi(m)] || FABB_STATO_ETI.da_ordinare;
+        return el('span', { class:'badge ' + e.cls, title: e.tip, style:'white-space:nowrap;' }, e.txt); } },
+    { k:'articolo', t:'Articolo', ord: m => String(m.codice || ''),
+      cella: (m) => {
+        const altro = [m.descrizione || '—', m.tipo_parte, m.um].filter(Boolean).join(' · ');
+        return el('div', { style:'min-width:0;max-width:420px;' }, colCodice.cella(m),
+          el('span', { style: sub, title: m.descrizione || '' }, altro));
+      } },
+    { k:'giacenza', t:'Libero · WIP', tr:true, num:true, giuInizio:true,
+      ord: m => { const g = treDi(m); return g.libero == null ? null : g.libero; },
+      cella: (m) => {
+        const g = treDi(m), u = m.um ? ' ' + m.um : '';
+        const tip = (g.libero == null ? 'Libero: —' : 'Libero per tutte le righe d’ordine: ' + nf(g.libero) + u)
+          + '\nIn WIP: ' + nf(g.wip || 0) + u
+          + (g.wip > 0 ? '\n' + g.d.posti.map(p => '  ' + p.nome + (p.commessa ? ' per ' + p.commessa : '') + ': ' + nf(p.qta) + u).join('\n') : '')
+          + (g.totale == null ? '' : '\nTotale: ' + nf(g.totale) + u)
+          + (g.attesa > 0 ? '\nConsumato dai nostri lotti, in attesa dell\'UP1 di Alnus: ' + nf(g.attesa) + u : '')
+          + (g.reali || m.fonte === 'gestionale' ? '\nDai movimenti del gestionale.' : '\nDalla giacenza del Fabbisogno di Alnus, meno il WIP.');
+        return el('span', { class:'mono', style:'white-space:nowrap;', title: tip },
+          el('span', { style: g.libero == null ? 'color:var(--mut);' : g.libero <= 0 ? 'color:var(--red);' + (g.libero < 0 ? 'font-weight:700;' : '') : '' },
+            g.libero == null ? '—' : nf(g.libero)),
+          el('span', { style:'color:var(--mut);' }, ' · '),
+          el('span', { style: g.wip > 0 ? 'color:var(--or);' : 'color:var(--mut);' }, g.wip > 0 ? nf(g.wip) : '—'));
+      } },
+    { k:'manca', t:'Manca', tr:true, num:true, giuInizio:true, ord: colManca.ord,
+      cella: (m) => {
+        const d = matMancaDettaglio(m), manca = Math.max(0, d.manca);
+        const domanda = Math.max(0, Number(m.impegno) || 0) + Math.max(0, d.extra || 0);
+        const box = el('div', { style:'display:inline-block;min-width:64px;text-align:right;' }, colManca.cella(m));
+        if (domanda > 0) {
+          const cons = mancanteConsegne(m);
+          const qCons = cons.reduce((a, c) => a + (Number(c.qta) || 0), 0);
+          // ⚠ Verde = giacenza (non domanda − Manca): «Manca» di Alnus e' la parte
+          // da ordinare e lascia fuori quella gia' in arrivo.
+          const scaffale = Math.max(0, Math.min(domanda, Number(m.giacenza) || 0));
+          const arrivo = Math.max(0, Math.min(domanda - scaffale, cons.length ? (qCons > 0 ? qCons : manca) : 0));
+          const pct = (q) => Math.max(0, Math.min(100, q / domanda * 100)).toFixed(1) + '%';
+          const u = m.um ? ' ' + m.um : '';
+          box.append(el('div', { class:'fabb-bar',
+            title: 'Chiesti ' + nf(domanda) + u + ' (impegno ' + nf(m.impegno) + (d.extra > 0 ? ' + ' + nf(d.extra) + ' che Alnus non vede' : '')
+              + (m.qta_richiesta != null && m.qta_richiesta !== '' ? ' · richiesto ' + nf(m.qta_richiesta) : '') + ')\n'
+              + '■ verde: coperti dalla giacenza ' + nf(scaffale) + u + '\n'
+              + '■ blu: in arrivo ' + nf(arrivo) + u + '\n'
+              + '□ vuoto: scoperti ' + nf(Math.max(0, domanda - scaffale - arrivo)) + u },
+            el('i', { style:'width:' + pct(scaffale) + ';background:var(--grn);' }),
+            el('i', { style:'width:' + pct(arrivo) + ';background:var(--blu);' })));
+        }
+        return box;
+      } },
+    { k:'arrivo', t:'Prossimo arrivo', ord: m => { const c = mancanteConsegne(m)[0]; return (c && c.data) || ''; },
+      cella: (m) => {
+        const cons = mancanteConsegne(m);
+        if (!cons.length) {
+          const ab = matAbitualeDi(m.codice);
+          return ab ? el('span', { style: sub + 'max-width:190px;font-style:italic;', title:'Fornitore abituale di questo codice (nessun OF in corso)' }, ab + ' (abituale)')
+            : el('span', { style:'color:var(--mut);' }, '—');
+        }
+        const c = cons[0], tardi = c.data < oggi;
+        const riga1 = el('span', { class:'mono', style:'font-size:11px;white-space:nowrap;color:' + (tardi ? 'var(--red);font-weight:700' : 'var(--txt)') + ';' },
+          fmtIT(c.data) + (c.qta != null && c.qta !== '' ? ' · ' + nf(c.qta) : '') + (tardi ? ' ⚠' : ''));
+        if (cons.length > 1) riga1.append(el('span', { style:'color:var(--mut);font-weight:400;',
+          title: cons.map(x => fmtIT(x.data) + (x.qta != null ? ' · ' + nf(x.qta) : '') + (x.ordine ? ' · ' + etichettaOf(x.ordine) : '')).join('\n') },
+          '  +' + (cons.length - 1)));
+        const altro = [c.ordine ? etichettaOf(c.ordine) : '', c.fornitore].filter(Boolean).join(' · ');
+        return el('div', { style:'max-width:200px;' }, riga1, el('span', { style: sub, title: altro }, altro || '—'));
+      } },
+    Object.assign({}, colRighe, { t:'Righe d’ordine' }),
+  ];
+}
+// Chiavi di ordinamento della lista di prima → colonne nuove (la scelta si ricorda fra un giro e l'altro).
+const FABB_SORT_VECCHIE = { codice:'articolo', descrizione:'articolo', tipo_parte:'articolo', um:'articolo',
+  libero:'giacenza', wip:'giacenza', totale:'giacenza', impegno:'manca', qta_richiesta:'manca',
+  prima_consegna:'arrivo', ordine:'arrivo', fornitore:'arrivo' };
+
 function renderFabbisogno(root) {
   root.innerHTML = '';
   // Il fabbisogno e' calcolato: si rifa' a ogni apertura della scheda.
@@ -14295,9 +14409,8 @@ function renderFabbisogno(root) {
   const righeGest = righeGestionaleOra();
   const codGest = new Set(righeGest.map(r => r.codice));
   const righeOra = righeAlnus.filter(m => !codGest.has(String(m.codice || '').trim())).concat(righeGest);
-  const sottoScorta = righeOra.filter(m => mancanteCategoria(m) !== 'coperto');
   // La domanda delle commesse vive per codice, prima di tutto: la usano la
-  // colonna Manca e il banner Da ordinare (`matMancaDettaglio`).
+  // colonna Manca e lo stato «da ordinare» (`matMancaDettaglio`).
   calcolaDomandaNostra(righeAlnus);
 
   // «⚡ Genera OF da ordinare» qui e non in Ordini fornitore (4 dic, Nico): parte dai
@@ -14312,163 +14425,19 @@ function renderFabbisogno(root) {
     return;
   }
 
-  // Una riga sola al posto del riquadro "in archivio adesso": quanti codici,
-  // quanti hanno un problema, di quando e' la fotografia. I quattro conteggi
-  // per categoria sono passati nella tendina dei filtri, che e' il posto dove
-  // con quel numero ci si fa qualcosa invece di leggerlo e basta.
-  root.append(el('div', { class:'sub', style:'margin:-6px 0 16px;max-width:900px;line-height:1.7;' },
+  // Una riga sola di riepilogo. I due riquadri «Consegne» e «Da ordinare» che
+  // stavano qui sono TOLTI nel restyling del 9 dic (Nico): ripetevano la lista
+  // (una riga per codice anche li'). Ora sono due riquadri-filtro sopra la
+  // lista: «In ritardo» (ordinati per data, con l'OF per sollecitare) e «Da
+  // ordinare» (stesso conto, `fabbDaOrdinareQta`).
+  root.append(el('div', { class:'sub', style:'margin:-6px 0 14px;max-width:900px;line-height:1.7;' },
     righeOra.length
       ? righeOra.length.toLocaleString('it-IT') + ' codici chiesti dalle righe d’ordine aperte o in arrivo con un OF'
-        + ' · ' + sottoScorta.length + ' sotto scorta.'
-        + ' Calcolato dal gestionale: liste delle righe d’ordine (a residuo), giacenza dai movimenti, OF aperti.'
+        + ' · calcolato dal gestionale: liste delle righe d’ordine (a residuo), giacenza dai movimenti, OF aperti.'
       : 'Nessun codice: nessuna riga d’ordine aperta con la lista materiali.'));
 
   const avvisoListe = riquadroListeMaterialiMancanti();
   if (avvisoListe) root.append(avvisoListe);
-
-  // ── BANNER 1: le consegne, ritardi e prossime insieme ─────────────────
-  // ⚠ UNITI e non due riquadri (richiesta Nico). Sono la stessa riga del
-  // file, distinta solo da una data che e' passata o no: separarle voleva
-  // dire leggere due tabelle identiche per farsi un'idea sola. Qui la data
-  // ordina tutto e il rosso dice dove sta il confine.
-  if (righeOra.length && typeof consegnePreviste === 'function') {
-    const { prossime, scadute } = consegnePreviste(oggi);
-    const tutte = scadute.concat(prossime);
-    if (tutte.length) {
-      const rigaCons = (c) => {
-        const tardi = c.data < oggi;
-        const o = (state.operazioni || []).find(x => x.numero_op === c.numero_op);
-        return el('div', { style:'display:flex;align-items:center;gap:10px;cursor:pointer;'
-          + 'font-family:JetBrains Mono,monospace;font-size:11px;padding:3px 0;'
-          + 'border-bottom:1px solid var(--brd);', title:'Clic: scheda del codice ' + c.codice,
-          onclick: () => apriSchedaCodice(c.codice) },
-          el('span', { style:'width:78px;flex-shrink:0;font-weight:700;color:'
-            + (tardi ? 'var(--red)' : 'var(--txt)') + ';' }, fmtIT(c.data)),
-          el('span', { style:'width:66px;text-align:right;flex-shrink:0;' }, nf(c.qta)),
-          el('span', { style:'width:170px;flex-shrink:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' },
-            c.codice),
-          el('span', { style:'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;'
-            + 'white-space:nowrap;color:var(--mut);' }, c.descrizione || '—'),
-          // L'OF in chiaro: e' la cosa con cui si va a sollecitare. Sapere
-          // che un pezzo e' in ritardo senza sapere su quale ordine non
-          // serve a muoversi.
-          el('span', { style:'width:104px;flex-shrink:0;',
-            title: c.ordine ? 'Ordine fornitore ' + c.ordine : '' }, c.ordine || '—'),
-          el('span', { style:'width:120px;flex-shrink:0;color:var(--mut);overflow:hidden;'
-            + 'text-overflow:ellipsis;white-space:nowrap;' }, c.fornitore || '—'),
-          o ? el('a', { href:'#', style:'width:120px;flex-shrink:0;color:var(--blu);',
-                onclick:(e)=>{ e.preventDefault(); e.stopPropagation(); openOperazioneModal(o, { scheda:'mat' }); } }, c.numero_op)
-            : el('span', { style:'width:120px;flex-shrink:0;color:var(--mut);' }, c.numero_op || '—'),
-        );
-      };
-      const b = el('div', { style:'background:var(--sur2);border:1px solid '
-        + (scadute.length ? 'var(--red)' : 'var(--brd)') + ';border-radius:6px;'
-        + 'padding:12px 14px;margin-bottom:12px;' });
-      b.append(el('div', { style:'font-weight:700;margin-bottom:4px;color:'
-        + (scadute.length ? 'var(--red)' : 'var(--txt)') + ';' },
-        scadute.length
-          ? '⚠ ' + scadute.length + ' in ritardo · ' + prossime.length + ' in arrivo'
-          : 'Consegne previste — ' + prossime.length),
-        el('div', { class:'sub', style:'margin-bottom:6px;font-size:11px;' },
-          scadute.length
-            ? 'In rosso quelle attese prima di oggi e mai arrivate. Dalla più vecchia.'
-            : 'Dalla più vicina.'));
-      // PRIME 10 RIGHE, poi si apre (19 nov, Nico): prima i ritardi, poi le prossime.
-      // Prima i ritardi si vedevano tutti, e con tanti ritardi il banner copriva la pagina.
-      const lista = el('div');
-      let aperto = false;
-      const disegna = () => {
-        lista.innerHTML = '';
-        (aperto ? tutte : tutte.slice(0, 10)).forEach(c => lista.append(rigaCons(c)));
-      };
-      disegna();
-      b.append(lista);
-      if (tutte.length > 10) {
-        const btn = el('button', { class:'btnsm', style:'margin-top:8px;' },
-          'Vedi tutte le ' + tutte.length);
-        btn.onclick = () => {
-          aperto = !aperto; disegna();
-          btn.textContent = aperto ? 'Mostra le prime 10' : 'Vedi tutte le ' + tutte.length;
-        };
-        b.append(btn);
-      }
-      root.append(b);
-    }
-  }
-
-  // ── BANNER 2: da ordinare, e solo questo ──────────────────────────────
-  // ⚠⚠ RAGGRUPPATO PER CODICE, non per commessa (richiesta Nico). Lo stesso
-  // pezzo chiesto da tre commesse si ORDINA UNA VOLTA SOLA: elencarlo tre
-  // volte e' il modo piu' diretto per far emettere tre ordini. La quantita'
-  // e' la somma, e le commesse si dicono accanto — cosi' si sa anche chi
-  // aspetta, senza aprire la lista.
-  // ⚠ Dal 30 ott entra anche un codice che per Alnus e' coperto o gia'
-  // ordinato, quando le commesse aperte qui ne vogliono di piu' (domanda che
-  // Alnus non vede): da ordinare e' SOLO quella parte, non quella in arrivo.
-  const daOrdinareQta = (m) => mancanteBloccante(m) ? matManca(m)
-    : (['in_arrivo', 'coperto'].includes(mancanteCategoria(m)) ? matMancaDettaglio(m).manca - matMancaDettaglio(m).mancaAlnus : 0);
-  const daOrdinare = righeOra.filter(m => daOrdinareQta(m) > 0);
-  if (daOrdinare.length) {
-    const perCod = new Map();
-    daOrdinare.forEach(m => {
-      const k = String(m.codice || '').trim();
-      if (!perCod.has(k)) perCod.set(k, { codice:k, descrizione:m.descrizione, um:m.um, qta:0, op:[] });
-      const g = perCod.get(k);
-      g.qta += daOrdinareQta(m);
-      if (m.numero_op && g.op.indexOf(m.numero_op) < 0) g.op.push(m.numero_op);
-      if (!g.descrizione && m.descrizione) g.descrizione = m.descrizione;
-    });
-    // Prima quello che pesa di piu': la quantita' e' l'unico ordine di
-    // urgenza che questa estrazione sa dare a un codice non ancora ordinato
-    // — una data non ce l'ha per definizione.
-    const gruppi = [...perCod.values()].sort((a, b) => (b.qta - a.qta)
-      || String(a.codice).localeCompare(String(b.codice)));
-    const b = el('div', { style:'background:var(--sur2);border:1px solid var(--yel);'
-      + 'border-radius:6px;padding:12px 14px;margin-bottom:14px;' });
-    b.append(el('div', { style:'font-weight:700;color:var(--yel);margin-bottom:4px;' },
-      '⛔ ' + gruppi.length + (gruppi.length === 1 ? ' codice da ordinare' : ' codici da ordinare')),
-      el('div', { class:'sub', style:'margin-bottom:6px;font-size:11px;' },
-        'Nessuno li ha ancora comprati: non hanno una data e fermano la riga d’ordine. '
-        + 'Raggruppati per codice — un pezzo chiesto da più righe d’ordine si ordina una volta sola.'));
-    const lista = el('div');
-    let aperto = false;
-    const disegna = () => {
-      lista.innerHTML = '';
-      (aperto ? gruppi : gruppi.slice(0, 10)).forEach(g => lista.append(
-        el('div', { style:'display:flex;align-items:center;gap:10px;cursor:pointer;'
-          + 'font-family:JetBrains Mono,monospace;font-size:11px;padding:3px 0;'
-          + 'border-bottom:1px solid var(--brd);', title:'Clic: scheda del codice ' + g.codice,
-          onclick: () => apriSchedaCodice(g.codice) },
-          el('span', { style:'width:170px;flex-shrink:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' },
-            g.codice),
-          el('span', { style:'width:90px;text-align:right;flex-shrink:0;font-weight:700;color:var(--yel);' },
-            nf(g.qta) + (g.um ? ' ' + g.um : '')),
-          el('span', { style:'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;'
-            + 'white-space:nowrap;color:var(--mut);' }, g.descrizione || '—'),
-          el('span', { style:'width:190px;flex-shrink:0;color:var(--mut);overflow:hidden;'
-            + 'text-overflow:ellipsis;white-space:nowrap;', title: g.op.join('\n') },
-            g.op.length === 1 ? g.op[0]
-              : g.op.length + ' righe d’ordine: ' + g.op.slice(0, 2).join(', ')
-                + (g.op.length > 2 ? '…' : '')),
-        )));
-    };
-    disegna();
-    b.append(lista);
-    if (gruppi.length > 10) {
-      const btn = el('button', { class:'btnsm', style:'margin-top:8px;' },
-        'Vedi tutti i ' + gruppi.length);
-      btn.onclick = () => {
-        aperto = !aperto; disegna();
-        btn.textContent = aperto ? 'Mostra i primi 10' : 'Vedi tutti i ' + gruppi.length;
-      };
-      b.append(btn);
-    }
-    root.append(b);
-  }
-
-  // ── Import (solo admin) ────────────────────────────────────────────────
-  else root.append(el('div', { class:'sub', style:'margin-bottom:14px;font-size:11px;' },
-    'L\'elenco lo aggiorna un amministratore importando l\'estrazione del magazzino.'));
 
   // ── LA LISTA ───────────────────────────────────────────────────────────
   if (!righeOra.length) return;
@@ -14490,7 +14459,11 @@ function renderFabbisogno(root) {
     if (matAperti.has(k)) matAperti.delete(k); else matAperti.add(k);
     disegnaLista();
   };
-  const colonne = matColonne(nf, oggi, opDelGest, usiDi, apriChiudi);
+  const colonne = fabbColonne(nf, oggi, opDelGest, usiDi, apriChiudi);
+  if (FABB_SORT_VECCHIE[matSortKey]) matSortKey = FABB_SORT_VECCHIE[matSortKey];
+  if (!colonne.some(c => c.k === matSortKey)) { matSortKey = 'stato'; matSortDir = 1; }
+  matSortPrec = matSortPrec.map(s => Object.assign({}, s, { k: FABB_SORT_VECCHIE[s.k] || s.k }))
+    .filter((s, i, a) => s.k !== matSortKey && a.findIndex(x => x.k === s.k) === i);
   if (matAbituali === null) caricaFornitoriAbituali();
   const opConRighe = [...new Set(righeOra.map(m => m.numero_op))].filter(Boolean).sort();
   // Codici di ogni commessa, per il filtro: una commessa "ha" un codice se ce
@@ -14501,15 +14474,34 @@ function renderFabbisogno(root) {
     codiciDi.get(String(r.commessa.id)).add(cod);
   }));
 
-  const perCat = (c) => righeOra.filter(m => mancanteCategoria(m) === c).length;
-  const selCat = el('select', { style:'max-width:240px;' },
-    el('option', { value:'' }, 'Tutti gli stati (' + righeOra.length + ')'),
-    el('option', { value:'da_ordinare' },    'Da ordinare (' + perCat('da_ordinare') + ')'),
-    el('option', { value:'attesa_cliente' }, 'Attesa cliente (' + perCat('attesa_cliente') + ')'),
-    el('option', { value:'in_arrivo' },      'In arrivo (' + perCat('in_arrivo') + ')'),
-    el('option', { value:'consumo' },        'Di consumo (' + perCat('consumo') + ')'),
-    el('option', { value:'coperto' },        'Coperti (' + perCat('coperto') + ')'));
-  selCat.value = matFiltroCat;
+  // I RIQUADRI-FILTRO (restyling 9 dic) al posto della tendina degli stati e
+  // dei due riquadri Consegne / Da ordinare: un numero per stato, il clic
+  // filtra la lista, un secondo clic li rimostra tutti. Gli stati sono quelli
+  // della colonna Stato (`fabbStato`): ogni codice conta in UN riquadro solo.
+  const statoDi = new Map(righeOra.map(m => [m, fabbStato(m, oggi)]));
+  const FILTRI = [
+    { k:'da_ordinare',    t:'Da ordinare', c:'var(--yel)' },
+    { k:'in_ritardo',     t:'In ritardo',  c:'var(--red)' },
+    { k:'in_arrivo',      t:'In arrivo',   c:'var(--blu)' },
+    { k:'attesa_cliente', t:'Dal cliente', c:'var(--or)' },
+    { k:'consumo',        t:'Di consumo',  c:'var(--mut)' },
+    { k:'coperto',        t:'Coperti',     c:'var(--grn)' },
+  ];
+  if (matFiltroCat && !FILTRI.some(f => f.k === matFiltroCat)) matFiltroCat = '';
+  const kpiDi = new Map();
+  const aggiornaKpi = () => kpiDi.forEach((d, k) => d.classList.toggle('attiva', matFiltroCat === k));
+  const kpis = el('div', { class:'kpis fabb-kpis' }, ...FILTRI.map(f => {
+    const n = righeOra.filter(m => statoDi.get(m) === f.k).length;
+    const d = el('div', { class:'kpi filtro', role:'button', tabindex:'0',
+      title: (FABB_STATO_ETI[f.k] || {}).tip + '\nClic: solo questi · di nuovo: tutti',
+      onclick: () => { matFiltroCat = matFiltroCat === f.k ? '' : f.k; matQuante = 400; aggiornaKpi(); disegnaLista(); },
+      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); d.click(); } } },
+      el('div', { class:'kl' }, f.t),
+      el('div', { class:'kv', style: n ? 'color:' + f.c + ';' : 'color:var(--mut);' }, n.toLocaleString('it-IT')));
+    kpiDi.set(f.k, d);
+    return d;
+  }));
+  aggiornaKpi();
   // Due famiglie di voci: `c:` le commesse con la lista (tutti i codici che
   // usano), `a:` gli OP che conosce solo Alnus (conto lavoro, o senza
   // commessa qui) — per quelli resta l'attribuzione del file, l'unica che c'e'.
@@ -14545,7 +14537,7 @@ function renderFabbisogno(root) {
   const disegnaLista = () => {
     tabWrap.innerHTML = '';
     let righe = righeOra.slice();
-    if (matFiltroCat) righe = righe.filter(m => mancanteCategoria(m) === matFiltroCat);
+    if (matFiltroCat) righe = righe.filter(m => statoDi.get(m) === matFiltroCat);
     if (matFiltroOp.startsWith('c:')) {
       const cod = codiciDi.get(matFiltroOp.slice(2)) || new Set();
       righe = righe.filter(m => cod.has(String(m.codice || '').trim()));
@@ -14654,6 +14646,7 @@ function renderFabbisogno(root) {
       tb));
     tabWrap.append(el('div', { class:'sub', style:'margin-bottom:6px;' },
       righe.length.toLocaleString('it-IT') + (righe.length === 1 ? ' codice' : ' codici')
+      + (matFiltroCat ? ' · ' + ((FILTRI.find(f => f.k === matFiltroCat) || {}).t || '').toLowerCase() : '')
       + (righe.length > matQuante ? ' · ne vedi ' + matQuante : '')), tw);
     if (righe.length > matQuante) {
       tabWrap.append(el('button', { class:'btnsm', style:'margin-top:10px;', onclick: () => {
@@ -14662,15 +14655,16 @@ function renderFabbisogno(root) {
     }
   };
 
-  selCat.onchange = () => { matFiltroCat = selCat.value; matQuante = 400; disegnaLista(); };
   selOp.onchange  = () => { matFiltroOp  = selOp.value;  matQuante = 400; disegnaLista(); };
   inCerca.oninput = () => { matCerca = inCerca.value;    matQuante = 400; disegnaLista(); };
-  root.append(el('div', { style:'display:flex;gap:8px;align-items:center;margin:18px 0 8px;flex-wrap:wrap;' },
-    el('span', { class:'sub' }, 'Filtra:'), selCat, selOp, inCerca,
+  inCerca.style.flex = '1';
+  root.append(kpis);
+  root.append(el('div', { style:'display:flex;gap:8px;align-items:center;margin:0 0 10px;flex-wrap:wrap;' },
+    inCerca, selOp,
     el('button', { class:'btnsm', onclick: () => {
       matFiltroCat = ''; matFiltroOp = ''; matCerca = ''; matQuante = 400;
-      selCat.value = ''; selOp.value = ''; inCerca.value = '';
-      disegnaLista();
+      selOp.value = ''; inCerca.value = '';
+      aggiornaKpi(); disegnaLista();
     } }, 'Azzera')));
   root.append(tabWrap);
   disegnaLista();
