@@ -13124,7 +13124,8 @@ function materialeStatoRiga(codice, tipo, ctx) {
   else if (lav) { t += ' · da ordinare a terzista'; c = 'var(--vio)'; }
   else t += ' · da ordinare';
   return { stato: st.stato, testo: t, colore: c, manca: q.manca, lavorazione: lav,
-    titolo: st.fornitore || '', fornitore: st.fornitore || null, of: st.of || null };
+    titolo: st.fornitore || '', fornitore: st.fornitore || null, of: st.of || null,
+    inArrivo: st.inArrivo != null ? st.inArrivo : null, daOrdinare: st.daOrdinare != null ? st.daOrdinare : null };
 }
 
 // ── IL MENU SUL MATERIALE (9 nov, Nico) ────────────────────────────────
@@ -13590,15 +13591,40 @@ async function apriSchedaCodice(codice, v0, opts) {
   sx.append(titoloSez('Ordini che lo usano', usi.commesse.length ? String(usi.commesse.length) : ''));
   if (!usi.commesse.length) sx.append(vuotoSub('Nessun ordine aperto lo ha in lista.'));
   else {
-    const CO = 'display:grid;grid-template-columns:130px minmax(0,1fr) 90px 80px;gap:8px;align-items:center;';
-    sx.append(el('div', { style: CO + 'border-bottom:1px solid var(--brd);padding-bottom:3px;' }, et('Ordine'), et('Cliente'), et('In lista', 1), et('Consegna')));
+    // COPERTURA PER RIGA D'ORDINE (9 dic, Nico: "quali sono coperti? grafica veloce da
+    // intuire e minimale"): lo stesso stato della lista materiali di quella riga
+    // (`materialeStatoRiga`), ridotto a un pallino e due parole; il testo intero al passaggio.
+    let baseMat = null;
+    try { baseMat = materialiBase(state.mancanti); } catch (e) { baseMat = null; }
+    const copertura = (o) => {
+      if (!baseMat) return el('span', { class:'sub', style:'font-size:11px;' }, '—');
+      let r;
+      try {
+        const righeCod = (o.materiali || []).filter(x => chiaveCodice(x.codice) === cod);
+        r = materialeStatoRiga((righeCod[0] && righeCod[0].codice) || cod, String((righeCod[0] && righeCod[0].tipo) || '').toUpperCase(),
+          materialiStatoCommessa(o, state.mancanti, baseMat));
+      } catch (e) { return el('span', { class:'sub', style:'font-size:11px;' }, '—'); }
+      const pz = (n) => nf(n);
+      let col, txt;
+      if (r.stato === 'consumo' || r.stato === 'segnaposto') { col = 'var(--mut)'; txt = r.stato === 'consumo' ? 'consumo' : '—'; }
+      else if (!(r.manca > 0)) { col = 'var(--grn)'; txt = 'coperto'; }
+      else if (r.stato === 'attesa_cliente') { col = 'var(--or)'; txt = pz(r.manca) + ' dal cliente'; }
+      else if (r.stato === 'in_arrivo') { col = 'var(--blu)'; txt = pz(r.manca) + ' in arrivo'; }
+      else if (r.stato === 'in_ritardo') { col = 'var(--red)'; txt = pz(r.manca) + ' in ritardo'; }
+      else { col = 'var(--red)'; txt = pz(r.daOrdinare != null ? r.daOrdinare : r.manca) + ' da ordinare'; }
+      return el('span', { style:'font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:' + col + ';', title: r.testo || '' },
+        el('span', { style:'display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px;background:' + col + ';' }), txt);
+    };
+    const CO = 'display:grid;grid-template-columns:130px minmax(0,1fr) 70px 76px 112px;gap:8px;align-items:center;';
+    sx.append(el('div', { style: CO + 'border-bottom:1px solid var(--brd);padding-bottom:3px;' }, et('Ordine'), et('Cliente'), et('In lista', 1), et('Consegna'), et('Copertura')));
     usi.commesse.slice().sort((a, b) => String(a.scadenza || '9999').localeCompare(String(b.scadenza || '9999'))).forEach(o => {
       const q = (o.materiali || []).filter(r => chiaveCodice(r.codice) === cod).reduce((s, r) => s + (Number(r.qta) || 0), 0);
       sx.append(riga(CO,
         link((o.numero_ordine || '—') + '/' + (o.pos || '—'), () => openOperazioneModal(o, { scheda:'mat' }), 'Apri l’ordine'),
         el('span', { style:'font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, nomeAziendaDi(o.cliente_id) || '—'),
         el('span', { class:'mono', style:'text-align:right;' }, nf(q) + u_),
-        el('span', { class:'mono', style:'font-size:11px;' }, o.scadenza ? fmtIT(o.scadenza) : '—')));
+        el('span', { class:'mono', style:'font-size:11px;' }, o.scadenza ? fmtIT(o.scadenza) : '—'),
+        copertura(o)));
     });
   }
 
