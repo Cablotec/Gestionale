@@ -6,19 +6,19 @@
 <meta name="theme-color" content="#0f0f0e">
 <title>Cablotec — Sistema Gestionale</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="core/db.js?v=2026-12-09.05"></script>
-<script src="domain/calendario.js?v=2026-12-09.05"></script>
-<script src="domain/mezzi.js?v=2026-12-09.05"></script>
-<script src="domain/scheduling.js?v=2026-12-09.05"></script>
-<script src="domain/materiali.js?v=2026-12-09.05"></script>
-<script src="domain/codifica.js?v=2026-12-09.05"></script>
-<script src="domain/riunioni.js?v=2026-12-09.05"></script>
-<script src="domain/alnus.js?v=2026-12-09.05"></script>
-<script src="domain/fatturapa.js?v=2026-12-09.05"></script>
-<script src="core/timbri.js?v=2026-12-09.05"></script>
-<script src="core/cartelle.js?v=2026-12-09.05"></script>
+<script src="core/db.js?v=2026-12-09.06"></script>
+<script src="domain/calendario.js?v=2026-12-09.06"></script>
+<script src="domain/mezzi.js?v=2026-12-09.06"></script>
+<script src="domain/scheduling.js?v=2026-12-09.06"></script>
+<script src="domain/materiali.js?v=2026-12-09.06"></script>
+<script src="domain/codifica.js?v=2026-12-09.06"></script>
+<script src="domain/riunioni.js?v=2026-12-09.06"></script>
+<script src="domain/alnus.js?v=2026-12-09.06"></script>
+<script src="domain/fatturapa.js?v=2026-12-09.06"></script>
+<script src="core/timbri.js?v=2026-12-09.06"></script>
+<script src="core/cartelle.js?v=2026-12-09.06"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<link rel="stylesheet" href="app.css?v=2026-12-09.05">
+<link rel="stylesheet" href="app.css?v=2026-12-09.06">
 </head>
 <body>
 
@@ -100,7 +100,7 @@
       </button>
       <button class="kiosk-menu-btn" onclick="kioskGoToCommesse()">
         <div class="kmb-icon">⚙</div>
-        <div class="kmb-label">Commesse</div>
+        <div class="kmb-label">Righe d’ordine</div>
         <div class="kmb-sub">Avvia / sospendi lavoro</div>
       </button>
       <button class="kiosk-menu-btn" onclick="kioskGoToAttivita()">
@@ -141,7 +141,7 @@
   <!-- Schermata commesse - materiali della commessa (sola lettura) -->
   <div id="kiosk-step-materiali" class="kiosk-step" style="display:none">
     <div class="kiosk-greet">
-      <div class="kiosk-greet-name">Materiali della commessa</div>
+      <div class="kiosk-greet-name">Materiali della riga d’ordine</div>
       <button class="kiosk-cancel" id="kiosk-materiali-back">Indietro</button>
     </div>
     <div id="kiosk-materiali-content"></div>
@@ -171,6 +171,6 @@
   </div>
 </div>
 
-<script src="app.js?v=2026-12-09.05"></script>
+<script src="app.js?v=2026-12-09.06"></script>
 </body>
 </html>

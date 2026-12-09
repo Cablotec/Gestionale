@@ -10,7 +10,7 @@
 <title>Prelievo Magazzino — Cablotec</title>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="core/db.js?v=2026-12-09.05"></script>
+<script src="core/db.js?v=2026-12-09.06"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 
 <style>
@@ -149,7 +149,7 @@ button{font-family:inherit;}
 
 <!-- 2. Commessa -->
 <div class="step" id="step-comm">
-  <div class="step-title">Per quale commessa?</div>
+  <div class="step-title">Per quale riga d’ordine?</div>
   <input type="text" class="search" id="comm-search" placeholder="🔍 Cerca: codice, ordine, cliente…">
   <div class="comm-list" id="comm-list"></div>
 </div>
@@ -401,7 +401,7 @@ function renderCommesse() {
         || (art?.codice || '').toLowerCase().includes(q)
         || (art?.descrizione || '').toLowerCase().includes(q);
   });
-  if (filt.length === 0) { list.append(elx('div', { class:'empty' }, 'Nessuna commessa trovata.')); return; }
+  if (filt.length === 0) { list.append(elx('div', { class:'empty' }, 'Nessuna riga d’ordine trovata.')); return; }
   filt.forEach(o => {
     const cli = state.aziende.find(c => c.id === o.cliente_id);
     const art = state.articoli.find(a => a.id === o.articolo_id);

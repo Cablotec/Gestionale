@@ -201,7 +201,7 @@ sez('DUE SCHERMATE, UNA SOLA FONTE DELLE PAROLE');
   // La frase sul conto lavoro e la stessa, parola per parola, nei due posti:
   // e proprio quella che l 11 set era stata corretta a meta.
   t('la frase sul conto lavoro e identica nelle due schermate',
-    quante('Materiale fornito dal cliente: questa commessa') === 2);
+    quante('Materiale fornito dal cliente: questa riga d’ordine') === 2);
   // Un bottone che offre di creare una lista da una distinta che non esiste
   // e peggio di un messaggio sbagliato: e un invito a premerlo.
   // ⚠ Un bottone che offre di creare una lista da una distinta che non esiste

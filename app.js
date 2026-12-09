@@ -3253,7 +3253,7 @@ function openOperatoreModal(u) {
       el('div', { class:'field' }, el('label', {}, 'Tipo'), selTipo,
         el('div', { class:'sub', style:'margin-top:4px;font-size:11px;' },
           'Esterno in sede = persona di un\'altra ditta che lavora QUI e timbra al kiosk. '
-          + 'Il lavoro mandato fuori non si gestisce da qui: quello è un fornitore sulla commessa.'
+          + 'Il lavoro mandato fuori non si gestisce da qui: quello è un fornitore sulla riga d’ordine.'
           + (assistenteAttivo ? ' Assistente AI = l’account di Claude: non timbra, non compare fra gli operatori.' : ''))),
       el('div', { class:'field' }, el('label', {}, 'Stato'), (() => {
         const s = el('select', { name:'attivo' },
@@ -3649,7 +3649,7 @@ function openClienteModal(c) {
       inTariffa,
       el('span', { style:'font-size:11px;color:var(--mut);' },
         tariffaDisponibile
-          ? 'per il prezzo lavorazione suggerito nelle commesse: ore lavorazione × tariffa (vuoto = niente suggerimento)'
+          ? 'per il prezzo lavorazione suggerito nelle righe d’ordine: ore lavorazione × tariffa (vuoto = niente suggerimento)'
           : 'richiede la colonna aziende.tariffa_oraria (migrazione dal pannello Supabase)'),
     ),
   );
@@ -3698,7 +3698,7 @@ function openClienteModal(c) {
       el('span', { style:'font-size:11px;color:var(--mut);' },
         contoLavoroDisponibile
           ? 'Per questo cliente i prodotti non hanno distinta: il materiale arriva da lui. '
-            + 'Le sue commesse non vengono segnalate come incomplete.'
+            + 'Le sue righe d’ordine non vengono segnalate come incomplete.'
           : 'richiede la colonna aziende.materiale_dal_cliente (migrazione dal pannello Supabase)'),
     ),
   );
@@ -4377,12 +4377,12 @@ function pannelloMagazzinoProdotto(a) {
   const pronti = (state.operazioni || []).filter(o => o.articolo_id === a.id)
     .map(o => ({ o, p: quantitaConsegnata(o.id) - quantitaSpedita(o.id) })).filter(x => x.p > 0);
   box.append(el('h4', { style: 'margin:0 0 6px;' }, 'Pronti da spedire' + (pronti.length ? ' · ' + nfIT(pronti.reduce((s, x) => s + x.p, 0)) + ' pz' : '')));
-  if (!pronti.length) box.append(el('div', { class: 'sub', style: 'margin-bottom:14px;' }, 'Nessuna commessa con pezzi prodotti e non spediti.'));
+  if (!pronti.length) box.append(el('div', { class: 'sub', style: 'margin-bottom:14px;' }, 'Nessuna riga d’ordine con pezzi prodotti e non spediti.'));
   else {
     const t = el('table', { class: 'rt', style: 'margin-bottom:14px;' });
-    t.append(el('thead', {}, el('tr', {}, el('th', {}, 'Commessa'), el('th', {}, 'Cliente'), el('th', { class: 'tr' }, 'Pronti'), el('th', { class: 'tr' }, 'Ordinati'))));
+    t.append(el('thead', {}, el('tr', {}, el('th', {}, 'Riga d’ordine'), el('th', {}, 'Cliente'), el('th', { class: 'tr' }, 'Pronti'), el('th', { class: 'tr' }, 'Ordinati'))));
     const tb = el('tbody');
-    pronti.forEach(x => tb.append(el('tr', { style: 'cursor:pointer;', title: 'Apri la commessa', onclick: () => apriOp(x.o) },
+    pronti.forEach(x => tb.append(el('tr', { style: 'cursor:pointer;', title: 'Apri la riga d’ordine', onclick: () => apriOp(x.o) },
       el('td', { class: 'mono' }, etiOp(x.o)), el('td', {}, nomeAziendaDi(x.o.cliente_id) || '—'),
       el('td', { class: 'tr mono', style: 'color:var(--blu);font-weight:700;' }, nfIT(x.p)), el('td', { class: 'tr mono' }, nfIT(Number(x.o.quantita) || 0)))));
     t.append(tb); box.append(t);
@@ -4398,10 +4398,10 @@ function pannelloMagazzinoProdotto(a) {
   const disegna = () => {
     wrap.innerHTML = '';
     const t = el('table', { class: 'rt' });
-    t.append(el('thead', {}, el('tr', {}, el('th', {}, 'Data'), el('th', {}, 'Cosa'), el('th', {}, 'Commessa'), el('th', {}, 'Cliente'),
+    t.append(el('thead', {}, el('tr', {}, el('th', {}, 'Data'), el('th', {}, 'Cosa'), el('th', {}, 'Riga d’ordine'), el('th', {}, 'Cliente'),
       el('th', { class: 'tr' }, 'Pz'), el('th', {}, 'Riferimento'))));
     const tb = el('tbody');
-    storico.slice(0, quante).forEach(r => tb.append(el('tr', { style: 'cursor:pointer;', title: 'Apri la commessa', onclick: () => apriOp(r.o) },
+    storico.slice(0, quante).forEach(r => tb.append(el('tr', { style: 'cursor:pointer;', title: 'Apri la riga d’ordine', onclick: () => apriOp(r.o) },
       el('td', { class: 'mono' }, r.data ? fmtIT(r.data) : '—'),
       el('td', {}, r.tipo === 'lotto' ? el('span', { class: 'badge bok' }, 'prodotto') : el('span', { class: 'badge bvio' }, 'spedito')),
       el('td', { class: 'mono' }, etiOp(r.o)), el('td', {}, nomeAziendaDi(r.o.cliente_id) || '—'),
@@ -4524,7 +4524,7 @@ function renderArticoli(root) {
     { k:'libero', t:'Libero', tr:true, num:true, giuInizio:true, ord: r => tre(r).libero,
       tit:'Quello che lo scaffale ha per tutti', cella: r => numCella(tre(r).libero) },
     { k:'wip', t:'WIP', tr:true, num:true, giuInizio:true, ord: r => tre(r).wip,
-      tit:'Gia’ di una commessa: in reparto o presso i terzisti', cella: r => numCella(tre(r).wip) },
+      tit:'Gia’ di una riga d’ordine: in reparto o presso i terzisti', cella: r => numCella(tre(r).wip) },
     { k:'totale', t:'Totale', tr:true, num:true, giuInizio:true, ord: r => tre(r).totale,
       tit:'Libero + WIP', cella: r => numCella(tre(r).totale, true) },
     // Dal Fabbisogno (4 dic, Nico): Impegno, Manca, Stato, Consegna, Ordine forn.,
@@ -4975,7 +4975,7 @@ async function scalaCarrelloDopoDdt(spediti) {
       } else await togliCarrello(opId);
     } catch (e) { errori.push(e.message || String(e)); }
   }
-  if (errori.length) toast('DDT registrato, ma il carrello non si è aggiornato: toglilo a mano dalla commessa (' + errori[0] + ')', 'err', 10000);
+  if (errori.length) toast('DDT registrato, ma il carrello non si è aggiornato: toglilo a mano dalla riga d’ordine (' + errori[0] + ')', 'err', 10000);
 }
 // CODICI FORNITORE (19 nov): `codici_fornitore`. null = tabella assente
 // (strumenti/migrazione-codici-fornitore.sql non eseguita) o illeggibile.
@@ -5267,7 +5267,7 @@ async function apriPortaInDistinta(o, art, poi) {
       '⚠ Non si possono portare: ' + esito.saltate.map(x => x.v.codice + (x.v.nuovo ? ' → ' + x.v.nuovo : '') + ' (' + x.perche + ')').join(', ')));
     const altre = (state.operazioni || []).filter(z => z.id !== o.id && z.articolo_id === art.id && (z.stato === 'aperta' || z.stato === 'sospesa'));
     if (altre.length) anteprima.append(el('div', { class:'sub', style:'margin-top:8px;font-size:12px;' },
-      'Altre commesse aperte di ' + art.codice + ' (hanno la lista fatta con la distinta di prima; per aggiornarle aprile e usa «⟳ Rigenera dalla distinta»): '
+      'Altre righe d’ordine aperte di ' + art.codice + ' (hanno la lista fatta con la distinta di prima; per aggiornarle aprile e usa «⟳ Rigenera dalla distinta»): '
       + altre.map(z => z.numero_ordine + (z.pos ? '/' + z.pos : '')).join(', ') + '.'));
   };
   vive.forEach(x => lista.append(el('label', { style:'display:flex;gap:8px;align-items:flex-start;font-size:12px;cursor:pointer;' },
@@ -5307,7 +5307,7 @@ async function apriPortaInDistinta(o, art, poi) {
   };
   v.corpo.append(el('div', { class:'sub', style:'font-size:12px;' },
     'Le modifiche fatte su ' + o.numero_ordine + (o.pos ? '/' + o.pos : '') + ' rispetto alla distinta. Spunta quelle che valgono anche per i prossimi ordini: '
-    + 'vanno nella distinta del prodotto. Sulla commessa restano come storia («✓ nella distinta»). Le quote ai terzisti non passano: si cambiano in «Fasi» della scheda prodotto.'),
+    + 'vanno nella distinta del prodotto. Sulla riga d’ordine restano come storia («✓ nella distinta»). Le quote ai terzisti non passano: si cambiano in «Fasi» della scheda prodotto.'),
     lista, anteprima);
   v.piede.append(el('button', { class:'btng', onclick: v.chiudi }, 'Annulla'), salva);
   disegna();
@@ -5326,7 +5326,7 @@ const COLONNE_MATERIALI_FASE = 'display:grid;grid-template-columns:minmax(140px,
 function pannelloMaterialiFase(o, art, opts) {
   const fase = opts.fase;
   const P = Number(o.quantita) || 0;
-  if (!(P > 0)) { toast('La commessa non ha pezzi: non si possono calcolare le quantità', 'err'); return null; }
+  if (!(P > 0)) { toast('La riga d’ordine non ha pezzi: non si possono calcolare le quantità', 'err'); return null; }
   const PV = opts.pezziVista != null ? Number(opts.pezziVista) : P;
   const rep = !!fase.reparto;
   const nf = (n) => Number(n || 0).toLocaleString('it-IT', { maximumFractionDigits: 4 });
@@ -5489,7 +5489,7 @@ function pannelloMaterialiFase(o, art, opts) {
   const nodo = el('div', {},
     el('div', { class:'sub', style:'font-size:11px;margin-bottom:6px;color:var(--or);' },
       '🔓 Sbloccato: quello che aggiungi qui va ' + (rep ? 'in reparto' : 'a ' + nomeFaseQui) + ', quello che togli o riduci esce dalla lista. '
-      + 'Solo questa commessa: la distinta ' + (art && art.codice ? 'di ' + art.codice + ' ' : '') + 'non cambia, «⟳ Rigenera dalla distinta» riapplica le modifiche.'),
+      + 'Solo questa riga d’ordine: la distinta ' + (art && art.codice ? 'di ' + art.codice + ' ' : '') + 'non cambia, «⟳ Rigenera dalla distinta» riapplica le modifiche.'),
     tab,
     el('div', { class:'field', style:'margin:10px 0 6px;' }, el('label', {}, 'Motivo (obbligatorio)'), inMotivo));
   if (Array.isArray(o.materiali_varianti) && o.materiali_varianti.length) {
@@ -5629,11 +5629,11 @@ function avvisaListeMateriali(c) {
   const pz = [];
   if (c.liste) pz.push(c.liste + (c.liste === 1 ? ' lista materiali creata' : ' liste materiali create'));
   if (c.senzaDistinta && c.senzaDistinta.length) pz.push(c.senzaDistinta.length
-    + (c.senzaDistinta.length === 1 ? ' commessa senza distinta' : ' commesse senza distinta')
+    + (c.senzaDistinta.length === 1 ? ' riga d’ordine senza distinta' : ' righe d’ordine senza distinta')
     + ': ' + c.senzaDistinta.slice(0, 6).join(', ') + (c.senzaDistinta.length > 6 ? '…' : ''));
   if (pz.length) toast(pz.join(' · '), 'ok', 6000);
   if (c.errori && c.errori.length) toast('⚠ Lista materiali NON creata su ' + c.errori.length
-    + (c.errori.length === 1 ? ' commessa: ' : ' commesse: ')
+    + (c.errori.length === 1 ? ' riga d’ordine: ' : ' righe d’ordine: ')
     + c.errori.slice(0, 4).join(', ') + (c.errori.length > 4 ? '…' : '')
     + ' — rifarla da Fabbisogno con «Crea le liste mancanti»', 'err', 12000);
 }
@@ -5679,8 +5679,8 @@ function riquadroListeMaterialiMancanti() {
     + 'padding:12px 14px;margin:0 0 14px;' });
   box.append(el('div', { style:'font-size:12px;line-height:1.7;' },
     '⚠ ' + senzaLista.length + (senzaLista.length === 1
-      ? ' commessa ha la distinta ma non la sua lista materiali.'
-      : ' commesse hanno la distinta ma non la loro lista materiali.')
+      ? ' riga d’ordine ha la distinta ma non la sua lista materiali.'
+      : ' righe d’ordine hanno la distinta ma non la loro lista materiali.')
     + ' Di solito nasce con l\'ordine: se ne mancano tante, una delle porte '
     + 'che le creano si e\' fermata.'));
   const btn = el('button', { type:'button', class:'btnsm', style:'margin-top:10px;' },
@@ -6046,7 +6046,7 @@ function apriRientroInSede(o, presso, poi, proposta) {
   const inNota = el('input', { type:'text', placeholder:'Nota (facoltativa)', style:'width:100%;' });
   v.corpo.append(
     el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
-      'Quello che torna sullo scaffale e smette di essere riservato a questa commessa. '
+      'Quello che torna sullo scaffale e smette di essere riservato a questa riga d’ordine. '
       + (proposta ? 'Proposto solo il materiale in più rispetto alla quota di oggi: poi la lista della fase che ne ha bisogno lo prende dalla sede.'
         : 'Proposto tutto: abbassa le righe che restano dove sono (0 = resta).')),
     tab,
@@ -6398,10 +6398,10 @@ function apriRichiestaTerzistaOra(o, poi, opts) {
   if (!terzisti.length) {
     const art = o && (state.articoli || []).find(x => x.id === o.articolo_id);
     v.corpo.append(el('div', { class:'sub', style:'font-size:13px;line-height:1.7;' },
-      o ? 'Nella lista di questa commessa nessun materiale va a un terzista.'
-        : 'Nessuna commessa aperta ha materiale da mandare a un terzista.',
+      o ? 'Nella lista di questa riga d’ordine nessun materiale va a un terzista.'
+        : 'Nessuna riga d’ordine aperta ha materiale da mandare a un terzista.',
       el('br'), 'Compila Prodotti → ', el('b', {}, art ? art.codice : 'il prodotto'),
-      ' → linguetta «Fasi»; poi premi «⟳ Rigenera dalla distinta» nelle commesse.'));
+      ' → linguetta «Fasi»; poi premi «⟳ Rigenera dalla distinta» nelle righe d’ordine.'));
     v.piede.append(annulla);
     return;
   }
@@ -6441,7 +6441,7 @@ function apriRichiestaTerzistaOra(o, poi, opts) {
       || (!!opts.tutte && !eReparto(selTer.value) && !mancaOfTerzista(x.id, selTer.value)) || (!o && cand.length === 1)]));
     if (cand.length <= 1 && o) return;  // da sola: niente da scegliere
     boxCommesse.append(el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;margin-bottom:4px;' },
-      'Commesse insieme' + (o ? ' — spunta le altre per una lista sola' : '')));
+      'Righe d’ordine insieme' + (o ? ' — spunta le altre per una lista sola' : '')));
     const griglia = el('div', { style:'display:flex;flex-direction:column;gap:3px;' });
     cand.forEach(x => {
       const chk = el('input', { type:'checkbox', style:'width:15px;height:15px;margin:0;cursor:pointer;' });
@@ -6497,7 +6497,7 @@ function apriRichiestaTerzistaOra(o, poi, opts) {
     });
     riepilogo.textContent = err ? err + (err === 1 ? ' riga da correggere' : ' righe da correggere')
       : n + (n === 1 ? ' materiale' : ' materiali') + ' da preparare'
-        + (multi ? ' per ' + scelte_commesse().length + ' commesse' : '')
+        + (multi ? ' per ' + scelte_commesse().length + ' righe d’ordine' : '')
         + (m ? ' · ' + m + (m === 1 ? ' mancante' : ' mancanti') + ', va scritto sulla lista' : '');
     riepilogo.style.color = err ? 'var(--red)' : '';
     crea.disabled = !n || !!err;
@@ -6507,7 +6507,7 @@ function apriRichiestaTerzistaOra(o, poi, opts) {
     scelte = [];
     const comm = scelte_commesse();
     if (!comm.length) {
-      tab.append(el('div', { class:'sub', style:'padding:10px 0;' }, 'Spunta almeno una commessa.'));
+      tab.append(el('div', { class:'sub', style:'padding:10px 0;' }, 'Spunta almeno una riga d’ordine.'));
       aggiorna();
       return;
     }
@@ -6517,7 +6517,7 @@ function apriRichiestaTerzistaOra(o, poi, opts) {
       tab.append(el('div', { style:'padding:10px 12px;margin-top:6px;border:1px solid var(--red);border-radius:6px;font-size:12px;line-height:1.6;' },
         el('b', { style:'color:var(--red);' }, '⚠ Manca l’ordine fornitore a ' + nomeAziendaDi(selTer.value)),
         el('div', {}, 'Per ' + senzaOf.map(etiOpTerzista).join(', ') + ' non c’è un OF emesso: senza ordine non si prepara il materiale. '
-          + 'Crealo dal Ciclo produttivo della commessa («＋ Crea OF»)' + (comm.length > senzaOf.length ? ', o togli la spunta a quelle commesse.' : '.'))));
+          + 'Crealo dal Ciclo produttivo della riga d’ordine («＋ Crea OF»)' + (comm.length > senzaOf.length ? ', o togli la spunta a quelle righe d’ordine.' : '.'))));
       crea.disabled = true;
       riepilogo.textContent = 'Manca l’ordine fornitore';
       riepilogo.style.color = 'var(--red)';
@@ -6596,7 +6596,7 @@ function apriRichiestaTerzistaOra(o, poi, opts) {
       'Prepara la lista per il magazzino: la giacenza non si muove finché non confermi la spedizione. '
       + 'Serve = pezzi ancora da fare × quota per pezzo, meno quanto già chiesto per questa fase. '
       + 'Il reparto prende quello che resta in casa (la quota dei terzisti esclusa). '
-      + 'Si propone fin dove arriva la giacenza disponibile (in rosso quando non basta): con più commesse '
+      + 'Si propone fin dove arriva la giacenza disponibile (in rosso quando non basta): con più righe d’ordine '
       + 'va prima a chi scade prima. I materiali non contati (MAC) si propongono interi. '
       + 'In prova, per ' + CLIENTI_ACQ_SU_ALNUS.join(', ') + ': gli ACQ si controllano sulla giacenza di Alnus'
       + (fonteA ? ' (' + fonteA + ')' : ' (non letta: si propongono interi)') + '.'),
@@ -6635,7 +6635,7 @@ function apriRichiestaTerzistaOra(o, poi, opts) {
       v.chiudi();
       const nm = new Set(righe.filter(r => r.mancante > 0).map(r => r.codice)).size;
       toast('Richiesta creata: ' + daPreparare + ' materiali da preparare per ' + nomeFase(selTer.value)
-        + (comm.length > 1 ? ' (' + comm.length + ' commesse)' : '')
+        + (comm.length > 1 ? ' (' + comm.length + ' righe d’ordine)' : '')
         + (nm ? ', ' + nm + (nm === 1 ? ' mancante segnalato' : ' mancanti segnalati') : ''), 'ok');
       if (typeof poi === 'function') poi();
     } catch (e) {
@@ -6714,7 +6714,7 @@ function stampaRichiestaTerzista(x) {
     + '.f div{border-top:1px solid #000;padding-top:4px;width:220px;font-size:11px;}@page{size:A4 landscape;margin:10mm;}@media print{body{margin:0;}}'
     + '</style></head><body>'
     + '<h1>Materiale da preparare per ' + (rep ? 'il reparto' : 'il terzista') + '</h1>'
-    + '<div class="t"><div><b>' + (multi ? 'Commesse' : 'Commessa') + '</b>' + esc(comm.map(etiOpTerzista).join(' · ')) + '</div>'
+    + '<div class="t"><div><b>' + (multi ? 'Righe d’ordine' : 'Riga d’ordine') + '</b>' + esc(comm.map(etiOpTerzista).join(' · ')) + '</div>'
     + '<div><b>Prodotto</b>' + esc(arts.join(' · ')) + '</div>'
     + '<div><b>Rif. cliente</b>' + esc(rifs.join(' · ') || '—') + '</div>'
     + '<div class="pezzi"><b>Si prepara per</b>' + pezziHtml + '</div>'
@@ -6722,7 +6722,7 @@ function stampaRichiestaTerzista(x) {
     + '<div><b>Richiesta del</b>' + esc(fmtIT(String(x.creato_il || '').slice(0, 10))) + '</div></div>'
     + (x.nota ? '<p><b>Nota:</b> ' + esc(x.nota) + '</p>' : '')
     + '<table><thead><tr><th></th><th>#</th><th>Codice</th><th>Descrizione</th><th>Tipo</th><th>UM</th><th>Da preparare</th>'
-    + (conManc ? '<th>Mancano</th>' : '') + (multi ? '<th>Per commessa</th>' : '') + '<th>Note</th></tr></thead><tbody>'
+    + (conManc ? '<th>Mancano</th>' : '') + (multi ? '<th>Per riga d’ordine</th>' : '') + '<th>Note</th></tr></thead><tbody>'
     + righe + '</tbody></table>'
     + (conManc ? '<div class="leg">Mancano: materiale che serve ma oggi non c’è; arriverà con un invio successivo.</div>' : '')
     + '<div class="f"><div>Preparato da</div><div>Data</div></div>'
@@ -7210,7 +7210,7 @@ function stampaDdtTerzista(x, num, mittente, t) {
     const o = comm.find(c => c.id === opId) || (state.operazioni || []).find(z => z.id === opId);
     const rPz = (x.righe || []).find(r => opDiRigaTerzista(x, r) === opId && r.pz != null);
     const pz = rPz ? rPz.pz : (o && o.quantita);
-    const testa = o ? '<tr class="g"><td colspan="4"><b>Commessa ' + esc(etiOpTerzista(o)) + '</b><em> (segue)</em>'
+    const testa = o ? '<tr class="g"><td colspan="4"><b>Riga d’ordine ' + esc(etiOpTerzista(o)) + '</b><em> (segue)</em>'
       + (nomeArt(o) ? '<span>Prodotto <b>' + esc(nomeArt(o)) + '</b>' + (pz ? ' · ' + esc(nfIT(pz)) + ' pz' : '') + '</span>' : '')
       + (o.riferimento_cliente ? '<span>Rif. cliente ' + esc(o.riferimento_cliente) + '</span>' : '')
       + '</td></tr>' : '';
@@ -7433,7 +7433,7 @@ function apriOrdineTerzista(o, terzistaId, poi) {
   if (o) {
     const gia = ordineTerzistaDi(o.id, terzistaId);
     if (gia && gia.id) return apriDettaglioOf(gia, poi);
-    if (gia) return toast('La commessa è abbinata a ' + numeroOrdineFornitore(gia) + ' di Alnus.', 'ok');
+    if (gia) return toast('La riga d’ordine è abbinata a ' + numeroOrdineFornitore(gia) + ' di Alnus.', 'ok');
   }
   const nome = nomeAziendaDi(terzistaId);
   const v = veloTerzista('Ordine al terzista · ' + nome, 1020);
@@ -7454,11 +7454,11 @@ function apriOrdineTerzista(o, terzistaId, poi) {
   const ridisegnaTot = () => {
     const sel = voci.filter(x => x.scelta).map(x => x.riga);
     const daDef = sel.filter(r => r.totale == null).length;
-    totEl.textContent = sel.length + (sel.length === 1 ? ' commessa' : ' commesse') + ' · totale ' + cartaEuro(sel.reduce((s, r) => s + (r.totale || 0), 0))
+    totEl.textContent = sel.length + (sel.length === 1 ? ' riga d’ordine' : ' righe d’ordine') + ' · totale ' + cartaEuro(sel.reduce((s, r) => s + (r.totale || 0), 0))
       + (daDef ? ' · ' + daDef + ' senza prezzo' : '');
   };
   tabella.append(el('div', { style: C + 'padding-bottom:3px;border-bottom:1px solid var(--brd);' },
-    el('span'), et('Commessa'), et('Prodotto'), et('Pz', 1), et('Consegna'), et('€/pz', 1), et('Totale', 1)));
+    el('span'), et('Riga d’ordine'), et('Prodotto'), et('Pz', 1), et('Consegna'), et('€/pz', 1), et('Totale', 1)));
   voci.forEach(x => {
     const r = x.riga;
     const cb = el('input', { type:'checkbox' });
@@ -7476,7 +7476,7 @@ function apriOrdineTerzista(o, terzistaId, poi) {
     const inD = el('input', { type:'date', value: r.consegna || '', style:'font-size:12px;' });
     inD.onchange = () => { r.consegna = inD.value || null; };
     dateRighe.push({ x, inp: inD });
-    const noteRiga = [x.questa ? 'questa commessa' : '',
+    const noteRiga = [x.questa ? 'questa riga d’ordine' : '',
       r.scadenza ? 'scade ' + fmtIT(String(r.scadenza).slice(0, 10)) : '',
       r.fonte === 'commessa' ? 'prezzo da «€ ordine»' : r.fonte === 'prodotto' ? 'prezzo da scheda prodotto' : ''].filter(Boolean).join(' · ');
     tabella.append(el('div', { style: C + 'padding:4px 0;border-bottom:1px solid var(--brd);font-size:12px;' },
@@ -7495,9 +7495,9 @@ function apriOrdineTerzista(o, terzistaId, poi) {
   const campo = (etichetta, input) => el('div', { class:'field' }, el('label', {}, etichetta), input);
   v.corpo.append(
     el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
-      'Ricrea qui l’ordine emesso in Alnus, col suo numero (di solito OL). Sono già spuntate tutte le commesse aperte di ' + nome
+      'Ricrea qui l’ordine emesso in Alnus, col suo numero (di solito OL). Sono già spuntate tutte le righe d’ordine aperte di ' + nome
         + ' non ancora ordinate: togli quelle che non sono in quell’ordine, restano libere per il prossimo. '
-        + 'Prezzo proposto dal «€ ordine» della commessa o dalla scheda prodotto: si può correggere.'),
+        + 'Prezzo proposto dal «€ ordine» della riga d’ordine o dalla scheda prodotto: si può correggere.'),
     numAlnus.nodo,
     tabella,
     el('div', { style:'display:flex;justify-content:flex-end;margin:8px 0 12px;font-size:12px;' }, totEl),
@@ -7508,8 +7508,8 @@ function apriOrdineTerzista(o, terzistaId, poi) {
   ok.onclick = () => {
     const sel = voci.filter(x => x.scelta).map(x => x.riga);
     const num = numAlnus.leggi();
-    const err = num.errore ? num.errore : !sel.length ? 'Spunta almeno una commessa'
-      : sel.some(r => !(r.pezzi > 0)) ? 'Ogni commessa vuole i pezzi'
+    const err = num.errore ? num.errore : !sel.length ? 'Spunta almeno una riga d’ordine'
+      : sel.some(r => !(r.pezzi > 0)) ? 'Ogni riga d’ordine vuole i pezzi'
       : sel.some(r => r.prezzo_pz != null && (isNaN(r.prezzo_pz) || r.prezzo_pz < 0)) ? 'C’è un prezzo che non è un numero'
       : null;
     if (err) { msg.textContent = err; msg.style.color = 'var(--red)'; if (num.errore) numAlnus.fuoco(); return; }
@@ -7521,7 +7521,7 @@ function apriOrdineTerzista(o, terzistaId, poi) {
 
 async function annullaOrdineFornitore(of, poi) {
   const sc = await chiediConferma({ titolo:'Annullare l’ordine ' + numeroOrdineFornitore(of) + '?',
-    testo:'L’ordine resta in archivio come annullato e il suo numero non si riusa. Le sue commesse ('
+    testo:'L’ordine resta in archivio come annullato e il suo numero non si riusa. Le sue righe d’ordine ('
       + (of.righe || []).map(r => r.etichetta).join(', ') + ') tornano libere per un ordine nuovo.',
     conferma:'Annulla l’ordine', annulla:'Tienilo', pericolo:true });
   if (sc !== 'conferma') return;
@@ -7845,7 +7845,7 @@ async function apriOfMassivi(poi) {
   const ok = el('button', { class:'btnp' }, 'Emetti');
   const campo = (etichetta, input) => el('div', { class:'field' }, el('label', {}, etichetta), input);
   v.corpo.append(el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
-    'Una bozza per ogni fornitore abituale, con i codici «da ordinare» di Materiali (di tutte le commesse) meno quanto è già negli OF emessi qui e non ancora arrivato. '
+    'Una bozza per ogni fornitore abituale, con i codici «da ordinare» di Materiali (di tutte le righe d’ordine) meno quanto è già negli OF emessi qui e non ancora arrivato. '
     + 'Correggi quantità e prezzi, togli righe o fornitori interi: si emette un OF FAC SIMILE per ogni fornitore spuntato. '
     + '⚠ Regge solo se gli OF d’acquisto si fanno qui e non anche in Alnus.'
     + (state.movimenti == null ? ' I DDT non si sono potuti leggere: gli OF emessi si tolgono interi, anche la parte forse già arrivata.' : '')));
@@ -8046,7 +8046,7 @@ function renderOrdiniFornitore(root) {
     ...[['emesso', 'Aperti'], ['evaso', 'Evasi'], ['chiuso', 'Chiusi a mano'], ['annullato', 'Annullati'], ['tutti', 'Tutti']].map(([v, t]) => el('option', { value: v }, t)));
   selStato.value = ofFiltroStato;
   const cerca = el('input', { type:'text', class:'search', id:'of-cerca', value: ofCerca,
-    placeholder:'Cerca fornitore, numero, codice, commessa…',
+    placeholder:'Cerca fornitore, numero, codice, riga d’ordine…',
     oninput: (e) => { ofCerca = e.target.value; ridisegnaDopoRicerca('ordini_fornitore'); } });
   root.append(el('div', { style:'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;' }, selTipo, selStato, cerca));
 
@@ -8061,10 +8061,10 @@ function renderOrdiniFornitore(root) {
   root.append(el('div', { class:'sub', style:'margin:-4px 0 10px;font-size:12px;' },
     lista.length + (lista.length === 1 ? ' ordine' : ' ordini')
     + (lista.length ? ' · ' + cartaEuro(lista.filter(o => statoVisibileOf(o) === 'emesso').reduce((s, o) => s + totOf(o), 0)) + ' aperti' : '')
-    + ' · gli ordini «Alnus» arrivano importando gli OF nello Specchio Alnus e li chiudono i nostri DDT (o il saldo a mano); quelli ai terzisti si abbinano col «n. OF» sulla commessa.'));
+    + ' · gli ordini «Alnus» arrivano importando gli OF nello Specchio Alnus e li chiudono i nostri DDT (o il saldo a mano); quelli ai terzisti si abbinano col «n. OF» sulla riga d’ordine.'));
   if (!lista.length) {
     root.append(el('div', { class:'empty' }, state.ordiniFornitore.length ? 'Nessun ordine con questi filtri.'
-      : 'Nessun ordine ancora. Gli OF d’acquisto nascono da «＋ Nuovo OF d’acquisto»; quelli ai terzisti dal Ciclo produttivo della commessa.'));
+      : 'Nessun ordine ancora. Gli OF d’acquisto nascono da «＋ Nuovo OF d’acquisto»; quelli ai terzisti dal Ciclo produttivo della riga d’ordine.'));
     return;
   }
   const tbl = el('table', { class:'rt' });
@@ -8437,7 +8437,7 @@ function differenzeOfAlnusDopoImport(ordini) {
         esito,
         el('button', { type:'button', class:'btnsm', onclick: () => apriDettaglioOf(x.o, () => {}) }, '↗ Apri'), prendi, tieni),
       el('div', { style:'font-size:12px;margin-top:6px;' }, ...x.diff.map(t => el('div', {}, '· ' + t))),
-      x.o.tipo === 'terzista' ? el('div', { class:'sub', style:'font-size:11px;margin-top:4px;' }, 'Ordine al terzista: le righe sono commesse, si correggono a mano dall’ordine intero.') : ''));
+      x.o.tipo === 'terzista' ? el('div', { class:'sub', style:'font-size:11px;margin-top:4px;' }, 'Ordine al terzista: le righe sono righe d’ordine, si correggono a mano dall’ordine intero.') : ''));
   });
   v.piede.append(el('button', { class:'btnp', onclick: () => { v.chiudi(); if (state.currentTab) renderTab(state.currentTab); } }, 'Chiudi'));
 }
@@ -8949,21 +8949,21 @@ function riquadroDoveSiTrova(codice, um) {
   d.posti.forEach(p => {
     const nota = [p.commessa ? 'per ' + p.commessa : '',
       p.fuori ? 'registrato nel gestionale, fuori giacenza'
-        + (p.dato !== p.qta ? ' · dato ' + nf(p.dato) + ', la commessa ne chiede ancora ' + nf(p.qta) : '') : '',
+        + (p.dato !== p.qta ? ' · dato ' + nf(p.dato) + ', la riga d’ordine ne chiede ancora ' + nf(p.qta) : '') : '',
       p.ultimo ? 'dal ' + fmtQuando(p.ultimo) : ''].filter(Boolean).join(' · ');
     righe.push(riga(p.nome, p.qta, nota, p.reparto ? 'var(--grn)' : 'var(--or)'));
   });
   if (!righe.length) return el('div', { class:'sub', style:'font-size:12px;' }, 'Nessun movimento che dica dove si trova.');
   const tre = el('div', { style:'display:flex;gap:18px;flex-wrap:wrap;margin:2px 0 8px;font-size:12px;' },
-    ...[['Libero', d.libero, d.libero <= 0 ? 'var(--red)' : 'var(--grn)', 'Sullo scaffale, a disposizione di tutte le commesse'],
-        ['Riservato', d.riservato, d.riservato > 0 ? 'var(--or)' : 'var(--mut)', 'Nel reparto o presso i terzisti, legato a una commessa'],
+    ...[['Libero', d.libero, d.libero <= 0 ? 'var(--red)' : 'var(--grn)', 'Sullo scaffale, a disposizione di tutte le righe d’ordine'],
+        ['Riservato', d.riservato, d.riservato > 0 ? 'var(--or)' : 'var(--mut)', 'Nel reparto o presso i terzisti, legato a una riga d’ordine'],
         ['Totale', d.totale, 'var(--txt)', 'Libero + riservato + consumato in attesa di Alnus']].map(([t, q, c, tit]) =>
       el('span', { title: tit }, el('span', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;margin-right:6px;' }, t),
         el('span', { class:'mono', style:'font-weight:700;font-size:14px;color:' + c + ';' }, nf(q) + u_))));
   if (d.inAttesa > 0) righe.push(riga('Consumato, in attesa di Alnus', d.inAttesa,
     'già usato dai nostri lotti: la giacenza di Alnus lo conta finché non registra l’UP1', 'var(--mut)'));
   const nota = d.riservato > 0 ? el('div', { class:'sub', style:'font-size:11px;margin-top:6px;' },
-    'Per ora la ripartizione fra le commesse usa ancora tutta la giacenza: il libero è quello che resterà sullo scaffale quando il riservato conterà davvero.') : '';
+    'Per ora la ripartizione fra le righe d’ordine usa ancora tutta la giacenza: il libero è quello che resterà sullo scaffale quando il riservato conterà davvero.') : '';
   return el('div', {}, tre, ...righe, nota);
 }
 
@@ -9337,11 +9337,11 @@ function disegnaGiacenzaParallela(box, G) {
   box.append(el('h3', { style: 'margin:6px 0 6px;' }, 'Giacenza: gestionale contro Alnus'),
     el('div', { class: 'sub', style: 'font-size:12px;line-height:1.6;margin-bottom:6px;max-width:980px;' },
       'Il gestionale parte dalla foto del ' + fmtQuando(G.aperturaIl) + ' e va avanti solo coi suoi fatti: DDT registrati, consumi dei lotti di produzione '
-      + '(lista della commessa × pezzi, MAC esclusi), rettifiche. Alnus va avanti coi suoi movimenti importati. Stessi magazzini per tutti e due. '
+      + '(lista della riga d’ordine × pezzi, MAC esclusi), rettifiche. Alnus va avanti coi suoi movimenti importati. Stessi magazzini per tutti e due. '
       + plAlnus(tutte.length, 'codice', 'codici') + ' · ' + plAlnus(fatti, 'codice mosso', 'codici mossi') + ' dal gestionale dopo la foto · '
       + (diverse.length ? diverse.length + ' non tornano' : 'tutti uguali ad Alnus')
       + (soli.length ? ' · ' + plAlnus(soli.length, 'codice', 'codici') + ' solo del gestionale (Alnus non li ha, come i TS- di Tema)' : '')
-      + (G.lottiSenzaLista.length ? ' · ⚠ ' + plAlnus(G.lottiSenzaLista.length, 'lotto', 'lotti') + ' dopo la foto su commesse senza lista materiali: non scaricano niente' : '')
+      + (G.lottiSenzaLista.length ? ' · ⚠ ' + plAlnus(G.lottiSenzaLista.length, 'lotto', 'lotti') + ' dopo la foto su righe d’ordine senza lista materiali: non scaricano niente' : '')
       + (G.movimentiLetti ? '' : ' · ⚠ movimenti del gestionale non letti')));
   const cerca = el('input', { type: 'text', class: 'search', id: 'alnus-giac-cerca', value: alnusGiacCerca, placeholder: 'Cerca codice…',
     oninput: (e) => { alnusGiacCerca = e.target.value; disegnaGiacenzaParallela(box, G); const c = document.getElementById('alnus-giac-cerca'); if (c) { c.focus(); c.setSelectionRange(c.value.length, c.value.length); } } });
@@ -9461,7 +9461,7 @@ async function apriDettaglioOf(of, poi, opts, v0) {
   const nRiga = (r) => { const n = Number(r && r.riga); return r && r.riga != null && r.riga !== '' && !isNaN(n) ? n : null; };
   let nCol = 0;
   if (terz) {
-    const cols = [th('Commessa'), th('Prodotto'), th('Pezzi', 1), th('Consegna'), th('€/pz', 1), th('Totale', 1)];
+    const cols = [th('Riga d’ordine'), th('Prodotto'), th('Pezzi', 1), th('Consegna'), th('€/pz', 1), th('Totale', 1)];
     nCol = cols.length;
     tbl.append(el('thead', {}, el('tr', {}, ...cols)));
     righe.forEach(r => {
@@ -9535,11 +9535,11 @@ async function apriDettaglioOf(of, poi, opts, v0) {
   window.__confermaChiudi = chiudi;
   v.guardia = chiudi;   // ✕
   v.corpo.append(el('div', { style: 'margin-top:12px;' },
-    el('div', { style: 'font-weight:700;font-size:13px;margin-bottom:4px;' }, 'Commesse collegate'),
+    el('div', { style: 'font-weight:700;font-size:13px;margin-bottom:4px;' }, 'Righe d’ordine collegate'),
     commesse.length ? el('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;' }, ...commesse.map(o => el('button', { type: 'button', class: 'btnsm',
-      title: 'Apri la commessa', onclick: () => openOperazioneModal(o, { scheda: 'mat' }) },
+      title: 'Apri la riga d’ordine', onclick: () => openOperazioneModal(o, { scheda: 'mat' }) },
       (o.numero_ordine || '') + (o.pos ? '/' + o.pos : '') + (o.stato && o.stato !== 'aperta' ? ' · ' + o.stato : ''))))
-      : el('div', { class: 'sub', style: 'font-size:12px;' }, 'Nessuna commessa ha questo numero nel «n. OF» del terzista.')));
+      : el('div', { class: 'sub', style: 'font-size:12px;' }, 'Nessuna riga d’ordine ha questo numero nel «n. OF» del terzista.')));
 
   // ── La modifica in linea ──
   const casella = (val, attr) => el('input', Object.assign({ type:'text', value: val == null ? '' : val,
@@ -9591,8 +9591,8 @@ async function apriDettaglioOf(of, poi, opts, v0) {
         const btn = el('button', { type:'button', class:'btnsm', onclick: () => {
           const ap = trs[0].style.display === 'none';
           trs.forEach(t => { t.style.display = ap ? '' : 'none'; });
-          btn.textContent = (ap ? '− Nascondi' : '＋ Aggiungi') + ' commesse libere di ' + nomeAziendaDi(of.fornitore_id) + ' (' + libere.length + ')';
-        } }, '＋ Aggiungi commesse libere di ' + nomeAziendaDi(of.fornitore_id) + ' (' + libere.length + ')');
+          btn.textContent = (ap ? '− Nascondi' : '＋ Aggiungi') + ' righe d’ordine libere di ' + nomeAziendaDi(of.fornitore_id) + ' (' + libere.length + ')';
+        } }, '＋ Aggiungi righe d’ordine libere di ' + nomeAziendaDi(of.fornitore_id) + ' (' + libere.length + ')');
         tb.append(el('tr', {}, el('td', { colspan: String(nCol), style:'padding:8px 6px;' }, btn)));
         libere.forEach(c => {
           const r = rigaOrdineTerzista(c, of.fornitore_id);
@@ -9600,9 +9600,9 @@ async function apriDettaglioOf(of, poi, opts, v0) {
           const tr = el('tr', { style:'display:none;opacity:.5;' }, ...tds);
           tb.append(tr); trs.push(tr);
           const x = rendi(r, tds, tr, false);
-          const b = el('button', { type:'button', class:'btnsm', style:'padding:0 6px;margin-left:6px;', title:'Metti la commessa nell’ordine' }, '＋');
+          const b = el('button', { type:'button', class:'btnsm', style:'padding:0 6px;margin-left:6px;', title:'Metti la riga d’ordine nell’ordine' }, '＋');
           b.onclick = () => { x.scelta = !x.scelta; tr.style.opacity = x.scelta ? '' : '.5'; b.textContent = x.scelta ? '✕' : '＋';
-            b.title = x.scelta ? 'Togli la commessa dall’ordine' : 'Metti la commessa nell’ordine'; aggiornaTot(); };
+            b.title = x.scelta ? 'Togli la riga d’ordine dall’ordine' : 'Metti la riga d’ordine nell’ordine'; aggiornaTot(); };
           tds[0].append(b);
         });
       }
@@ -9676,7 +9676,7 @@ async function apriDettaglioOf(of, poi, opts, v0) {
       errore: () => {
         const s = scelte();
         if (!s.length) return 'Senza righe l’ordine non resta: annullalo con «✕ Annulla ordine»';
-        if (terz && s.some(x => !(x.pezzi > 0))) return 'Ogni commessa vuole i pezzi';
+        if (terz && s.some(x => !(x.pezzi > 0))) return 'Ogni riga d’ordine vuole i pezzi';
         if (!terz && s.some(x => !(x.qta > 0))) return 'Ogni riga vuole una quantità maggiore di zero';
         if (!terz) {
           const nonValida = s.find(x => x.num != null && !(Number.isInteger(x.num) && x.num > 0));
@@ -9789,11 +9789,11 @@ function stampaOrdineFornitore(of, finestra) {
       { lab: 'Consegna a', nome: INTESTAZIONE_CABLOTEC[0], righe: [INTESTAZIONE_CABLOTEC[1]] }],
     striscia: acq
       ? [['Consegna richiesta', consegna], ['Righe', String(righe.length)], ['Operatore', operatore]]
-      : [['Consegna richiesta', consegna], ['Lavorazione', 'Conto terzi'], ['Commesse', String(righe.length)], ['Operatore', operatore]],
+      : [['Consegna richiesta', consegna], ['Lavorazione', 'Conto terzi'], ['Righe d’ordine', String(righe.length)], ['Operatore', operatore]],
     colonne: acq
       ? [{ t: 'Codice', w: '19%' }, { t: 'Descrizione' }, { t: 'Q.tà', w: '8%', cls: 'q' }, { t: 'U.M.', w: '6%' },
         { t: 'Consegna', w: '11%' }, { t: '€/unità', w: '11%', cls: 'q' }, { t: 'Totale', w: '12%', cls: 'q' }]
-      : [{ t: 'Commessa', w: '23%' }, { t: 'Prodotto' }, { t: 'Pezzi', w: '8%', cls: 'q' },
+      : [{ t: 'Riga d’ordine', w: '23%' }, { t: 'Prodotto' }, { t: 'Pezzi', w: '8%', cls: 'q' },
         { t: 'Consegna', w: '11%' }, { t: '€/pz', w: '11%', cls: 'q' }, { t: 'Totale', w: '13%', cls: 'q' }],
     righe: corpo,
     piede: '<div class="tot"><span class="lab">Totale ordine' + (daDef ? ' (righe senza prezzo escluse)' : '') + '</span><b>' + esc(euro(totale)) + '</b></div>'
@@ -9801,7 +9801,7 @@ function stampaOrdineFornitore(of, finestra) {
         ? 'Prezzi IVA esclusa. Indicare il numero d’ordine sul DDT e sulla fattura.'
         : 'Il materiale in conto lavorazione viene consegnato da noi con DDT. Prezzi IVA esclusa.')) + '</div>'
       + '<div class="fi f2"><div><div class="lab">Cablotec S.R.L. · firma</div></div><div><div class="lab">Fornitore · timbro e firma per accettazione</div></div></div>',
-    conta: righe.length + (acq ? (righe.length === 1 ? ' riga' : ' righe') : (righe.length === 1 ? ' commessa' : ' commesse')),
+    conta: righe.length + (acq ? (righe.length === 1 ? ' riga' : ' righe') : (righe.length === 1 ? ' riga d’ordine' : ' righe d’ordine')),
   }, finestra);
 }
 
@@ -9882,7 +9882,7 @@ function documentiRegistro() {
     per.forEach(d => out.push({ tipo: 'ddt_cliente', data: giorno(d.s.data), numero: 'DDT ' + String(d.s.ddt).trim(),
       azienda: d.o ? (nomeAziendaDi(d.o.cliente_id) || '—') : '—',
       rif: (d.s.causale ? d.s.causale + ' · ' : '') + d.ops.map(o => (o.numero_ordine || '') + '/' + (o.pos || '')).join(', '),
-      contenuto: d.ops.length + (d.ops.length === 1 ? ' commessa' : ' commesse') + ' · ' + nfIT(d.pezzi) + ' pz',
+      contenuto: d.ops.length + (d.ops.length === 1 ? ' riga d’ordine' : ' righe d’ordine') + ' · ' + nfIT(d.pezzi) + ' pz',
       apri: () => apriDdtCliente(d.sped) }));
   } else nonLetti.push('DDT al cliente');
   // 2. DDT di rientro: il documento e' del terzista, qui c'e' la traccia.
@@ -10164,7 +10164,7 @@ function docDdtCliente(chiave) {
   const numero = String(s0.ddt).trim();
   const pezzi = speds.reduce((t, s) => t + (Number(s.quantita) || 0), 0);
   const ordini = [...new Set(speds.map(s => opDi(s.operazione_id).numero_ordine).filter(Boolean))];
-  const linkOp = (o) => o.id ? el('a', { href:'#', title:'Apri la commessa', onclick: (e) => { e.preventDefault(); openOperazioneModal(o, { scheda: 'mat' }); } },
+  const linkOp = (o) => o.id ? el('a', { href:'#', title:'Apri la riga d’ordine', onclick: (e) => { e.preventDefault(); openOperazioneModal(o, { scheda: 'mat' }); } },
     (o.numero_ordine || '') + '/' + (o.pos || '')) : '—';
   const articolo = (o) => { const a = (state.articoli || []).find(x => x.id === o.articolo_id) || {};
     return el('div', {}, el('span', { class:'mono', style:'font-weight:700;' }, a.codice || '—'), a.descrizione ? ' ' + a.descrizione : ''); };
@@ -10230,7 +10230,7 @@ function docDdtCliente(chiave) {
         const r = perOp.get(s.operazione_id);
         if (!r || visti.has(s.operazione_id)) {
           ui.cella(i, 2).append(el('div', { class:'sub', style:'font-size:11px;margin-top:3px;' },
-            r ? 'Stessa commessa della riga sopra: si corregge lì' : 'Questa riga non si corregge da qui'));
+            r ? 'Stessa riga d’ordine della riga sopra: si corregge lì' : 'Questa riga non si corregge da qui'));
           return;
         }
         visti.add(s.operazione_id);
@@ -10303,13 +10303,13 @@ function docRientro(id) {
   const giorno = (t) => t ? fmtIT(String(t).slice(0, 10)) : '';
   return { titolo: 'Rientro da ' + nomeAziendaDi(r.terzista_id) + (r.ddt_numero ? ' · DDT ' + r.ddt_numero : ''), verso: 'entrata', tipo: 'DDT di rientro',
     voci: [['Terzista', nomeAziendaDi(r.terzista_id)], ['DDT del terzista', r.ddt_numero ? el('span', { class:'mono' }, r.ddt_numero) : 'senza numero'],
-      ['Data', giorno(r.data)], ['Commessa', o ? etiOpTerzista(o) : ''], ['Pezzi', nfIT(r.pezzi)],
+      ['Data', giorno(r.data)], ['Riga d’ordine', o ? etiOpTerzista(o) : ''], ['Pezzi', nfIT(r.pezzi)],
       ['Registrato il', giorno(r.creato_il)],
       ...(r.modificato_il ? [['Ultima correzione', (r.modificato_da || '—') + ' · ' + giorno(r.modificato_il)]] : [])],
-    colonne: [{ t:'Commessa', mono:1 }, { t:'Prodotto' }, { t:'Nota' }, { t:'Pezzi', dx:1 }],
+    colonne: [{ t:'Riga d’ordine', mono:1 }, { t:'Prodotto' }, { t:'Nota' }, { t:'Pezzi', dx:1 }],
     righe: [{ celle: [o ? etiOpTerzista(o) : '—', a.codice ? el('span', {}, el('span', { class:'mono', style:'font-weight:700;' }, a.codice), a.descrizione ? ' ' + a.descrizione : '') : '',
       r.nota, nfIT(r.pezzi)] }],
-    extra: o ? [{ t:'Commessa ↗', title:'Apri la commessa (Ciclo produttivo)', fn: () => openOperazioneModal(o, { scheda: 'mat' }) }] : [],
+    extra: o ? [{ t:'Riga d’ordine ↗', title:'Apri la riga d’ordine (Ciclo produttivo)', fn: () => openOperazioneModal(o, { scheda: 'mat' }) }] : [],
     titoloModifica: 'Rende modificabili data, DDT del terzista, pezzi e nota',
     sblocca: o ? (ui) => {
       const inDdt = casellaDoc({ value: r.ddt_numero || '', placeholder:'Numero sul DDT del terzista', style:'font-size:12px;padding:3px 6px;width:100%;box-sizing:border-box;' });
@@ -10340,7 +10340,7 @@ function docDdtTerzista(id) {
   return { titolo: 'DDT ' + num + ' · ' + nomeAziendaDi(x.terzista_id), verso: 'uscita', tipo: 'DDT al terzista', facSimile: true,
     voci: [['Terzista', nomeAziendaDi(x.terzista_id)], ['Numero', el('span', { class:'mono' }, num)],
       ['Data', x.inviato_il ? fmtIT(String(x.inviato_il).slice(0, 10)) : ''],
-      ['Commesse', commesseDiRichiesta(x).map(etiOpTerzista).join(', ')], ['Righe', String(righe.length)], ['Nota', x.nota || '']],
+      ['Righe d’ordine', commesseDiRichiesta(x).map(etiOpTerzista).join(', ')], ['Righe', String(righe.length)], ['Nota', x.nota || '']],
     testata: { chiave: 'ddt-testata-' + x.id, def: { causale: 'Conto lavorazione', inizio: x.inviato_il, annotazioni: x.nota || '', aziendaId: x.terzista_id },
       stampa: (t) => stampaDdtTerzista(x, num, INTESTAZIONE_CABLOTEC.join('\n'), t) },
     colonne: [{ t:'Codice', mono:1 }, { t:'Descrizione' }, { t:'Q.tà', dx:1 }, { t:'UM' }],
@@ -10936,7 +10936,7 @@ async function apriDdtEntrataDaOrdini(poi) {
     if (!p) return null;
     if (!(p > 0) || p !== Math.round(p * 1000) / 1000) return 'pezzi non validi';
     if (p > c.residuo) return 'oltre il residuo: al massimo ' + nfIT(c.residuo) + ' pz';
-    if (ddtGiaSu(c.o.id)) return 'DDT ' + inNum.value.trim() + ' già registrato su questa commessa';
+    if (ddtGiaSu(c.o.id)) return 'DDT ' + inNum.value.trim() + ' già registrato su questa riga d’ordine';
     return null;
   };
   setTimeout(() => selMitt.focus(), 50);
@@ -11033,8 +11033,8 @@ async function apriDdtEntrataDaOrdini(poi) {
       if (!cs || cs.length === 1 || cs.some(c => (rientri.get(c.o.id) || {}).pezzi > 0)) return;
       sugBox.append(el('div', { style:'font-size:12px;color:var(--or);padding:2px 0;' },
         '⚠ ' + o.codice + ' ' + nfq(q) + ' pz (' + o.ordine + '): ' + (cs.length
-          ? 'più commesse possibili (' + cs.map(c => etiOpCortaTerzista(c.o)).join(', ') + '), scrivi tu i pezzi sulla giusta'
-          : 'nessuna commessa viva di questo terzista con ' + o.ordine + ' e prodotto ' + o.codice.replace(/_K$/i, ''))));
+          ? 'più righe d’ordine possibili (' + cs.map(c => etiOpCortaTerzista(c.o)).join(', ') + '), scrivi tu i pezzi sulla giusta'
+          : 'nessuna riga d’ordine viva di questo terzista con ' + o.ordine + ' e prodotto ' + o.codice.replace(/_K$/i, ''))));
     });
   }
   function disegnaRientri() {
@@ -11044,13 +11044,13 @@ async function apriDdtEntrataDaOrdini(poi) {
     proponiRientri();
     const COLR = 'display:grid;grid-template-columns:110px 150px minmax(0,1fr) 140px 84px;gap:10px;align-items:center;';
     const etR = (t, dx) => el('span', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' + (dx ? 'text-align:right;' : '') }, t);
-    corpo.append(el('div', { style:'margin:16px 0 2px;font-weight:700;font-size:12px;' }, 'Rientri dalle commesse (semilavorati del terzista)'),
+    corpo.append(el('div', { style:'margin:16px 0 2px;font-weight:700;font-size:12px;' }, 'Rientri dalle righe d’ordine (semilavorati del terzista)'),
       el('div', { class:'sub', style:'font-size:11.5px;margin-bottom:4px;' },
-        'Pezzi della commessa tornati con questo DDT. Non muovono la giacenza: la produzione si registra a parte, fino a quanto è rientrato. '
-        + 'Una riga _K di un OF propone da sola il rientro sulla sua commessa.'));
+        'Pezzi della riga d’ordine tornati con questo DDT. Non muovono la giacenza: la produzione si registra a parte, fino a quanto è rientrato. '
+        + 'Una riga _K di un OF propone da sola il rientro sulla sua riga d’ordine.'));
     sugBox = el('div'); corpo.append(sugBox);
     corpo.append(el('div', { style: COLR + 'padding-bottom:3px;border-bottom:1px solid var(--brd);' },
-      etR('Ordine'), etR('Commessa'), etR('Articolo'), etR('Ordinati · rientrati', 1), etR('Pezzi', 1)));
+      etR('Ordine'), etR('Riga d’ordine'), etR('Articolo'), etR('Ordinati · rientrati', 1), etR('Pezzi', 1)));
     lista.forEach(c => {
       const a = (state.articoli || []).find(z => z.id === c.o.articolo_id) || {};
       const r = rientri.get(c.o.id);
@@ -11112,8 +11112,8 @@ async function apriDdtEntrataDaOrdini(poi) {
     // Le righe _K arrivate senza un rientro sulla loro commessa: si chiede (non si blocca).
     const kSenza = tutte.filter(o => (arrivi.get(o.k) || 0) > 0 && /_K$/i.test(o.codice))
       .filter(o => !(candidatiRientroK(o) || []).some(c => (rientri.get(c.o.id) || {}).pezzi > 0));
-    if (kSenza.length && cT.length && !confirm('Righe di lavorazione senza rientro sulla commessa: ' + kSenza.map(o => o.codice + ' ' + nfq(arrivi.get(o.k))).join(', ')
-      + '.\nSenza il rientro quelle commesse non potranno registrare la produzione. Carico lo stesso?')) return;
+    if (kSenza.length && cT.length && !confirm('Righe di lavorazione senza rientro sulla riga d’ordine: ' + kSenza.map(o => o.codice + ' ' + nfq(arrivi.get(o.k))).join(', ')
+      + '.\nSenza il rientro quelle righe d’ordine non potranno registrare la produzione. Carico lo stesso?')) return;
     if (rUsati.length && !confirm('DDT ' + inNum.value.trim() + ' di ' + nomeAziendaDi(selMitt.value) + ':\n'
       + (valide.length ? '· ' + valide.length + (valide.length === 1 ? ' riga da caricare' : ' righe da caricare') + '\n' : '')
       + rUsati.map(c => '· rientro ' + etiOpTerzista(c.o) + (c.ordine ? ' (' + c.ordine + ')' : '') + ': ' + nfIT(rientri.get(c.o.id).pezzi) + ' pz').join('\n')
@@ -11182,7 +11182,7 @@ function riquadroDaPreparare(ridisegna) {
     el('span', { style:'font-weight:700;color:var(--or);' },
       '↗ Da preparare per terzisti e reparto: ' + (aperte.length ? aperte.length + (aperte.length === 1 ? ' richiesta' : ' richieste') : 'niente')),
     puoCreare ? el('button', { type:'button', class:'btnsm', style:'margin-left:auto;',
-      title:'Una lista per un terzista (con tutte le sue commesse aperte) o per il reparto',
+      title:'Una lista per un terzista (con tutte le sue righe d’ordine aperte) o per il reparto',
       onclick: () => apriRichiestaTerzista(null, ridisegna, { tutte: true }) }, '+ Nuova richiesta') : ''));
   aperte.forEach(x => box.append(rigaRichiestaTerzista(x, ridisegna, true)));
   return box;
@@ -11506,7 +11506,7 @@ function apriResoCliente(poi, causaleIniziale, pre) {
   v.corpo.append(
     el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
       'Il materiale esce dal magazzino del gestionale verso il destinatario: per ogni riga un’uscita legata al DDT, con la sua causale. '
-      + 'Da dove: la sede, o un posto del gestionale (reparto, terzista) per la sua commessa.'),
+      + 'Da dove: la sede, o un posto del gestionale (reparto, terzista) per la sua riga d’ordine.'),
     el('div', { class:'frow' }, campo('Causale', selCau, 1), campo('Destinatario', selCli, 2), campo('Numero DDT *', inNum, 1), campo('Data', inData, 1)),
     campo('Nota (facoltativa)', inNota),
     boxOrdini,
@@ -11587,7 +11587,7 @@ function apriResoCliente(poi, causaleIniziale, pre) {
         throw new Error(error.message);
       }
       v.chiudi();
-      toast('DDT ' + inNum.value.trim() + ' registrato (' + selCau.value + '): ' + ids.length + (ids.length === 1 ? ' commessa' : ' commesse') + ', ' + nfIT(pezzi) + ' pz'
+      toast('DDT ' + inNum.value.trim() + ' registrato (' + selCau.value + '): ' + ids.length + (ids.length === 1 ? ' riga d’ordine' : ' righe d’ordine') + ', ' + nfIT(pezzi) + ' pz'
         + (esito && esito.lotti ? ' · ' + esito.lotti + (esito.lotti === 1 ? ' lotto' : ' lotti') + ' degli OD' : ''), 'ok', 8000);
       await Promise.all([rileggiCommesseSpedite(ids), caricaMovimenti()]);
       const partiti = new Map();
@@ -11658,7 +11658,7 @@ function renderDocumenti(root) {
     ...Object.entries(DOC_TIPI).map(([k, v]) => el('option', { value: k }, v.txt)));
   selTipo.value = docTipo;
   const cerca = el('input', { type:'text', class:'search', id:'doc-cerca', value: docCerca, style:'min-width:300px;',
-    placeholder:'Cerca numero, azienda, commessa, codice…',
+    placeholder:'Cerca numero, azienda, riga d’ordine, codice…',
     oninput: (e) => { docCerca = e.target.value; ridisegnaDopoRicerca('documenti'); } });
   root.append(el('div', { style:'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;' }, selVerso, selTipo, cerca));
   if (nonLetti.length) root.append(el('div', { class:'sub', style:'margin:-4px 0 10px;font-size:12px;color:var(--or);' },
@@ -11676,7 +11676,7 @@ function renderDocumenti(root) {
     return;
   }
   const tbl = el('table', { class:'rt' });
-  tbl.append(el('thead', {}, el('tr', {}, ...['Data', '', 'Tipo', 'Numero', 'Azienda', 'Commesse / riferimenti', 'Contenuto', ''].map(t => el('th', {}, t)))));
+  tbl.append(el('thead', {}, el('tr', {}, ...['Data', '', 'Tipo', 'Numero', 'Azienda', 'Righe d’ordine / riferimenti', 'Contenuto', ''].map(t => el('th', {}, t)))));
   const tb = el('tbody');
   lista.forEach(d => {
     const ent = DOC_TIPI[d.tipo].verso === 'entrata';
@@ -11717,7 +11717,7 @@ function apriFattureFacSimile() {
     el('div', { style:'display:flex;gap:10px;align-items:center;margin-bottom:10px;' },
       el('label', { class:'sub', style:'font-size:12px;' }, 'Mese dei DDT'), inMese),
     el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:12px;' },
-      'Una fattura differita per cliente con tutti i DDT in uscita del mese: spedizioni delle commesse (prezzo dalla commessa) e vendite da magazzino (senza prezzo). '
+      'Una fattura differita per cliente con tutti i DDT in uscita del mese: spedizioni delle righe d’ordine (prezzo dalla riga d’ordine) e vendite da magazzino (senza prezzo). '
       + 'Fuori i resi al cliente e le uscite in conto visione o riparazione. Sono FAC SIMILE senza numero, per il confronto con le fatture di Alnus: non si emettono da qui.'),
     zona);
   v.piede.append(el('button', { class:'btng', onclick: v.chiudi }, 'Chiudi'));
@@ -11836,7 +11836,7 @@ function apriConfermaInvioTerzista(x, poi) {
   // Senza ordine fornitore non si spedisce e non nasce il DDT (19 nov, Nico).
   const senzaOf = comm.filter(c => c && c.id && mancaOfTerzista(c.id, x.terzista_id));
   if (senzaOf.length) return toast('Non si spedisce: manca l’ordine fornitore a ' + nomeAziendaDi(x.terzista_id) + ' per '
-    + senzaOf.map(etiOpTerzista).join(', ') + '. Crealo dal Ciclo produttivo della commessa («＋ Crea OF»).', 'err', 10000);
+    + senzaOf.map(etiOpTerzista).join(', ') + '. Crealo dal Ciclo produttivo della riga d’ordine («＋ Crea OF»).', 'err', 10000);
   const multi = comm.length > 1;
   const opDi = (r) => comm.find(c => c.id === opDiRigaTerzista(x, r)) || {};
   const rep = eReparto(x.terzista_id);
@@ -11850,7 +11850,7 @@ function apriConfermaInvioTerzista(x, poi) {
     style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' + (dx ? 'text-align:right;' : '') }, t);
   const tab = el('div', { style:'max-height:50vh;overflow-y:auto;padding-right:8px;' },
     el('div', { style: COL + 'padding-bottom:4px;border-bottom:1px solid var(--brd);position:sticky;top:0;background:var(--sur);' },
-      et('Codice'), multi ? et('Commessa') : '', et('Descrizione'), et('Tipo'), et('Richiesti', 1), et('In sede', 1), et(rep ? 'Portati' : 'Partiti', 1)));
+      et('Codice'), multi ? et('Riga d’ordine') : '', et('Descrizione'), et('Tipo'), et('Richiesti', 1), et('In sede', 1), et(rep ? 'Portati' : 'Partiti', 1)));
   const riepilogo = el('span', { class:'sub', style:'font-size:12px;margin-right:auto;' });
   const testoOk = rep ? 'Conferma' : 'Conferma spedizione';
   const ok = el('button', { class:'btnp' }, testoOk);
@@ -11867,7 +11867,7 @@ function apriConfermaInvioTerzista(x, poi) {
       const male = !(q >= 0) || troppo;
       c.inp.style.borderColor = male ? 'var(--red)' : '';
       c.inp.title = male ? (q >= 0 ? 'In sede ce ne sono ' + nfIT(sede.get(c.cod) || 0)
-        + (multi ? ' in tutto, per tutte le commesse' : '') : 'Quantità non valida') : '';
+        + (multi ? ' in tutto, per tutte le righe d’ordine' : '') : 'Quantità non valida') : '';
       if (male) err++; else if (q > 0) n++;
     });
     riepilogo.textContent = err ? err + (err === 1 ? ' riga da correggere' : ' righe da correggere')
@@ -11904,7 +11904,7 @@ function apriConfermaInvioTerzista(x, poi) {
     el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
       (rep ? 'Scrivi quanto hai portato DAVVERO in reparto (0 = non portato). I C/L passano dalla sede al reparto e restano della '
         : 'Scrivi quanto è partito DAVVERO (0 = non partito). I C/L passano dalla sede al terzista e restano della ')
-      + (multi ? 'loro commessa' : 'commessa') + '; gli altri restano registrati fuori giacenza. '
+      + (multi ? 'loro riga d’ordine' : 'riga d’ordine') + '; gli altri restano registrati fuori giacenza. '
       + 'Dopo la conferma la richiesta non si modifica più.'),
     tab,
     el('div', { class:'field', style:'margin-top:10px;' }, el('label', {}, 'Nota'), inNota));
@@ -12001,7 +12001,7 @@ function rigaRichiestaTerzista(x, poi, conCommessa, opQui) {
   }
   const senzaOfR = x.stato === 'da_preparare' && comm.some(c => c && c.id && mancaOfTerzista(c.id, x.terzista_id));
   if (senzaOfR) azioni.append(el('span', { style:'color:var(--red);font-weight:700;font-size:11px;align-self:center;',
-    title:'Senza ordine fornitore non si spedisce: crealo dal Ciclo produttivo della commessa' }, '⚠ manca OF'));
+    title:'Senza ordine fornitore non si spedisce: crealo dal Ciclo produttivo della riga d’ordine' }, '⚠ manca OF'));
   if (x.stato === 'da_preparare' && eAdminOra()) {
     azioni.append(
       senzaOfR ? '' : el('button', { type:'button', class:'btnsm', onclick: () => apriConfermaInvioTerzista(x, poi) }, rep ? '✓ In reparto' : '✓ Spedita'),
@@ -12096,7 +12096,7 @@ function righeLavoroInCasa(o) {
   const ids = new Set(fasi.map(f => f.id));
   const addLibere = add.filter(r => !r.fase_id || !ids.has(r.fase_id));
   const timLiberi = tim.filter(x => !x.fase_id || !ids.has(x.fase_id));
-  if (addLibere.length || timLiberi.length) out.push(riga(fasi.length ? 'senza lavorazione' : 'lavoro sulla commessa', addLibere, timLiberi));
+  if (addLibere.length || timLiberi.length) out.push(riga(fasi.length ? 'senza lavorazione' : 'lavoro sulla riga d’ordine', addLibere, timLiberi));
   return out;
 }
 // I passi del lavoro in casa: «Lavorazioni» (finite su tutte) e «Ore» (timbrate su previste).
@@ -12213,12 +12213,12 @@ function passiFase(o, f, poi) {
     passi.push({ nome:'Lista preparata', stato: ancoraDaChiedere ? 'ora' : 'fatto',
       dett:'chiesta il ' + giorno(vive[vive.length - 1].creato_il) + dettResto, azione: resto });
   } else if (senzaOf) {
-    passi.push({ nome:'Lista da preparare', stato:'poi', dett: viva ? 'prima l’ordine fornitore' : 'commessa chiusa' });
+    passi.push({ nome:'Lista da preparare', stato:'poi', dett: viva ? 'prima l’ordine fornitore' : 'riga d’ordine chiusa' });
   } else if (rep && repartoDaPreparare(o)) {
     passi.push({ nome:'Lista da preparare', stato:'avviso', dett:'la lavorazione è già partita',
-      azione: btn('↗ Prepara', prepara, 'Il materiale per il gestionale è ancora sullo scaffale, libero per le altre commesse') });
+      azione: btn('↗ Prepara', prepara, 'Il materiale per il gestionale è ancora sullo scaffale, libero per le altre righe d’ordine') });
   } else {
-    passi.push({ nome:'Lista da preparare', stato: viva ? 'ora' : 'poi', dett: viva ? '' : 'commessa chiusa',
+    passi.push({ nome:'Lista da preparare', stato: viva ? 'ora' : 'poi', dett: viva ? '' : 'riga d’ordine chiusa',
       azione: viva ? btn('↗ Prepara', prepara) : '' });
   }
 
@@ -12258,22 +12258,22 @@ function passiFase(o, f, poi) {
   const rientro = () => apriRientroInSede(o, f.id, poi);
   if (f.fuori.length && !viva) {
     passi.push({ nome: rep ? 'Avanzi' : 'Rientro', stato:'avviso',
-      dett: 'commessa chiusa: ' + f.fuori.length + (f.fuori.length === 1 ? ' materiale ' : ' materiali ') + dovePosto(f.id),
-      azione: btn('↩ Rientro in sede', rientro, 'Fa tornare in sede gli avanzi di questa commessa') });
+      dett: 'riga d’ordine chiusa: ' + f.fuori.length + (f.fuori.length === 1 ? ' materiale ' : ' materiali ') + dovePosto(f.id),
+      azione: btn('↩ Rientro in sede', rientro, 'Fa tornare in sede gli avanzi di questa riga d’ordine') });
   } else if (rep) {
     passi.push({ nome:'Avanzi', stato: !viva ? 'fatto' : 'poi',
       dett: !viva ? 'niente da far rientrare' : (f.fuori.length ? f.fuori.length + ' materiali in reparto' : ''),
-      azione: (viva && f.fuori.length) ? btn('↩ Rientro in sede', rientro, 'Fa tornare in sede gli avanzi di questa commessa') : '' });
+      azione: (viva && f.fuori.length) ? btn('↩ Rientro in sede', rientro, 'Fa tornare in sede gli avanzi di questa riga d’ordine') : '' });
   } else if (!Array.isArray(state.rientriTerzista)) {
     passi.push({ nome:'Rientro (DDT)', stato:'poi', dett:'non ancora registrabile',
-      azione: (f.fuori.length && admin) ? btn('↩ Avanzi in sede', rientro, 'Fa tornare in sede il materiale di questa commessa ancora presso il terzista') : '' });
+      azione: (f.fuori.length && admin) ? btn('↩ Avanzi in sede', rientro, 'Fa tornare in sede il materiale di questa riga d’ordine ancora presso il terzista') : '' });
   } else {
     // RIENTRO DAL TERZISTA (17 nov): il semilavorato torna col suo DDT.
     const registra = () => apriRientroTerzista(o, f.id, poi);
     const ultimo = rientriQui[rientriQui.length - 1];
     const completo = totPz > 0 && rientrati >= totPz;
     const avanzi = (f.fuori.length && admin)
-      ? btn('↩ Avanzi in sede', rientro, 'Fa tornare in sede il materiale di questa commessa ancora presso il terzista') : '';
+      ? btn('↩ Avanzi in sede', rientro, 'Fa tornare in sede il materiale di questa riga d’ordine ancora presso il terzista') : '';
     const azione = el('span', { style:'display:flex;gap:4px;flex-wrap:wrap;' },
       (!completo && primaInv) ? btn('↩ Registra rientro', registra, 'Il semilavorato è tornato: data, DDT del terzista, pezzi') : '',
       completo ? avanzi : '');
@@ -12447,7 +12447,7 @@ function bloccoLottoFuoriReparto(o, qta) {
   if (!fuori.length) return null;
   const righe = fuori.slice(0, 12).map(x => '• ' + x.codice + (x.descrizione && String(x.descrizione).trim().toUpperCase() !== x.codice.toUpperCase() ? ' ' + String(x.descrizione).slice(0, 34) : '')
     + ': serve ' + nfIT(x.serve) + ', in WIP ' + nfIT(Math.max(0, x.neiPosti)));
-  return 'Lotto non registrato: si scarica solo il materiale preparato in WIP per questa commessa, e '
+  return 'Lotto non registrato: si scarica solo il materiale preparato in WIP per questa riga d’ordine, e '
     + plAlnus(fuori.length, 'codice non basta', 'codici non bastano') + ':\n\n'
     + righe.join('\n') + (fuori.length > 12 ? '\n… e altri ' + (fuori.length - 12) : '')
     + '\n\nPrima prepara la lista reparto e conferma il passaggio in WIP; se un codice non serve più, toglilo dalla lista («✎ Modifica lista»).';
@@ -12737,7 +12737,7 @@ function sezioneCicloProduttivo(o, art, poi, opts) {
         if (of && of.origine === 'alnus') {
           const tot = (of.righe || []).reduce((s, r) => s + (Number(r.totale) || 0), 0);
           docs.append(rigaDoc('📑', 'Ordine ' + numeroOrdineFornitore(of) + (of.data ? ' del ' + fmtIT(String(of.data).slice(0, 10)) : ''),
-            of.nonImportato ? 'Alnus · abbinato col «n. OF» della commessa, non ancora fra gli OF importati'
+            of.nonImportato ? 'Alnus · abbinato col «n. OF» della riga d’ordine, non ancora fra gli OF importati'
               : 'Alnus · ' + (tot ? cartaEuro(tot) + ' · ' : '') + (of.consegna ? 'consegna ' + fmtIT(String(of.consegna).slice(0, 10)) + ' · ' : '')
                 + testoStatoOf(of),
             of.id ? bt('🖨 OF', () => stampaOrdineFornitore(of), 'Stampa l’ordine come caricato da Alnus') : null));
@@ -12750,11 +12750,11 @@ function sezioneCicloProduttivo(o, art, poi, opts) {
               + (altre.length ? 'insieme a ' + altre.join(', ') + ' · ' : '') + 'fac simile',
             bt('🖨 OF', () => stampaOrdineFornitore(of), 'Ristampa l’ordine fac simile'),
             eAdminOra() ? bt('✎', () => modificaOrdineFornitore(of, poi), 'Modifica l’ordine: stesso numero, nuova revisione') : null,
-            eAdminOra() ? bt('✕', () => annullaOrdineFornitore(of, poi), 'Annulla l’ordine: le sue commesse tornano libere') : null));
+            eAdminOra() ? bt('✕', () => annullaOrdineFornitore(of, poi), 'Annulla l’ordine: le sue righe d’ordine tornano libere') : null));
         } else {
           docs.append(rigaDoc('📑', 'Ordine al terzista', 'non ancora emesso · senza OF non partono lista né DDT',
             eAdminOra() ? bt('＋ Crea OF', () => apriOrdineTerzista(o, f.id, poi), 'Ricrea qui l’ordine di Alnus a ' + nomeAziendaDi(f.id)
-              + ', col suo numero e le sue altre commesse aperte') : null));
+              + ', col suo numero e le sue altre righe d’ordine aperte') : null));
         }
       }
       docVive.forEach(x => {
@@ -12817,7 +12817,7 @@ function sezioneCicloProduttivo(o, art, poi, opts) {
     const btnModMat = typeof opts.pannelloMateriali === 'function' ? el('button', { type:'button', class:'btnsm',
       style:'margin-top:8px;margin-left:6px;font-size:11px;',
       title: 'Rende modificabili qui i materiali ' + (rep ? 'che restano in casa' : 'da mandare a ' + nomeAziendaDi(f.id))
-        + ': aggiungi, togli, cambia quantità o sostituisci, solo su questa commessa', onclick: () => { if (sbloccaMat) sbloccaMat(); } }, '🔓 Sblocca materiali') : null;
+        + ': aggiungi, togli, cambia quantità o sostituisci, solo su questa riga d’ordine', onclick: () => { if (sbloccaMat) sbloccaMat(); } }, '🔓 Sblocca materiali') : null;
     const verbo = (n) => (n === 1 ? (rep ? 'portato in reparto' : 'già consegnato') : (rep ? 'portati in reparto' : 'già consegnati'));
     if (nMat || nRich) {
       const dett = el('div', { style:'display:none;margin-top:8px;' });
@@ -13023,7 +13023,7 @@ function materialeStatoRiga(codice, tipo, ctx) {
   if (String(tipo || '').trim().toUpperCase() === 'MAC') {
     return { stato:'consumo', testo:'consumo', colore:'var(--mut)', manca:0,
       titolo:'Materiale di consumo (MAC): resta in lista perché serve a chi lavora, '
-        + 'ma non entra nel fabbisogno e non si ordina per commessa.' };
+        + 'ma non entra nel fabbisogno e non si ordina per riga d’ordine.' };
   }
   // Un segnaposto non e' un pezzo: dire "disponibile" vorrebbe dire che in
   // magazzino ce n'e', e COMP GENERICO in magazzino non esiste. Si dichiara
@@ -13040,7 +13040,7 @@ function materialeStatoRiga(codice, tipo, ctx) {
   if ((ctx.ddt || ctx.ddtNonLetto) && String(tipo || '').trim().toUpperCase() === 'C/L') {
     if (ctx.ddtNonLetto) {
       return { stato:'attesa_cliente', testo:'DDT non letti', colore:'var(--mut)', manca:0,
-        titolo:'Questa commessa conta il materiale del cliente dai DDT, ma i movimenti '
+        titolo:'Questa riga d’ordine conta il materiale del cliente dai DDT, ma i movimenti '
           + 'di magazzino non si sono potuti leggere. Non si sa: ricarica la pagina.' };
     }
     const d = ctx.ddt.get(cod) || { serve: 0, arrivato: 0, manca: 0, documenti: [] };
@@ -13052,7 +13052,7 @@ function materialeStatoRiga(codice, tipo, ctx) {
     const presso = (d.presso || []).filter(p => p.qta > 0);
     const pressoTxt = presso.map(p => nf(p.qta) + ' ' + dovePosto(p.presso_id)).join(', ');
     const titolo = (docs.length ? 'Arrivato con: ' + docs.join(', ') : 'Nessun DDT registrato per questo codice.')
-      + (pressoTxt ? '\nFuori sede per questa commessa: ' + pressoTxt
+      + (pressoTxt ? '\nFuori sede per questa riga d’ordine: ' + pressoTxt
         + ". E' nostro e conta come arrivato, ma non è sullo scaffale." : '');
     const dove = pressoTxt ? ' · ' + pressoTxt : '';
     if (d.manca <= 0) {
@@ -13078,7 +13078,7 @@ function materialeStatoRiga(codice, tipo, ctx) {
   if (!m) {
     return { stato:'disponibile', testo:'disponibile', colore:'var(--mut)', manca:0,
       titolo:"Non compare fra i sotto scorta dell'ultima estrazione di Alnus: "
-        + "ce n'è in magazzino, e non dipende da nessun'altra commessa." };
+        + "ce n'è in magazzino, e non dipende da nessun'altra riga d’ordine." };
   }
   const q = ctx.mio && ctx.mio.get(cod);
   // Per QUESTA commessa: la merce gia' ordinata si ripartisce come la giacenza.
@@ -13088,11 +13088,11 @@ function materialeStatoRiga(codice, tipo, ctx) {
       .some(z => String(z.codice || '').trim() === cod)).length;
     return { stato:'coperto', testo:'coperto', colore:'var(--grn)', manca:0,
       titolo:'Questo codice È sotto scorta (in casa ' + nf(m.giacenza)
-        + "), ma la parte che serve a questa commessa c'è perché scade prima.\n"
+        + "), ma la parte che serve a questa riga d’ordine c'è perché scade prima.\n"
         + (quante > 1
-            ? 'Se lo contendono ' + quante + ' commesse: se ne entra una più urgente, '
+            ? 'Se lo contendono ' + quante + ' righe d’ordine: se ne entra una più urgente, '
               + 'questo può tornare a mancare.'
-            : "Nessun'altra commessa lo chiede.") };
+            : "Nessun'altra riga d’ordine lo chiede.") };
   }
 
   // ⚠ ESSERE UNA LAVORAZIONE NON VUOL DIRE CHE NESSUNO L'HA ORDINATA (7 set,
@@ -13846,7 +13846,7 @@ function apriMenuMateriale(ancora, info) {
       else dests.push({ k, dest, nome, perche: [perche] });
     };
     if (r.lavorazione && op) {
-      getOperazioneFornitori(op.id).forEach(id => aggiungi({ aziendaId: id }, nomeAziendaDi(id), 'terzista della commessa'));
+      getOperazioneFornitori(op.id).forEach(id => aggiungi({ aziendaId: id }, nomeAziendaDi(id), 'terzista della riga d’ordine'));
     }
     if (r.fornitore) aggiungi({ nome: r.fornitore }, r.fornitore, 'fornitore ' + (r.of ? 'dell’ordine ' + r.of : 'dell’OF'));
     dests.forEach(d => contatti(d.dest, d.nome, d.perche.join(' · ')));
@@ -13959,7 +13959,7 @@ const MAT_CAT_ETI = {
   da_ordinare:    { txt:'da ordinare',    cls:'byel', tip:'Nessuno l\'ha ancora ordinato: tocca a noi comprarlo' },
   attesa_cliente: { txt:'attesa cliente', cls:'bor',  tip:'Conto lavoro: non si ordina, lo manda il cliente' },
   in_arrivo:      { txt:'in arrivo',      cls:'bblu', tip:'Già ordinato: manca ma è in arrivo' },
-  consumo:        { txt:'consumo',        cls:'bgry', tip:'Materiale di consumo: non ferma la commessa' },
+  consumo:        { txt:'consumo',        cls:'bgry', tip:'Materiale di consumo: non ferma la riga d’ordine' },
   coperto:        { txt:'coperto',        cls:'bok',  tip:'Non è sotto scorta: la giacenza copre l\'impegno' },
 };
 
@@ -14069,7 +14069,7 @@ function matColonne(nf, oggi, opDelGest, usiDi, apriChiudi) {
         if (!usiDi(m.codice).length) return el('span', { class:'mono', style:'font-size:11px;' }, m.codice);
         const aperto = matAperti.has(String(m.codice).trim());
         return el('a', { href:'#', class:'mono', style:'font-size:11px;color:var(--txt);white-space:nowrap;',
-          title:'Mostra le commesse che usano questo codice',
+          title:'Mostra le righe d’ordine che usano questo codice',
           onclick:(e)=>{ e.preventDefault(); e.stopPropagation(); apriChiudi(m.codice); } },
           (aperto ? '▾ ' : '▸ ') + m.codice);
       } },
@@ -14085,7 +14085,7 @@ function matColonne(nf, oggi, opDelGest, usiDi, apriChiudi) {
         if (g.libero == null) return el('span', { class:'mono', style:'color:var(--mut);' }, '—');
         const u = m.um ? ' ' + m.um : '';
         return el('span', { class:'mono', style: g.libero < 0 ? 'color:var(--red);font-weight:700;' : g.libero === 0 ? 'color:var(--red);' : '',
-          title: 'Libero per tutte le commesse: ' + nf(g.libero) + u
+          title: 'Libero per tutte le righe d’ordine: ' + nf(g.libero) + u
             + (g.attesa > 0 ? '\nConsumato dai nostri lotti, in attesa dell\'UP1 di Alnus: ' + nf(g.attesa) + u + ' (non conta né qui né nel WIP)' : '')
             + (g.reali || m.fonte === 'gestionale' ? '\nDai movimenti del gestionale.' : '\nDalla giacenza del Fabbisogno di Alnus, meno il WIP.') },
           nf(g.libero)); } },
@@ -14094,7 +14094,7 @@ function matColonne(nf, oggi, opDelGest, usiDi, apriChiudi) {
         if (!(g.wip > 0)) return el('span', { class:'mono', style:'color:var(--mut);' }, '—');
         const u = m.um ? ' ' + m.um : '';
         return el('span', { class:'mono', style:'color:var(--or);',
-          title: 'In WIP (reparto e terzisti, gia\' di una commessa): ' + nf(g.wip) + u + '\n'
+          title: 'In WIP (reparto e terzisti, gia\' di una riga d’ordine): ' + nf(g.wip) + u + '\n'
             + g.d.posti.map(p => p.nome + (p.commessa ? ' per ' + p.commessa : '') + ': ' + nf(p.qta) + u).join('\n') },
           nf(g.wip)); } },
     { k:'totale', t:'Totale', tr:true, num:true, giuInizio:true, ord: m => { const g = treDi(m); return g.totale == null ? null : g.totale; },
@@ -14111,7 +14111,7 @@ function matColonne(nf, oggi, opDelGest, usiDi, apriChiudi) {
         // Quando il numero non e' quello di Alnus si dice perche', passandoci sopra.
         const tip = q > d.mancaAlnus
           ? 'Alnus: ' + nf(d.mancaAlnus) + ' (impegna ' + nf(m.impegno) + ')\n'
-            + 'Commesse aperte nel gestionale: ' + nf(Number(m.impegno) + d.extra)
+            + 'Righe d’ordine aperte nel gestionale: ' + nf(Number(m.impegno) + d.extra)
             + ' — ' + nf(d.extra) + ' che Alnus non vede (ordini senza OP o non ancora lanciati)'
           : '';
         return el('span', { class:'mono', title: tip,
@@ -14160,7 +14160,7 @@ function matColonne(nf, oggi, opDelGest, usiDi, apriChiudi) {
     // (`OdL Prossimo Impegno`): la PRIMA che lo consumera', non tutte — e le
     // sorelle sembravano non usarlo. Il file resta il ripiego solo dove nessuna
     // lista lo contiene (conto lavoro, commessa chiusa qui).
-    { k:'commesse', t:'Commesse', num:true, giuInizio:true,
+    { k:'commesse', t:'Righe d’ordine', num:true, giuInizio:true,
       ord: m => usiDi(m.codice).length || null,
       cella: (m) => {
         const usi = usiDi(m.codice);
@@ -14168,7 +14168,7 @@ function matColonne(nf, oggi, opDelGest, usiDi, apriChiudi) {
           return el('a', { href:'#', class:'mono', style:'font-size:11px;color:var(--blu);white-space:nowrap;',
             title: usi.map(u => (u.commessa.numero_ordine || '—') + '/' + (u.commessa.pos || '—')).join('\n'),
             onclick:(e)=>{ e.preventDefault(); apriChiudi(m.codice); } },
-            (matAperti.has(String(m.codice).trim()) ? '▾ ' : '▸ ') + usi.length + ' commesse');
+            (matAperti.has(String(m.codice).trim()) ? '▾ ' : '▸ ') + usi.length + ' righe d’ordine');
         }
         if (usi.length === 1) {
           const o = usi[0].commessa;
@@ -14179,9 +14179,9 @@ function matColonne(nf, oggi, opDelGest, usiDi, apriChiudi) {
         }
         const o = opDelGest.get(m.numero_op);
         if (!o) return el('span', { class:'mono', style:'font-size:11px;color:var(--mut);',
-          title:'Questo OP non ha una commessa nel gestionale' }, (m.numero_op || '—') + ' ✗');
+          title:'Questo OP non ha una riga d’ordine nel gestionale' }, (m.numero_op || '—') + ' ✗');
         return el('a', { href:'#', class:'mono', style:'font-size:11px;color:var(--mut);',
-          title:'Indicata da Alnus come prossimo impegno. Nessuna commessa aperta '
+          title:'Indicata da Alnus come prossimo impegno. Nessuna riga d’ordine aperta '
             + 'del gestionale ha questo codice nella sua lista materiali.',
           onclick:(e)=>{ e.preventDefault(); openOperazioneModal(o, { scheda:'mat' }); } },
           (o.numero_ordine || '—') + '/' + (o.pos || '—'));
@@ -14217,7 +14217,7 @@ function matDettaglioUsi(m, usi, manPerCodice, nf) {
   const um = m.um ? ' ' + m.um : '';
   const box = el('div', { style:'padding:8px 10px 10px 22px;background:var(--sur2);' });
   box.append(el('div', { class:'sub', style:'font-size:11px;margin-bottom:6px;' },
-    'Richiesti ' + nf(nostra) + um + ' da ' + usi.length + (usi.length === 1 ? ' commessa aperta' : ' commesse aperte')
+    'Richiesti ' + nf(nostra) + um + ' da ' + usi.length + (usi.length === 1 ? ' riga d’ordine aperta' : ' righe d’ordine aperte')
     + (gest
       ? ' · sullo scaffale ' + nf(m.giacenza) + ' (somma dei movimenti del gestionale)'
         + ' · ripartiti per priorità e scadenza: chi viene prima è servito prima.'
@@ -14230,8 +14230,8 @@ function matDettaglioUsi(m, usi, manPerCodice, nf) {
     const cli = (state.aziende || []).find(a => a.id === o.cliente_id);
     const art = (state.articoli || []).find(a => a.id === o.articolo_id);
     const stato = (!gest && !mm) ? { t:'disponibile', c:'var(--mut)', tip:'Il codice non è sotto scorta.' }
-      : e.scoperto > 0 ? { t:'manca ' + nf(e.scoperto), c:'var(--red)', tip:'La giacenza non arriva fino a questa commessa.' }
-      : { t:'coperto', c:'var(--grn)', tip:'C\'è, perché scade prima delle altre: una commessa più urgente se lo può prendere.' };
+      : e.scoperto > 0 ? { t:'manca ' + nf(e.scoperto), c:'var(--red)', tip:'La giacenza non arriva fino a questa riga d’ordine.' }
+      : { t:'coperto', c:'var(--grn)', tip:'C\'è, perché scade prima delle altre: una riga d’ordine più urgente se lo può prendere.' };
     tb.append(el('tr', {},
       el('td', {}, el('a', { href:'#', class:'mono', style:'font-size:11px;color:var(--blu);',
         onclick:(ev)=>{ ev.preventDefault(); openOperazioneModal(o, { scheda:'mat' }); } },
@@ -14247,7 +14247,7 @@ function matDettaglioUsi(m, usi, manPerCodice, nf) {
     ));
   });
   box.append(el('table', { class:'rt', style:'width:auto;' },
-    el('thead', {}, el('tr', {}, ...['Commessa', 'OP', 'Cliente', 'Prodotto', 'Scadenza', 'Qtà', 'Esito', '']
+    el('thead', {}, el('tr', {}, ...['Riga d’ordine', 'OP', 'Cliente', 'Prodotto', 'Scadenza', 'Qtà', 'Esito', '']
       .map((t, i) => el('th', { class: i === 5 ? 'tr' : '' }, t)))), tb));
   return box;
 }
@@ -14278,7 +14278,7 @@ function renderFabbisogno(root) {
   // da ordinare di questa lista. Ancora col lucchetto (`tastoOf`) fino al cambio.
   root.append(el('div', { class:'toolbar' }, el('h2', {}, 'Fabbisogno'),
     (eAdminOra() && state.ordiniFornitore != null) ? tastoOf(el('button', { class:'btng', style:'margin-left:auto;',
-      title:'Una bozza per ogni fornitore abituale coi codici da ordinare di tutte le commesse, da rivedere ed emettere insieme',
+      title:'Una bozza per ogni fornitore abituale coi codici da ordinare di tutte le righe d’ordine, da rivedere ed emettere insieme',
       onclick: () => apriOfMassivi(() => { if (state.currentTab === 'fabbisogno' && root.isConnected) renderFabbisogno(root); }) },
       '⚡ Genera OF da ordinare')) : ''));
   if (fonteFabbProblema) {
@@ -14292,10 +14292,10 @@ function renderFabbisogno(root) {
   // con quel numero ci si fa qualcosa invece di leggerlo e basta.
   root.append(el('div', { class:'sub', style:'margin:-6px 0 16px;max-width:900px;line-height:1.7;' },
     righeOra.length
-      ? righeOra.length.toLocaleString('it-IT') + ' codici chiesti dalle commesse aperte o in arrivo con un OF'
+      ? righeOra.length.toLocaleString('it-IT') + ' codici chiesti dalle righe d’ordine aperte o in arrivo con un OF'
         + ' · ' + sottoScorta.length + ' sotto scorta.'
-        + ' Calcolato dal gestionale: liste delle commesse (a residuo), giacenza dai movimenti, OF aperti.'
-      : 'Nessun codice: nessuna commessa aperta con la lista materiali.'));
+        + ' Calcolato dal gestionale: liste delle righe d’ordine (a residuo), giacenza dai movimenti, OF aperti.'
+      : 'Nessun codice: nessuna riga d’ordine aperta con la lista materiali.'));
 
   const avvisoListe = riquadroListeMaterialiMancanti();
   if (avvisoListe) root.append(avvisoListe);
@@ -14402,8 +14402,8 @@ function renderFabbisogno(root) {
     b.append(el('div', { style:'font-weight:700;color:var(--yel);margin-bottom:4px;' },
       '⛔ ' + gruppi.length + (gruppi.length === 1 ? ' codice da ordinare' : ' codici da ordinare')),
       el('div', { class:'sub', style:'margin-bottom:6px;font-size:11px;' },
-        'Nessuno li ha ancora comprati: non hanno una data e fermano la commessa. '
-        + 'Raggruppati per codice — un pezzo chiesto da più commesse si ordina una volta sola.'));
+        'Nessuno li ha ancora comprati: non hanno una data e fermano la riga d’ordine. '
+        + 'Raggruppati per codice — un pezzo chiesto da più righe d’ordine si ordina una volta sola.'));
     const lista = el('div');
     let aperto = false;
     const disegna = () => {
@@ -14422,7 +14422,7 @@ function renderFabbisogno(root) {
           el('span', { style:'width:190px;flex-shrink:0;color:var(--mut);overflow:hidden;'
             + 'text-overflow:ellipsis;white-space:nowrap;', title: g.op.join('\n') },
             g.op.length === 1 ? g.op[0]
-              : g.op.length + ' commesse: ' + g.op.slice(0, 2).join(', ')
+              : g.op.length + ' righe d’ordine: ' + g.op.slice(0, 2).join(', ')
                 + (g.op.length > 2 ? '…' : '')),
         )));
     };
@@ -14502,11 +14502,11 @@ function renderFabbisogno(root) {
     if (o && codiciDi.has(String(o.id))) return;
     const n = righeOra.filter(m => m.numero_op === op).length;
     vociOp.push(el('option', { value:'a:' + op },
-      op + (o ? ' — ' + (o.numero_ordine || '') + '/' + (o.pos || '') : ' — (nessuna commessa)')
+      op + (o ? ' — ' + (o.numero_ordine || '') + '/' + (o.pos || '') : ' — (nessuna riga d’ordine)')
       + ' · ' + n + ' (da Alnus)'));
   });
   const selOp = el('select', { style:'max-width:300px;' },
-    el('option', { value:'' }, 'Tutte le commesse'), ...vociOp);
+    el('option', { value:'' }, 'Tutte le righe d’ordine'), ...vociOp);
   selOp.value = matFiltroOp;
   if (selOp.value !== matFiltroOp) matFiltroOp = '';
   const inCerca = el('input', { class:'search', type:'search',
@@ -15274,7 +15274,7 @@ function apriRettificaMagazzino(codiceIniziale, poi) {
   const descr = el('div', { class:'sub', style:'font-size:12px;margin:-4px 0 10px;min-height:16px;' });
   const selPosto = el('select');
   const selOp = el('select');
-  const boxOp = campo('Commessa', selOp);
+  const boxOp = campo('Riga d’ordine', selOp);
   const saldoTxt = el('div', { style:'font-size:13px;margin:4px 0 10px;' });
   const modo = { v: 'contato' };
   const bContato = el('button', { type:'button', class:'btnsm' }, 'Ho contato');
@@ -15332,9 +15332,9 @@ function apriRettificaMagazzino(codiceIniziale, poi) {
       .forEach(m => perOp.set(m.operazione_id || '', (perOp.get(m.operazione_id || '') || 0) + (Number(m.qta) || 0)));
     [...perOp].forEach(([id, q]) => {
       const o = (state.operazioni || []).find(x => x.id === id);
-      selOp.append(el('option', { value: id }, (o ? etiOpTerzista(o) : (id ? 'commessa ' + id.slice(0, 8) : 'nessuna commessa')) + ' · ' + nf(q)));
+      selOp.append(el('option', { value: id }, (o ? etiOpTerzista(o) : (id ? 'riga d’ordine ' + id.slice(0, 8) : 'nessuna riga d’ordine')) + ' · ' + nf(q)));
     });
-    if (!perOp.size) selOp.append(el('option', { value:'' }, 'nessuna commessa'));
+    if (!perOp.size) selOp.append(el('option', { value:'' }, 'nessuna riga d’ordine'));
     boxOp.style.display = '';
   };
   const riempiPosti = () => {
@@ -15605,7 +15605,7 @@ function renderMovimenti(root) {
           title:'Apertura: la foto di Alnus, magazzini contati insieme (01 + WIP)' }, 'mag. 01 + WIP');
         const dove = m.presso_id
           ? el('span', { class:'badge bor', style:'white-space:nowrap;', title: eReparto(m.presso_id)
-              ? 'In reparto: materiale riservato alla sua commessa, fuori dallo scaffale' : 'Presso il terzista: materiale nostro, fuori sede' },
+              ? 'In reparto: materiale riservato alla sua riga d’ordine, fuori dallo scaffale' : 'Presso il terzista: materiale nostro, fuori sede' },
               nomeAziendaDi(m.presso_id))
           : el('span', { class:'sub', style:'font-size:11px;' }, 'sede');
         // MAC e simili partiti per un terzista: registrati, ma nessun conto li somma.
@@ -15627,7 +15627,7 @@ function renderMovimenti(root) {
         if (!m.ordine_rif) return el('span', { style:'color:var(--mut);' }, '—');
         if (!o) return el('span', { class:'mono', style:'font-size:11px;' }, m.ordine_rif);
         return el('a', { href:'#', class:'mono', style:'font-size:11px;color:var(--blu);',
-          title:'Apri la commessa ' + (o.numero_ordine || '') + '/' + (o.pos || '') + ' (scheda Ciclo produttivo)',
+          title:'Apri la riga d’ordine ' + (o.numero_ordine || '') + '/' + (o.pos || '') + ' (scheda Ciclo produttivo)',
           onclick:(e)=>{ e.preventDefault(); e.stopPropagation(); openOperazioneModal(o, { scheda:'mat' }); } }, m.ordine_rif); } },
     { k:'note', t:'Note', ord: m => String(m.note || ''),
       cella: m => el('span', { class:'sub', style:'display:block;font-size:11px;max-width:220px;overflow:hidden;'
@@ -16211,7 +16211,7 @@ function openArticoloModal(a, opts) {
         .sort((x, y) => (x.ordine || 0) - (y.ordine || 0))
         .map(f => ({ tipo_lavorazione_id: f.tipo_lavorazione_id || null, minuti_unitari: Number(f.minuti_unitari) || 0 })));
   const notaMinuti = el('div', { class:'sub', style:'margin-top:4px;' },
-    'Lo standard commerciale: pre-compila le nuove commesse.');
+    'Lo standard commerciale: pre-compila le nuove righe d’ordine.');
   const fasiWrap = el('div', { class:'fasi-list' });
   const notaConfronto = el('div', { class:'sub', style:'margin-top:8px;font-family:JetBrains Mono,monospace;' });
   function pagatoCorrente() {
@@ -16262,7 +16262,7 @@ function openArticoloModal(a, opts) {
         const top = el('div', { style:'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
           el('span', { style:'color:var(--mut);' },
             'media storica ~' + String(val).replace('.', ',') + ' min/pz · '
-            + d.nCommesse + (d.nCommesse === 1 ? ' commessa' : ' commesse')));
+            + d.nCommesse + (d.nCommesse === 1 ? ' riga d’ordine' : ' righe d’ordine')));
         if (!readonly) {
           top.append(el('button', {
             type:'button', class:'btnsm', style:'padding:1px 8px;',
@@ -16271,7 +16271,7 @@ function openArticoloModal(a, opts) {
         }
         sugg.append(top);
         sugg.append(entityTimeline({
-          sommario: 'da quali commesse esce questo numero (ultime '
+          sommario: 'da quali righe d’ordine esce questo numero (ultime '
             + MEDIA_ULTIME_COMMESSE + ' chiuse)',
           debole: d.debole,
           righe: d.righe.map(r => ({
@@ -16485,8 +16485,8 @@ function openArticoloModal(a, opts) {
           // non entra nel fabbisogno: se non si legge, tanto vale non scriverla.
           style:'color:var(--acc);font-weight:700;white-space:nowrap;'
             + 'border:1px solid var(--acc);border-radius:3px;padding:0 4px;font-size:10px;',
-          title: 'MAC = materiale di consumo (minuteria).\nResta nella lista della commessa, perché chi lavora lo deve vedere, '
-            + 'ma NON entra nel fabbisogno e non si ordina per commessa.\n\n'
+          title: 'MAC = materiale di consumo (minuteria).\nResta nella lista della riga d’ordine, perché chi lavora lo deve vedere, '
+            + 'ma NON entra nel fabbisogno e non si ordina per riga d’ordine.\n\n'
             + 'Arriva dalla colonna `Tip Par` dell\'estrazione Alnus.',
         }, 'MAC'));
       }
@@ -16495,7 +16495,7 @@ function openArticoloModal(a, opts) {
         hint.append(el('span', {
           style:'color:var(--acc);font-weight:700;cursor:pointer;white-space:nowrap;',
           title: 'Sottoassieme: ' + sub.distinta.length + ' righe di distinta sue.\n'
-            + 'Nella lista della commessa questa riga non compare: al suo posto '
+            + 'Nella lista della riga d’ordine questa riga non compare: al suo posto '
             + 'ci sono i suoi materiali.\n\nClicca per aprirlo.',
           onclick: (ev) => {
             ev.stopPropagation();
@@ -16763,9 +16763,9 @@ function openArticoloModal(a, opts) {
       .sort((x, y) => String(x.nome || '').localeCompare(String(y.nome || ''), 'it'));
     fasiEstWrap.append(el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
       'Le fasi del prodotto, in ordine. Per ogni fornitore '
-      + (prezziFornAttivo ? 'il prezzo concordato a pezzo (il conto della commessa lo moltiplica per i pezzi) e ' : '')
+      + (prezziFornAttivo ? 'il prezzo concordato a pezzo (il conto della riga d’ordine lo moltiplica per i pezzi) e ' : '')
       + 'i materiali da mandargli (MAC compresi), quanti per pezzo. Il reparto prende quello che resta in casa: '
-      + 'non si scrive, si calcola. Le commesse nuove ereditano i materiali; quelle già nate con «⟳ Rigenera dalla distinta».'));
+      + 'non si scrive, si calcola. Le righe d’ordine nuove ereditano i materiali; quelle già nate con «⟳ Rigenera dalla distinta».'));
     if (!perPezzo.size && fasiEst.some(f => f.righe.length)) {
       fasiEstWrap.append(el('div', { class:'sub' }, 'Scrivi prima la distinta (linguetta Materiali): i codici devono essere lì.'));
     }
@@ -17093,8 +17093,8 @@ function openArticoloModal(a, opts) {
         const ok = confirm(
           `Stai cambiando i minuti unitari di questo articolo:\n` +
           `   ${prima} → ${dopo}\n\n` +
-          `Questo influenzerà le NUOVE commesse create con questo codice.\n` +
-          `Le commesse esistenti non verranno modificate.\n\n` +
+          `Questo influenzerà le NUOVE righe d’ordine create con questo codice.\n` +
+          `Le righe d’ordine esistenti non verranno modificate.\n\n` +
           `Procedere?`
         );
         if (!ok) return;
@@ -17534,7 +17534,7 @@ function openOperazioniExportModal() {
   let conSpedite = false;
   const modal = el('div', { class:'modal', style:'max-width:480px;' });
   modal.append(el('div', { class:'mhd' },
-    el('h2', {}, 'Esporta commesse'),
+    el('h2', {}, 'Esporta righe d’ordine'),
     el('button', { class:'mclose', onclick: closeModal }, '✕'),
   ));
 
@@ -17545,7 +17545,7 @@ function openOperazioniExportModal() {
     riepilogo.innerHTML = '';
     riepilogo.append(
       el('div', { style:'font-weight:700;font-size:14px;' },
-        list.length + (list.length === 1 ? ' commessa' : ' commesse')),
+        list.length + (list.length === 1 ? ' riga d’ordine' : ' righe d’ordine')),
       el('div', { class:'sub', style:'font-size:11px;margin-top:4px;' },
         filtriAttivi.length
           ? 'Quello che stai vedendo · ' + filtriAttivi.join(' · ')
@@ -17563,14 +17563,14 @@ function openOperazioniExportModal() {
 
   body.append(
     el('div', { class:'sub', style:'margin-bottom:12px;' },
-      'Esci con le commesse che hai davanti, filtri compresi. Le colonne sono quelle della tabella, '
+      'Esci con le righe d’ordine che hai davanti, filtri compresi. Le colonne sono quelle della tabella, '
       + 'nello stesso ordine e con gli stessi nomi, più alcune extra in coda (ore, addetti, fornitori).'),
     riepilogo,
     el('label', {
       style:'display:flex;align-items:center;gap:10px;padding:6px 4px;cursor:pointer;font-size:12px;',
     }, cb,
       el('span', { style:'flex:1;' }, 'Includi anche lo Storico'),
-      el('span', { class:'sub', style:'font-size:11px;' }, nSped + ' commesse')),
+      el('span', { class:'sub', style:'font-size:11px;' }, nSped + ' righe d’ordine')),
     el('div', { class:'sub', style:'font-size:11px;margin-top:6px;' },
       'Questa scheda contiene già le spedite degli ultimi 30 giorni. '
       + 'Le più vecchie stanno nello Storico.'),
@@ -17582,7 +17582,7 @@ function openOperazioniExportModal() {
     el('button', { class:'btng', onclick: closeModal }, 'Annulla'),
     el('button', { class:'btnp', onclick: () => {
       const { list, filtriAttivi } = pianificazioneFiltrate(conSpedite);
-      if (!list.length) return toast('Nessuna commessa da esportare con questi filtri', 'err');
+      if (!list.length) return toast('Nessuna riga d’ordine da esportare con questi filtri', 'err');
       operazioniExportExcel(list, filtriAttivi);
       closeModal();
     } }, '↓ Scarica'),
@@ -17604,7 +17604,7 @@ function operazioniExportExcel(list, filtriAttivi) {
     return;
   }
   if (!list || list.length === 0) {
-    toast('Nessuna commessa da esportare', 'err');
+    toast('Nessuna riga d’ordine da esportare', 'err');
     return;
   }
 
@@ -17702,7 +17702,7 @@ function operazioniExportExcel(list, filtriAttivi) {
   XLSX.writeFile(wb, fname);
 
   // Quante e con quali filtri: senza dirlo, un file corto sembra un errore.
-  toast('Esportate ' + list.length + ' commess' + (list.length === 1 ? 'a' : 'e')
+  toast('Esportate ' + list.length + (list.length === 1 ? ' riga d’ordine' : ' righe d’ordine')
     + ((filtriAttivi && filtriAttivi.length) ? ' · filtri: ' + filtriAttivi.join(', ') : ' · nessun filtro'), 'ok');
 }
 
@@ -17782,7 +17782,7 @@ function openOperazioniImportPreviewModal(rows) {
   if (piano.box.length) {
     const nFuse = piano.box.reduce((s, b) => s + b.nRigheFuse, 0);
     dest.append(sezione('Senzani: ' + nFuse + ' righe unite in '
-      + piano.box.length + (piano.box.length === 1 ? ' commessa' : ' commesse')));
+      + piano.box.length + (piano.box.length === 1 ? ' riga d’ordine' : ' righe d’ordine')));
     const box = riquadro();
     piano.box.forEach(b => {
       const chiusa = piano.bloccate.indexOf(b) >= 0;
@@ -17801,9 +17801,9 @@ function openOperazioniImportPreviewModal(rows) {
   dest = bFuori;
   // ── Commesse chiuse: si dichiarano e si lasciano stare ──
   if (piano.bloccate.length) {
-    dest.append(nota('⛔ ' + piano.bloccate.length + ' commess'
-      + (piano.bloccate.length === 1 ? 'a è già completata o spedita e non viene toccata'
-                                     : 'e sono già completate o spedite e non vengono toccate')
+    dest.append(nota('⛔ ' + piano.bloccate.length + ''
+      + (piano.bloccate.length === 1 ? ' riga d’ordine è già completata o spedita e non viene toccata'
+                                     : ' righe d’ordine sono già completate o spedite e non vengono toccate')
       + ': una fotografia dell\'ERP non deve poter riaprire un lavoro finito.', 'var(--mut)'));
   }
 
@@ -17820,7 +17820,7 @@ function openOperazioniImportPreviewModal(rows) {
     piano.clientiDaRinominare.forEach(c => rn.append(el('div', {},
       c.da + '   →   ' + c.a)));
     dest.append(rn);
-    dest.append(nota('La scheda resta la stessa — commesse, storico e tariffe non si '
+    dest.append(nota('La scheda resta la stessa — righe d’ordine, storico e tariffe non si '
       + 'muovono — cambia solo come si legge il nome, ovunque compaia: '
       + 'Gantt, export e analisi comprese.', 'var(--ylw)'));
   }
@@ -17874,11 +17874,11 @@ function openOperazioniImportPreviewModal(rows) {
   const daScrivere = piano.nuove.concat(piano.aggiornamenti.map(a => a.voce));
   const daTariffa = daScrivere.filter(v => v.minutiDaTariffa);
   const senzaMinuti = piano.nuove.filter(v => !v.minutiUnitari);
-  if (daTariffa.length) dest.append(nota('⏱ Su ' + daTariffa.length + ' commess'
-    + (daTariffa.length === 1 ? 'a il tempo pagato è ricavato' : 'e il tempo pagato è ricavato')
+  if (daTariffa.length) dest.append(nota('⏱ Su ' + daTariffa.length + ''
+    + (daTariffa.length === 1 ? ' riga d’ordine il tempo pagato è ricavato' : ' righe d’ordine il tempo pagato è ricavato')
     + ' dal prezzo con la tariffa del cliente, come fa "+ Nuovo ordine".'));
-  if (senzaMinuti.length) dest.append(nota('⚠ ' + senzaMinuti.length + ' commess'
-    + (senzaMinuti.length === 1 ? 'a nasce' : 'e nascono') + ' senza tempo pagato '
+  if (senzaMinuti.length) dest.append(nota('⚠ ' + senzaMinuti.length + ''
+    + (senzaMinuti.length === 1 ? ' riga d’ordine nasce' : ' righe d’ordine nascono') + ' senza tempo pagato '
     + '(l\'articolo non ha un min/pz e il cliente non ha tariffa): avanzamento e '
     + '€/ora resteranno vuoti finché non lo imposti.', 'var(--ylw)'));
 
@@ -17922,7 +17922,7 @@ function openOperazioniImportPreviewModal(rows) {
       + (p.altroCliente ? '   ⚠ ultimo prezzo di un ALTRO cliente' : ''))));
     if (n > 40) fs_.append(el('div', { style:'color:var(--mut);' }, '... e altre ' + (n - 40)));
     dest.append(fs_);
-    dest.append(nota('Queste commesse NASCONO col prezzo del file, come sempre: qui non si '
+    dest.append(nota('Queste righe d’ordine NASCONO col prezzo del file, come sempre: qui non si '
       + 'blocca niente. Sono elencate perché un prodotto di solito ha un prezzo solo, '
       + 'quindi uno scarto è o una rinegoziazione o un errore di battitura in Alnus — '
       + 'e le più grosse in percentuale stanno in cima. Se il prezzo giusto è quello '
@@ -17949,7 +17949,7 @@ function openOperazioniImportPreviewModal(rows) {
     dest.append(nota('Nessuno di questi prezzi viene importato: il prezzo lo decidete voi qui, '
       + 'e da adesso non viene più toccato. In tutto le righe qui sopra valgono '
       + (somma > 0 ? '+' : '') + fmtE(somma) + ' di scostamento rispetto ad Alnus. '
-      + 'Per allinearne uno si apre la commessa e si cambia il prezzo a mano.', 'var(--ylw)'));
+      + 'Per allinearne uno si apre la riga d’ordine e si cambia il prezzo a mano.', 'var(--ylw)'));
   }
 
   if ((piano.scadenzeDiscordanti || []).length) {
@@ -17969,7 +17969,7 @@ function openOperazioniImportPreviewModal(rows) {
     dest.append(nota('Nessuna di queste date viene importata: la scadenza la decidete voi qui, '
       + 'e da adesso non viene più toccata. Sono elencate perché una consegna ANTICIPATA '
       + 'da Alnus stringe i tempi e va guardata — qui ce ne sono ' + ant + '. '
-      + 'Per allinearne una si apre la commessa e si cambia la data a mano.', 'var(--ylw)'));
+      + 'Per allinearne una si apre la riga d’ordine e si cambia la data a mano.', 'var(--ylw)'));
   }
 
   if (piano.residuiDiscordanti.length) {
@@ -18015,7 +18015,7 @@ function openOperazioniImportPreviewModal(rows) {
       + '  ·  ' + r.quantita + ' pz')));
     dest.append(sc);
     dest.append(nota('Righe senza codice articolo: sono voci descrittive, non pezzi da '
-      + 'produrre, e non diventano commesse.'));
+      + 'produrre, e non diventano righe d’ordine.'));
   }
 
   dest = bGuarda;
@@ -18055,9 +18055,9 @@ function openOperazioniImportPreviewModal(rows) {
       + 'le 15-18 righe da cui il kit è stato fuso, quindi il kit è finito per Alnus '
       + 'solo quando di quel riferimento non resta più nessuna riga nel file.'
       + (sd.prodotteNonSpedite.length
-          ? ' Fuori restano anche ' + sd.prodotteNonSpedite.length + ' commesse COMPLETATE '
+          ? ' Fuori restano anche ' + sd.prodotteNonSpedite.length + ' righe d’ordine COMPLETATE '
             + 'qui e ancora aperte in Alnus: non è una divergenza, è lo stato normale di '
-            + 'una commessa finita che non è ancora partita — Alnus chiude solo a merce spedita.'
+            + 'una riga d’ordine finita che non è ancora partita — Alnus chiude solo a merce spedita.'
           : '')));
   }
 
@@ -18078,7 +18078,7 @@ function openOperazioniImportPreviewModal(rows) {
   bScrive.prepend(el('div', { class:'kpis' },
     el('div', { class:'kpi' }, el('div', { class:'kl' }, 'Righe lette'),
       el('div', { class:'kv' }, String(piano.righeLette))),
-    el('div', { class:'kpi' }, el('div', { class:'kl' }, 'Commesse nuove'),
+    el('div', { class:'kpi' }, el('div', { class:'kl' }, 'Righe d’ordine nuove'),
       el('div', { class:'kv kg' }, String(piano.nuove.length))),
     el('div', { class:'kpi' }, el('div', { class:'kl' }, 'Da aggiornare'),
       el('div', { class:'kv' }, String(piano.aggiornamenti.length))),
@@ -18099,7 +18099,7 @@ function openOperazioniImportPreviewModal(rows) {
   }
   if (bFuori.childNodes.length) {
     body.append(intestazione(2, 'Cosa resta fuori',
-      'Righe del file che non diventano commesse, e commesse che l\'import non tocca.'));
+      'Righe del file che non diventano righe d’ordine, e righe d’ordine che l\'import non tocca.'));
     body.append(bFuori);
   }
   if (bGuarda.childNodes.length) {
@@ -18254,7 +18254,7 @@ async function operazioniImportEseguiOra(piano) {
   avvisaListeMateriali(contoListe);
 
   const pezzi = [];
-  if (inseriti)   pezzi.push(inseriti + ' commesse create');
+  if (inseriti)   pezzi.push(inseriti + ' righe d’ordine create');
   if (aggiornati) pezzi.push(aggiornati + ' aggiornate');
   if (rinominati) pezzi.push(rinominati + ' clienti rinominati');
   if (creatiCli)  pezzi.push(creatiCli + ' clienti nuovi');
@@ -19645,7 +19645,7 @@ function openOrdineClienteModal(clienteId, numeroOrdine) {
           onclick: (e) => { e.preventDefault(); apriDdtCliente(spedizioniStessoDdt(s)); } }, s.ddt))) : el('span', { class:'sub' }, '—')),
       el('td', { class:'tc' }, el('span', { class:'badge ' + stR.badge }, stR.label.toLowerCase())),
       el('td', { class:'tc' }, riv ? '' : el('button', { type:'button', class:'btnsm', style:'padding:0 6px;',
-        title:'Apri la commessa (ciclo produttivo, lavorazione, consuntivo)',
+        title:'Apri la riga d’ordine (ciclo produttivo, lavorazione, consuntivo)',
         onclick: () => openOperazioneModal(o) }, '↗')),
     ));
   });
@@ -19745,12 +19745,12 @@ async function salvaGruppoCommesse(ids, gruppoId) {
   state.operazioni = state.operazioni.map(o => upd.get(o.id) || o);
   state.opGruppoMode = false;
   state.opGruppoSel = new Set();
-  toast(gruppoId ? 'Gruppo creato: ' + ids.length + ' commesse' : 'Gruppo sciolto');
+  toast(gruppoId ? 'Gruppo creato: ' + ids.length + ' righe d’ordine' : 'Gruppo sciolto');
   renderTab('pianificazione');
 }
 async function scioglieGruppoCommessa(o) {
   const membri = (state.operazioni || []).filter(x => x.gruppo_id && x.gruppo_id === o.gruppo_id);
-  if (!confirm('Sciogliere il gruppo di ' + membri.length + ' commesse?\nTorneranno separate al kiosk.')) return;
+  if (!confirm('Sciogliere il gruppo di ' + membri.length + ' righe d’ordine?\nTorneranno separate al kiosk.')) return;
   await salvaGruppoCommesse(membri.map(x => x.id), null);
 }
 
@@ -19892,16 +19892,16 @@ function mancantiTooltip(mc, numeroOp, oggiIso) {
   const perCat = (cat) => mc.righe.filter(m => mancanteCategoria(m) === cat);
 
   return '⚠ ' + mc.nCodici + (mc.nCodici === 1 ? ' codice' : ' codici')
-      + ' su ' + (numeroOp || 'questa commessa')
+      + ' su ' + (numeroOp || 'questa riga d’ordine')
     + (mc.dataImport ? '  ·  fabbisogno del ' + fmtIT(mc.dataImport) : '')
-    + gruppo('DA ORDINARE (tocca a noi, ferma la commessa)', perCat('da_ordinare'))
+    + gruppo('DA ORDINARE (tocca a noi, ferma la riga d’ordine)', perCat('da_ordinare'))
     + gruppo('IN ATTESA DAL CLIENTE (conto lavoro: non si ordina)', perCat('attesa_cliente'))
     + gruppo('IN ARRIVO (già ordinato)', perCat('in_arrivo'))
     + gruppo('DI CONSUMO (non fermano niente)', perCat('consumo'))
     + (mc.nRitardo ? '\n\n⚠ ' + mc.nRitardo
         + (mc.nRitardo === 1 ? ' consegna già in ritardo' : ' consegne già in ritardo') : '')
     + (mc.incoerente ? '\n⚠ Ma la preparazione è dichiarata COMPLETA.' : '')
-    + '\n\nClicca per aprire la scheda Ciclo produttivo di questa commessa.';
+    + '\n\nClicca per aprire la scheda Ciclo produttivo di questa riga d’ordine.';
 }
 
 function renderPianificazione(root) {
@@ -20017,12 +20017,12 @@ function renderPianificazione(root) {
     });
     bar.append(el('span', { style:'font-weight:700;' }, '⊞ Modalità raggruppa'));
     bar.append(el('span', { class:'sub' },
-      'Clicca le commesse da unire (' + nSel + ' selezionate). Al kiosk saranno una card sola; '
+      'Clicca le righe d’ordine da unire (' + nSel + ' selezionate). Al kiosk saranno una card sola; '
       + 'il tempo timbrato si divide in parti uguali su tutte.'));
     const btnCrea = el('button', { class: nSel >= 2 ? 'btnp' : 'btng', style: nSel < 2 ? 'opacity:.5;' : '' },
       'Crea gruppo (' + nSel + ')');
     btnCrea.onclick = async () => {
-      if (state.opGruppoSel.size < 2) return toast('Seleziona almeno 2 commesse', 'err');
+      if (state.opGruppoSel.size < 2) return toast('Seleziona almeno 2 righe d’ordine', 'err');
       await salvaGruppoCommesse([...state.opGruppoSel], crypto.randomUUID());
     };
     bar.append(btnCrea);
@@ -20072,8 +20072,8 @@ function renderPianificazione(root) {
         box.append(
           el('div', { class:'sub', style: quiMaNascoste.length ? 'margin-top:10px;' : '' },
             nelloStorico.length === 1
-              ? 'Una commessa corrisponde ed è spedita da più di un mese: è nello Storico.'
-              : nelloStorico.length + ' commesse corrispondono e sono spedite da più di un mese: sono nello Storico.'),
+              ? 'Una riga d’ordine corrisponde ed è spedita da più di un mese: è nello Storico.'
+              : nelloStorico.length + ' righe d’ordine corrispondono e sono spedite da più di un mese: sono nello Storico.'),
           el('div', { class:'sub', style:'font-family:JetBrains Mono,monospace;font-size:11px;' },
             elenco(nelloStorico)),
           el('button', { class:'btng', style:'margin-top:8px;',
@@ -20200,7 +20200,7 @@ function renderPianificazione(root) {
       ordineCell.append(el('span', {
         style:'display:inline-block;margin-right:6px;padding:0 6px;border-radius:8px;background:var(--acc);'
           + 'color:var(--bg);font-size:11px;font-weight:700;cursor:pointer;',
-        title:'Gruppo di ' + nG + ' commesse (kiosk: una card, tempo diviso). Click per sciogliere.',
+        title:'Gruppo di ' + nG + ' righe d’ordine (kiosk: una card, tempo diviso). Click per sciogliere.',
         onclick:(e)=>{ e.stopPropagation(); if (!inGruppoMode) scioglieGruppoCommessa(o); },
       }, '⊞' + nG));
     }
@@ -20540,8 +20540,8 @@ function renderPianificazione(root) {
         style:'margin-left:6px;font-size:11px;font-family:JetBrains Mono,monospace;font-weight:700;'
           + 'cursor:pointer;color:var(--yel);',
         title: 'Il prodotto ' + senzaDistinta + ' non ha una distinta.\n\n'
-          + 'Senza distinta la lista materiali della commessa non nasce, quindi qui '
-          + 'non si puo\' dire se manca qualcosa.\n\nClicca per aprire la commessa.',
+          + 'Senza distinta la lista materiali della riga d’ordine non nasce, quindi qui '
+          + 'non si puo\' dire se manca qualcosa.\n\nClicca per aprire la riga d’ordine.',
         onclick: apriMateriali,
       }, '⚠ distinta'));
     }
@@ -20584,9 +20584,9 @@ function renderPianificazione(root) {
           style: 'margin-left:6px;font-size:11px;font-family:JetBrains Mono,monospace;font-weight:700;'
             + 'cursor:pointer;color:' + (ferma ? 'var(--red)' : 'var(--blu)') + ';',
           title: mancanti.length + (mancanti.length === 1 ? ' codice manca' : ' codici mancano')
-            + ' a questa commessa, su ' + o.materiali.length + '.\n\n' + dettaglio.join('\n')
+            + ' a questa riga d’ordine, su ' + o.materiali.length + '.\n\n' + dettaglio.join('\n')
             + (mancanti.length > 10 ? '\n… e altri ' + (mancanti.length - 10) : '')
-            + '\n\nClicca per aprire la scheda Ciclo produttivo di questa commessa.',
+            + '\n\nClicca per aprire la scheda Ciclo produttivo di questa riga d’ordine.',
           onclick: apriMateriali,
         }, '⚠' + mancanti.length));
       }
@@ -20607,7 +20607,7 @@ function renderPianificazione(root) {
         prepCell.append(el('span', {
           style: 'margin-left:6px;font-size:11px;font-family:JetBrains Mono,monospace;font-weight:700;'
             + 'cursor:pointer;color:' + colore + ';',
-          title: 'Questa commessa non ha ancora la sua lista materiali: il conto '
+          title: 'Questa riga d’ordine non ha ancora la sua lista materiali: il conto '
             + 'viene da quello che Alnus attribuisce a ' + (o.numero_op || 'questo OP')
             + ', che è globale.\n\n' + mancantiTooltip(mc, o.numero_op),
           onclick: apriMateriali,
@@ -20655,7 +20655,7 @@ function renderPianificazione(root) {
       if (qtaTot > 0 && qtaCons >= qtaTot && (o.stato === 'aperta' || o.stato === 'sospesa')) {
         statoCell.append(el('span', {
           style:'margin-left:6px;cursor:pointer;color:var(--yel);font-weight:700;',
-          title:'Tutto prodotto ma commessa ancora '+(o.stato==='aperta'?'aperta':'sospesa')+'. Clic per completarla.',
+          title:'Tutto prodotto ma riga d’ordine ancora '+(o.stato==='aperta'?'aperta':'sospesa')+'. Clic per completarla.',
           onclick:(e)=>{ e.stopPropagation(); quickStato(o, 'completata'); },
         }, '⚠'));
       }
@@ -20872,7 +20872,7 @@ function openOperazioneModal(o, opts) {
     if (salvaOra) bottoni.push({ id:'salva', etichetta: etichettaSalva || 'Salva ed esci', tipo:'primario' });
     const scelta = await chiediConferma({
       titolo: 'Modifiche non salvate',
-      testo: 'Su questa commessa ci sono modifiche che non hai ancora salvato.\n'
+      testo: 'Su questa riga d’ordine ci sono modifiche che non hai ancora salvato.\n'
         + 'Uscendo adesso vanno perse.',
       bottoni,
     });
@@ -21043,7 +21043,7 @@ function openOperazioneModal(o, opts) {
           onclick: () => {
             if (!canEdit) return;
             if (on && keys().length === 1) {
-              toast('Almeno una lavorazione: per toglierlo dalla commessa usa la \u2715', 'err');
+              toast('Almeno una lavorazione: per toglierlo dalla riga d’ordine usa la \u2715', 'err');
               return;
             }
             addettoFase[uid] = on ? keys().filter(k => k !== f._k) : [...keys(), f._k];
@@ -21052,7 +21052,7 @@ function openOperazioneModal(o, opts) {
         }, '#' + (i + 1) + ' ' + tipoNomeFase(f.tipo_lavorazione_id)));
       });
       if (keys().length === 0) {
-        wrap.append(el('span', { style:'font-size:11px;color:var(--mut);font-family:JetBrains Mono,monospace;font-style:italic;opacity:.7;' }, 'tutta la commessa'));
+        wrap.append(el('span', { style:'font-size:11px;color:var(--mut);font-family:JetBrains Mono,monospace;font-style:italic;opacity:.7;' }, 'tutta la riga d’ordine'));
       }
     };
     ridisegna();
@@ -21103,7 +21103,7 @@ function openOperazioneModal(o, opts) {
         row.append(el('button', {
           type:'button', class:'util-pill-x',
           style:'margin-left:auto;flex-shrink:0;padding:4px 8px;',
-          title:'Rimuovi ' + u.nome + ' dalla commessa',
+          title:'Rimuovi ' + u.nome + ' dalla riga d’ordine',
           onclick: () => {
             addettiSel = addettiSel.filter(x => x !== uid);
             renderAddSelected(); renderAddDropList();
@@ -21293,7 +21293,7 @@ function openOperazioneModal(o, opts) {
       b('✕ Togli fase', async () => {
         const n = f.voci.length;
         const scelta = await chiediConferma({ titolo: 'Togliere la fase di ' + nomeAziendaDi(f.id) + '?',
-          testo: 'Il terzista esce da questa commessa' + (n ? ' e i suoi ' + n + (n === 1 ? ' materiale resta' : ' materiali restano')
+          testo: 'Il terzista esce da questa riga d’ordine' + (n ? ' e i suoi ' + n + (n === 1 ? ' materiale resta' : ' materiali restano')
             + ' in casa, in reparto' : '') + '. Diventa definitivo quando salvi.',
           bottoni: [{ id:'togli', etichetta:'Togli la fase', tipo:'pericolo' }, { id:'annulla', etichetta:'Annulla', tipo:'primario' }] });
         if (scelta !== 'togli') return;
@@ -21304,7 +21304,7 @@ function openOperazioneModal(o, opts) {
       }, 'Lo facciamo noi: la fase sparisce e i materiali restano in casa'));
   };
   const btnAggiungiFase = () => canEdit ? el('button', { type:'button', class:'btnsm', style:'margin-top:2px;',
-    title:'Aggiunge un terzista a questa commessa',
+    title:'Aggiunge un terzista a questa riga d’ordine',
     onclick: () => scegliTerzista('Aggiungi un terzista', fornitoriSel.map(s => s.azienda_id), (id) => {
       fornitoriSel.push({ azienda_id: id, numero_ordine: '', allocazione: 1.0, fase_keys: [] });
       modificato = true;
@@ -21322,7 +21322,7 @@ function openOperazioneModal(o, opts) {
       piede: btnAggiungiFase(),
       // ✎ MATERIALI DELLA FASE (24 nov): solo admin, prodotto con distinta o lista.
       pannelloMateriali: (canEdit && eAdminOra()) ? (f, pezziVista, blocca) => {
-        if (materialiInSospeso || modificato) { toast('Prima salva le modifiche della commessa, poi cambia i materiali', 'err'); return null; }
+        if (materialiInSospeso || modificato) { toast('Prima salva le modifiche della riga d’ordine, poi cambia i materiali', 'err'); return null; }
         return pannelloMaterialiFase(o, art, { fase: { id: f.id, reparto: eReparto(f.id) }, fornitori: fornIds, pezziVista,
           poi: renderMancanti, blocca });
       } : null,
@@ -21372,7 +21372,7 @@ function openOperazioneModal(o, opts) {
     ids.forEach(id => {
       const pp = prezzoProdottoForn(id);
       forSuggWrap.append(el('button', { type:'button', class:'btnsm',
-        title:'Aggiunge il fornitore a questa commessa',
+        title:'Aggiunge il fornitore a questa riga d’ordine',
         onclick: () => {
           fornitoriSel.push({ azienda_id: id, numero_ordine: '', allocazione: 1.0, fase_keys: [] });
           ridisegnaFornitori();
@@ -21441,7 +21441,7 @@ function openOperazioneModal(o, opts) {
           title: (pp ? 'Vuoto = dal prodotto: ' + String(pp.prezzoPz).replace('.', ',') + ' €/pz × ' + pp.pezzi + ' pz = '
               + String(pp.costo).replace('.', ',') + ' €. Scrivi un importo solo se su quest’ordine il prezzo è diverso.\n'
               : 'Il €/pz del fornitore si scrive nella scheda prodotto (Prezzi); qui solo un’eccezione per quest’ordine.\n')
-            + 'Importo = il TOTALE dell’ordine al fornitore. Serve al conto della commessa: dice se col prezzo al cliente ci stiamo.',
+            + 'Importo = il TOTALE dell’ordine al fornitore. Serve al conto della riga d’ordine: dice se col prezzo al cliente ci stiamo.',
           style:'width:96px;padding:4px 8px;font-family:JetBrains Mono,monospace;font-size:11px;text-align:right;',
           oninput: (e) => {
             const v = parseFloat(String(e.target.value).replace(',', '.'));
@@ -21457,7 +21457,7 @@ function openOperazioneModal(o, opts) {
         row.append(el('span', { style:'display:inline-flex;gap:4px;align-items:center;font-size:11px;color:var(--mut);font-family:JetBrains Mono,monospace;' },
           'lavorazione: ' + sel.fase_keys.map(k => { const f = fasiComm.find(x => x._k === k) || (state.opFasi || []).find(x => x.id === k);
               return f ? tipoNomeFase(f.tipo_lavorazione_id) : '?'; }).join(', '),
-          ...(canEdit ? [el('button', { type:'button', class:'btnsm', title:'Togli la lavorazione: il fornitore resta sulla commessa',
+          ...(canEdit ? [el('button', { type:'button', class:'btnsm', title:'Togli la lavorazione: il fornitore resta sulla riga d’ordine',
             onclick: () => { sel.fase_keys = []; renderForSelected();
               if (typeof renderFasiComm === 'function') renderFasiComm();
               if (typeof aggiornaConfrontoComm === 'function') aggiornaConfrontoComm(); } }, '✕')] : [])));
@@ -21562,7 +21562,7 @@ function openOperazioneModal(o, opts) {
     const lista = el('div', { style:'display:flex;flex-direction:column;gap:4px;' });
     if (!r.righe.length) {
       lista.append(el('div', { class:'sub' },
-        'Nessuna ora dei fornitori registrata su questa commessa.'));
+        'Nessuna ora dei fornitori registrata su questa riga d’ordine.'));
     }
     r.righe.forEach(x => {
       const riga = el('div', {
@@ -21641,7 +21641,7 @@ function openOperazioneModal(o, opts) {
       wrapOreEsterne.append(el('div', { class:'sub',
         style:'margin-top:6px;color:var(--yel);font-size:11px;' },
         '⚠ ' + r.conflitti.join(', ') + (r.conflitti.length === 1 ? ' ha' : ' hanno')
-        + ' sia ore timbrate qui sia ore da rapportino su questa commessa. '
+        + ' sia ore timbrate qui sia ore da rapportino su questa riga d’ordine. '
         + 'Verifica che non siano le stesse ore contate due volte.'));
     }
     if (r.senzaTariffa.length) {
@@ -21825,12 +21825,12 @@ function openOperazioneModal(o, opts) {
             ? 'Materiale fornito dal cliente: non c\'è niente da prelevare, e la spunta qui '
               + 'sotto è stata messa da sola quando l\'ordine è nato.'
           : dichiarataSenza
-            ? 'Dichiarata senza distinta: per questa commessa non c\'è una lista materiali '
+            ? 'Dichiarata senza distinta: per questa riga d’ordine non c\'è una lista materiali '
               + 'da preparare. L\'avviso in Ordini cliente resta spento.'
           : dalCliente
-            ? 'Materiale fornito dal cliente: questa commessa non ha una lista perché non c\'è '
+            ? 'Materiale fornito dal cliente: questa riga d’ordine non ha una lista perché non c\'è '
               + 'niente da prelevare. Non manca nulla.'
-            : 'Questa commessa non ha ancora la sua lista materiali.'));
+            : 'Questa riga d’ordine non ha ancora la sua lista materiali.'));
 
       // ── LA SPUNTA: "questa commessa non ha distinta" ────────────────
       // ⚠⚠ SEMPRE offerta (17 set). Prima si nascondeva dove il materiale lo
@@ -21851,7 +21851,7 @@ function openOperazioneModal(o, opts) {
             + 'font-size:12px;max-width:560px;line-height:1.5;' },
           chk,
           el('span', {},
-            el('span', { style:'font-weight:700;' }, 'Questa commessa non ha distinta'),
+            el('span', { style:'font-weight:700;' }, 'Questa riga d’ordine non ha distinta'),
             el('span', { class:'sub', style:'display:block;font-size:11px;margin-top:2px;' },
               // ⚠ "Messa da sola" solo dove la spunta C'E' DAVVERO. Sul conto
               // lavoro non ancora seminato la casella e' vuota, e leggerci
@@ -21863,7 +21863,7 @@ function openOperazioneModal(o, opts) {
                   + 'e non torna indietro da sé.'
                 : 'Spegne l\'avviso ⚠ distinta in Ordini cliente per questa riga sola. '
                   + 'Se invece è il CLIENTE a mandare il materiale, conviene dirlo nella sua '
-                  + 'scheda: così la spunta si mette da sola su ogni commessa che nasce.'))));
+                  + 'scheda: così la spunta si mette da sola su ogni riga d’ordine che nasce.'))));
       }
 
       if (!isNew && !dalCliente && !dichiarataSenza && isAdmin && art) {
@@ -21878,7 +21878,7 @@ function openOperazioneModal(o, opts) {
               return toast('L\'articolo ' + art.codice + ' non ha una distinta.', 'err');
             }
             await salvaMaterialiCommessa(o, nuove);
-            toast(nuove.length + ' materiali collegati alla commessa', 'ok');
+            toast(nuove.length + ' materiali collegati alla riga d’ordine', 'ok');
             renderMancanti();
           } catch (e) {
             btn.disabled = false; btn.textContent = '⚙ Crea dalla distinta di ' + art.codice;
@@ -21899,7 +21899,7 @@ function openOperazioneModal(o, opts) {
       el('div', {}, 'Dalla distinta di ',
         el('span', { class:'mono', style:'color:var(--or);' }, art?.codice || '—'),
         ' × ', el('span', { style:'color:var(--txt);font-weight:700;' }, String(ordinati)), ' pz.',
-        ' Le quantità sono fissate su questa commessa; disponibilità e consegne sono di oggi.')));
+        ' Le quantità sono fissate su questa riga d’ordine; disponibilità e consegne sono di oggi.')));
 
     // ⟳ RIGENERA STA IN ALTO (9 set, chiesto da Nico: "per rapidità").
     // Stava in fondo alla tabella: su una distinta da 80 componenti voleva
@@ -21918,9 +21918,9 @@ function openOperazioneModal(o, opts) {
         if (materialiInSospeso) return toast('Prima salva le modifiche ai terzisti, poi rigenera la lista', 'err');
         const nVar = Array.isArray(o.materiali_varianti) ? o.materiali_varianti.length : 0;
         if (!confirm('Rifare la lista dalla distinta di ' + art.codice + ' per ' + ordinati + ' pz?\n\n'
-          + 'Le quantità attuali di questa commessa vengono sostituite. '
-          + 'I terzisti scelti su questa commessa restano.'
-          + (nVar ? '\nLe ' + nVar + ' modifiche fatte su questa commessa vengono riapplicate.' : ''))) return;
+          + 'Le quantità attuali di questa riga d’ordine vengono sostituite. '
+          + 'I terzisti scelti su questa riga d’ordine restano.'
+          + (nVar ? '\nLe ' + nVar + ' modifiche fatte su questa riga d’ordine vengono riapplicate.' : ''))) return;
         btnRi.disabled = true; btnRi.textContent = 'Calcolo…';
         try {
           // ⚠ Quantita' e codici dal prodotto, TERZISTI dalla commessa (18 nov):
@@ -21933,7 +21933,7 @@ function openOperazioneModal(o, opts) {
           await salvaMaterialiCommessa(o, nuove);
           if (conVar.saltate.length) toast('Lista rifatta, ma ' + conVar.saltate.length + ' modifiche non trovano più il loro codice nella distinta: '
             + conVar.saltate.map(v => v.codice).join(', ') + '. Controlla con ✎ Modifica lista.', 'err', 12000);
-          else toast('Lista rifatta: ' + nuove.length + ' materiali' + (nVar ? ' (con le ' + nVar + ' modifiche della commessa)' : ''), 'ok');
+          else toast('Lista rifatta: ' + nuove.length + ' materiali' + (nVar ? ' (con le ' + nVar + ' modifiche della riga d’ordine)' : ''), 'ok');
           renderMancanti();
         } catch (e) {
           btnRi.disabled = false; btnRi.textContent = '⟳ Rigenera dalla distinta';
@@ -21952,7 +21952,7 @@ function openOperazioneModal(o, opts) {
       // ⇪ PORTA NELLA DISTINTA (27 nov, Nico/Claudio): una modifica fatta in corso
       // d'opera che vale anche per i prossimi ordini.
       if (nVar && Array.isArray(art.distinta)) intestazione.append(el('button', { type:'button', class:'btnsm',
-        title:'Le modifiche di questa commessa che valgono anche per i prossimi ordini: si scrivono nella distinta di ' + art.codice,
+        title:'Le modifiche di questa riga d’ordine che valgono anche per i prossimi ordini: si scrivono nella distinta di ' + art.codice,
         onclick: () => apriPortaInDistinta(o, art, renderMancanti) }, '⇪ Porta nella distinta…'));
       btnRi.style.marginLeft = (nVar || nPortate) ? '' : 'auto';
       intestazione.append(btnRi);
@@ -21971,7 +21971,7 @@ function openOperazioneModal(o, opts) {
       if (repartoId() && Array.isArray(o.materiali) && o.materiali.length && !cicloHaReparto) {
         intestazione.append(el('button', { type:'button', class:'btnsm',
           title:'Prepara la lista del materiale che resta in casa e va in lavorazione. '
-            + 'Alla conferma i C/L passano dalla sede al reparto, riservati a questa commessa.',
+            + 'Alla conferma i C/L passano dalla sede al reparto, riservati a questa riga d’ordine.',
           onclick: () => apriRichiestaTerzista(o, renderMancanti, { terzista: repartoId() }) }, '↗ Prepara per il reparto'));
       }
     }
@@ -22063,11 +22063,11 @@ function openOperazioneModal(o, opts) {
       et('Codice'), et('Descrizione'), et('Per pz', 'text-align:right;'),
       et('Necessari', 'text-align:right;'),
       ...(conResto ? [el('span', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;text-align:right;',
-          title:'Già dato ai terzisti o portato in reparto per questa commessa' }, 'Dati'),
+          title:'Già dato ai terzisti o portato in reparto per questa riga d’ordine' }, 'Dati'),
         el('span', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;text-align:right;',
-          title:'Quanto la commessa chiede ancora allo scaffale: necessari − dati, mai più di quanto chiedono i pezzi ancora da fare' }, 'Restano')] : []),
+          title:'Quanto la riga d’ordine chiede ancora allo scaffale: necessari − dati, mai più di quanto chiedono i pezzi ancora da fare' }, 'Restano')] : []),
       el('span', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;text-align:right;',
-        title:'Giacenza del codice in sede (' + giacDi.fonte + '), per tutte le commesse: lo stato dice quanta ne tocca a questa' }, 'Giacenza'),
+        title:'Giacenza del codice in sede (' + giacDi.fonte + '), per tutte le righe d’ordine: lo stato dice quanta ne tocca a questa' }, 'Giacenza'),
       et('UM'), et('Stato')));
 
     const celleStato = new Map();
@@ -22100,11 +22100,11 @@ function openOperazioneModal(o, opts) {
       }
       // VARIANTE DELL'ORDINE (24 nov): la riga non e' quella della distinta.
       if (r.variante === 'aggiunto') cellaCod.append(el('span', { class:'sub', style:'font-size:10px;color:var(--grn);',
-        title:'Aggiunto su questa commessa: non è nella distinta del prodotto' }, '+ aggiunto sull’ordine'));
+        title:'Aggiunto su questa riga d’ordine: non è nella distinta del prodotto' }, '+ aggiunto sull’ordine'));
       else if (r.variante === 'sostituito' || r.al_posto_di) cellaCod.append(el('span', { class:'sub', style:'font-size:10px;color:var(--or);',
-        title:'Sostituito su questa commessa: nella distinta del prodotto c’è ' + (r.al_posto_di || '') }, '⇄ al posto di ' + (r.al_posto_di || '?')));
+        title:'Sostituito su questa riga d’ordine: nella distinta del prodotto c’è ' + (r.al_posto_di || '') }, '⇄ al posto di ' + (r.al_posto_di || '?')));
       else if (r.variante === 'quantita') cellaCod.append(el('span', { class:'sub', style:'font-size:10px;color:var(--or);',
-        title:'Quantità cambiata su questa commessa' }, '✎ distinta ' + (r.qta_pz_distinta != null ? nf(r.qta_pz_distinta) + '/pz' : 'diversa')));
+        title:'Quantità cambiata su questa riga d’ordine' }, '✎ distinta ' + (r.qta_pz_distinta != null ? nf(r.qta_pz_distinta) + '/pz' : 'diversa')));
       // Clic sulla riga = scheda del codice (19 nov, Nico: al posto del 📇).
       const dR = datoRiga.get(iRiga) || 0, rR = restaRiga.get(iRiga) || 0;
       const rigaEl = el('div', { style: COLR + 'padding:4px 0;border-bottom:1px solid var(--brd);cursor:pointer;',
@@ -22175,7 +22175,7 @@ function openOperazioneModal(o, opts) {
           const chi = datoChi.get(chiaveCodice(codice));
           cella.textContent = chi && chi.size ? '✓ dato a ' + [...chi].join(', ') : '✓ niente da prendere';
           cella.style.color = 'var(--mut)';
-          cella.title = chi && chi.size ? 'Già dato per questa commessa: dallo scaffale non serve più niente'
+          cella.title = chi && chi.size ? 'Già dato per questa riga d’ordine: dallo scaffale non serve più niente'
             : 'I pezzi ancora da fare non chiedono altro materiale';
           return;
         }
@@ -22279,7 +22279,7 @@ function openOperazioneModal(o, opts) {
   function renderFasiComm() {
     fasiWrapComm.innerHTML = '';
     if (fasiComm.length === 0) {
-      let msg = 'Nessuna lavorazione in anagrafica: la commessa usa il solo tempo pagato.';
+      let msg = 'Nessuna lavorazione in anagrafica: la riga d’ordine usa il solo tempo pagato.';
       if (isNew) {
         let selId = null;
         try {
@@ -22294,10 +22294,10 @@ function openOperazioneModal(o, opts) {
     fasiComm.forEach((f, i) => {
       const tipo = state.tipiLav.find(t => t.id === f.tipo_lavorazione_id);
       const fonte = f._fonte === 'storico'
-        ? 'media storica' + (f._nComm ? ' · ' + f._nComm + (f._nComm === 1 ? ' commessa' : ' commesse') : '')
+        ? 'media storica' + (f._nComm ? ' · ' + f._nComm + (f._nComm === 1 ? ' riga d’ordine' : ' righe d’ordine') : '')
         : (f._fonte === 'template'
           ? 'manuale da anagrafica'
-          : '⚠ solo su questa commessa (non più in anagrafica)');
+          : '⚠ solo su questa riga d’ordine (non più in anagrafica)');
       fasiWrapComm.append(el('div', { style:'display:flex;gap:10px;align-items:center;margin:6px 0;' },
         el('span', { class:'sub', style:'width:20px;flex-shrink:0;' }, '#' + (i + 1)),
         el('span', { style:'width:10px;height:10px;border-radius:2px;flex-shrink:0;background:' + (tipo?.colore || '#6b6b64') + ';' }),
@@ -22488,7 +22488,7 @@ function openOperazioneModal(o, opts) {
     if (!art) return null;
     return el('div', { style:'margin-top:6px;' },
       el('button', { type:'button', class:'btnsm',
-        title:'Apre la scheda articolo: le lavorazioni si modificano lì. Valgono per questa commessa (al salvataggio) e per le future.',
+        title:'Apre la scheda articolo: le lavorazioni si modificano lì. Valgono per questa riga d’ordine (al salvataggio) e per le future.',
         // Anche di qui si lascia la scheda: `openArticoloModal` passa da
         // `openModal`, che svuota la radice dei modal e si porta via questa
         // commessa con tutto quello che c'e scritto dentro. Prima si chiede.
@@ -22502,7 +22502,7 @@ function openOperazioneModal(o, opts) {
       fasiWrapComm, notaConfrontoComm, btnFasiAnagrafica,
       el('div', { class:'sub', style:'margin-top:4px;' },
         'Gestite in automatico dall\'anagrafica: media storica dei consuntivi, valori manuali solo per i tipi senza storico. '
-        + 'Si riallineano a questa commessa quando la salvi. La somma dovrebbe stare entro il tempo pagato.')),
+        + 'Si riallineano a questa riga d’ordine quando la salvi. La somma dovrebbe stare entro il tempo pagato.')),
     el('div', { class:'field' }, el('label', {}, 'Addetti previsti'),
       addSelectedWrap, addDropWrap,
       el('div', { class:'sub', style:'margin-top:4px;' },
@@ -22573,7 +22573,7 @@ function openOperazioneModal(o, opts) {
       const riga = (et, val, stile) => el('div', { style:'display:flex;justify-content:space-between;gap:16px;padding:2px 0;' + (stile || '') },
         el('span', { style:'color:var(--mut);' }, et), el('span', { style:'font-weight:600;' }, val));
       const box = el('div', { style:'background:var(--sur2);border:1px solid var(--brd);border-radius:4px;padding:10px 12px;font-family:monospace;font-size:12px;margin:14px 0 10px;max-width:560px;' },
-        el('div', { style:'color:var(--mut);font-size:11px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px;' }, 'Conto della commessa'),
+        el('div', { style:'color:var(--mut);font-size:11px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px;' }, 'Conto della riga d’ordine'),
         riga('Prezzo totale', fE(c.prezzo)));
       c.fornitori.forEach(f => box.append(riga('− ' + f.nome
           + (f.fonte === 'concordato' ? ' (ordine)'
@@ -23569,8 +23569,8 @@ function openOperazioneModal(o, opts) {
       + [...arriviDaDdtCommessa(o).values()].filter(q => q.manca > 0).length;
     if (n) {
       tabBtns.mat.textContent = 'Ciclo produttivo ⚠' + n;
-      tabBtns.mat.title = n === 1 ? 'Manca 1 codice a questa commessa'
-        : 'Mancano ' + n + ' codici a questa commessa';
+      tabBtns.mat.title = n === 1 ? 'Manca 1 codice a questa riga d’ordine'
+        : 'Mancano ' + n + ' codici a questa riga d’ordine';
     }
   }
 
@@ -23622,9 +23622,9 @@ function openOperazioneModal(o, opts) {
           const nomi = sessAperte.map(s =>
             state.utenti.find(u => u.id === s.utente_id)?.nome || '?').join(', ');
           const ok = confirm(
-            `⚠ Su questa commessa ${sessAperte.length === 1 ? 'c\'è 1 sessione di lavoro APERTA' : 'ci sono ' + sessAperte.length + ' sessioni di lavoro APERTE'}:\n`
+            `⚠ Su questa riga d’ordine ${sessAperte.length === 1 ? 'c\'è 1 sessione di lavoro APERTA' : 'ci sono ' + sessAperte.length + ' sessioni di lavoro APERTE'}:\n`
             + nomi + '\n\n'
-            + `Confermando, le sessioni verranno chiuse adesso (le ore restano registrate) e la commessa passerà a "${OP_STATI[nuovoStato]?.label || nuovoStato}".\n\n`
+            + `Confermando, le sessioni verranno chiuse adesso (le ore restano registrate) e la riga d’ordine passerà a "${OP_STATI[nuovoStato]?.label || nuovoStato}".\n\n`
             + 'Annulla se preferisci che gli operatori terminino prima dal kiosk.');
           if (!ok) return;
           const oraISO = new Date().toISOString();
@@ -23850,7 +23850,7 @@ function openOperazioneModal(o, opts) {
             const gen = await autoGeneraFasiDaMedia(data);
             if (gen && gen.creato > 0) {
               toast(gen.debole
-                ? '⚠ Lavorazioni generate da storico/anagrafica (media debole: 1 sola commessa)'
+                ? '⚠ Lavorazioni generate da storico/anagrafica (media debole: 1 sola riga d’ordine)'
                 : 'Lavorazioni generate automaticamente da storico/anagrafica');
             }
           } catch (e) { /* best-effort: l'automatismo non deve mai bloccare il salvataggio */ }
@@ -23879,7 +23879,7 @@ function openOperazioneModal(o, opts) {
             toast('Addetti salvati, ma non propagati al gruppo: ' + prop.error.message, 'err');
           } else if (prop.toccate > 0) {
             toast('Addetti applicati anche alle altre ' + prop.toccate
-              + (prop.toccate === 1 ? ' commessa' : ' commesse') + ' del gruppo'
+              + (prop.toccate === 1 ? ' riga d’ordine' : ' righe d’ordine') + ' del gruppo'
               + (prop.saltate ? ' · ' + prop.saltate + ' assegnazioni per lavorazione saltate (lavorazione assente lì)' : ''));
           }
         } catch (e) { toast('Addetti salvati, ma propagazione al gruppo non riuscita', 'err'); }
@@ -23975,7 +23975,7 @@ async function deleteOperazione(o) {
   if (sessAperte.length > 0) {
     const nomi = sessAperte.map(s =>
       state.utenti.find(u => u.id === s.utente_id)?.nome || '?').join(', ');
-    if (!confirm(`⚠ Su questa commessa ${sessAperte.length === 1 ? 'c\'è 1 sessione APERTA' : 'ci sono ' + sessAperte.length + ' sessioni APERTE'} (${nomi}).\n\nConfermando verranno chiuse adesso e poi potrai eliminare la commessa.`)) return;
+    if (!confirm(`⚠ Su questa riga d’ordine ${sessAperte.length === 1 ? 'c\'è 1 sessione APERTA' : 'ci sono ' + sessAperte.length + ' sessioni APERTE'} (${nomi}).\n\nConfermando verranno chiuse adesso e poi potrai eliminare la riga d’ordine.`)) return;
     const oraISO = new Date().toISOString();
     for (const s of sessAperte) {
       const { data: chiusa, error: eCh } = await sb.from('sessioni_lavoro')
@@ -24126,7 +24126,7 @@ function openPrelievoModal(p, refresh) {
   body.append(
     el('div', { class:'field' }, el('label', {}, 'Data e ora'), inpData),
     el('div', { class:'field' }, el('label', {}, 'Operatore'), selUte),
-    el('div', { class:'field' }, el('label', {}, 'Commessa'), selOp),
+    el('div', { class:'field' }, el('label', {}, 'Riga d’ordine'), selOp),
     el('div', { class:'field' }, el('label', {}, 'Articolo (anagrafica)'), selArt),
     el('div', { class:'field' }, el('label', {}, 'Codice scansionato'), inpCod),
     el('div', { class:'field' }, el('label', {}, 'Quantità'), inpQta),
@@ -24360,7 +24360,7 @@ function renderStorico(root) {
   puntChips.append(el('div', {
     class: 'chip' + (filtroSfora ? ' act' : ''),
     style: filtroSfora ? 'border-color:var(--red);color:var(--red);' : '',
-    title: 'Mostra solo le commesse il cui consuntivo ha superato il tempo pagato',
+    title: 'Mostra solo le righe d’ordine il cui consuntivo ha superato il tempo pagato',
     onclick: () => { state.stoSfora = !state.stoSfora; renderTab('storico'); }
   }, '⚠ Sforate pagato'));
   root.append(puntChips);
@@ -24471,7 +24471,7 @@ function renderStorico(root) {
       // Senza data non si inventa niente: si dichiara che non è registrata.
       // Sono le commesse caricate all'avvio del gestionale, già chiuse allora.
       el('td', { class:'mono', style: s._senzaSpedizione ? 'color:var(--mut);' : '',
-        title: s._senzaSpedizione ? 'Spedizione mai registrata: la commessa è stata caricata già chiusa' : '' },
+        title: s._senzaSpedizione ? 'Spedizione mai registrata: la riga d’ordine è stata caricata già chiusa' : '' },
         s.data ? fmtIT(s.data) : 'non registrata'),
       el('td', { class:'mono' }, op?.numero_ordine || '—'),
       el('td', { class:'mono', style:'color:var(--mut);' }, op?.pos || '—'),
@@ -24485,7 +24485,7 @@ function renderStorico(root) {
       // Qtà = totale spedito della commessa. Se le spedizioni sono state più
       // d'una lo si dice, così il numero non sembra quello di un evento solo.
       el('td', { class:'tr mono', style:'font-weight:600;',
-        title: s._nSped > 1 ? s._nSped + ' spedizioni parziali: apri la commessa per il dettaglio' : '' },
+        title: s._nSped > 1 ? s._nSped + ' spedizioni parziali: apri la riga d’ordine per il dettaglio' : '' },
         String(s.quantita || 0) + (s._nSped > 1 ? ' *' : '')),
       el('td', { class:'mono' }, op?.scadenza ? fmtIT(op.scadenza) : '—'),
       el('td', { class:'mono' }, s.ddt || '—'),
@@ -24566,23 +24566,23 @@ function fattiPerStato(op, nuovoStato) {
 
   if (nuovoStato === 'completata' && residuo > 0) {
     const ok = confirm(
-      `Questa commessa ha ancora ${residuo} pz da produrre (${prodotto}/${qtaOrd} pz).\n\n`
+      `Questa riga d’ordine ha ancora ${residuo} pz da produrre (${prodotto}/${qtaOrd} pz).\n\n`
       + `Completandola verrà registrato in automatico un lotto di produzione di ${residuo} pz `
-      + `(data odierna) per chiudere la commessa.\n\n`
+      + `(data odierna) per chiudere la riga d’ordine.\n\n`
       + `Vuoi procedere?`);
     if (!ok) return { ok: false };
     return { ok: true, spedizione: null, lotto: {
       operazione_id: op.id, data: oggi, quantita: residuo, ddt: null,
-      nota: 'Chiusura automatica commessa', creato_da: chiOra } };
+      nota: 'Chiusura automatica riga d’ordine', creato_da: chiOra } };
   }
 
   // SPEDIZIONI SOLO DAI DDT (30 nov, Nico: "per ora toglierei la possibilita' di spedire
   // dall'ordine"). Prima qui «spedita» creava una spedizione senza DDT (e il lotto che
   // mancava): ora lo stato «spedita» e' solo conseguenza del DDT in Documenti.
   if (nuovoStato === 'spedita' && daSpedire > 0) {
-    alert('Lo stato non cambia: di questa commessa risultano spediti ' + spedito + '/' + qtaOrd + ' pz.\n\n'
+    alert('Lo stato non cambia: di questa riga d’ordine risultano spediti ' + spedito + '/' + qtaOrd + ' pz.\n\n'
       + 'Le spedizioni nascono dal DDT: Documenti → «＋ DDT in uscita» (dagli ordini del cliente). '
-      + 'Quando il DDT copre tutti i pezzi, la commessa diventa «spedita» da sola.');
+      + 'Quando il DDT copre tutti i pezzi, la riga d’ordine diventa «spedita» da sola.');
     return { ok: false };
   }
   return vuoto;
@@ -24628,8 +24628,8 @@ async function quickStato(op, nuovoStato) {
   // aperta → propongo di completarla. ──
   if ((nuovoStato === 'aperta' || nuovoStato === 'sospesa') && qtaOrd > 0 && residuo === 0) {
     const ok = confirm(
-      `Tutto il materiale di questa commessa è già stato prodotto (${prodotto}/${qtaOrd} pz).\n\n`
-      + `Una commessa interamente prodotta non può restare ${nuovoStato === 'aperta' ? 'aperta' : 'sospesa'}.\n\n`
+      `Tutto il materiale di questa riga d’ordine è già stato prodotto (${prodotto}/${qtaOrd} pz).\n\n`
+      + `Una riga d’ordine interamente prodotta non può restare ${nuovoStato === 'aperta' ? 'aperta' : 'sospesa'}.\n\n`
       + `Vuoi marcarla come COMPLETATA?`
     );
     if (ok) { return quickStato(op, 'completata'); }
@@ -24663,7 +24663,7 @@ async function quickStato(op, nuovoStato) {
     if (fatti.lotto) scritti.push('prodotti ' + fatti.lotto.quantita + ' pz');
     if (fatti.spedizione) scritti.push('spediti ' + fatti.spedizione.quantita + ' pz');
     if (scritti.length) {
-      toast(scritti.join(' e ') + ' · commessa '
+      toast(scritti.join(' e ') + ' · riga d’ordine '
         + (OP_STATI[nuovoStato]?.label || nuovoStato).toLowerCase(), 'ok');
     } else {
       toast('Stato aggiornato: ' + (OP_STATI[nuovoStato]?.label || nuovoStato), 'ok');
@@ -24695,7 +24695,7 @@ async function quickFixStatoSpedita(o) {
   }).eq('id', o.id).select().single();
   if (error) return toast('Errore aggiornamento stato: ' + error.message, 'err');
   state.operazioni = state.operazioni.map(x => x.id === o.id ? opAgg : x);
-  toast('Commessa marcata SPEDITA · ora è nello Storico', 'ok');
+  toast('Riga d’ordine marcata SPEDITA · ora è nello Storico', 'ok');
   renderTab(state.currentTab);
 }
 
@@ -24720,12 +24720,12 @@ function quickRegistraSpedizione(o) {
       // resta in Pianificazione invece di andare in Storico.
       if (o.stato !== 'spedita') {
         const ok = confirm(
-          'Questa commessa risulta già spedita per intero (' + totSped + '/' + qtaOrd + ' pz), '
+          'Questa riga d’ordine risulta già spedita per intero (' + totSped + '/' + qtaOrd + ' pz), '
           + 'ma il suo stato è ancora "' + (OP_STATI[o.stato]?.label || o.stato) + '".\n\n'
           + 'Vuoi marcarla come SPEDITA così va in Storico?');
         if (ok) quickFixStatoSpedita(o);
       } else {
-        toast('Questa commessa è già stata spedita per intero.', 'err');
+        toast('Questa riga d’ordine è già stata spedita per intero.', 'err');
       }
     } else {
       toast('Nulla in magazzino da spedire. Registra prima la produzione.', 'err');
@@ -24735,7 +24735,7 @@ function quickRegistraSpedizione(o) {
 
   // SPEDIZIONI SOLO DAI DDT (30 nov): la spedizione rapida dalla lista non scrive piu'.
   alert('Le spedizioni nascono dal DDT: Documenti → «＋ DDT in uscita» (dagli ordini del cliente).\n\n'
-    + 'Pronti da spedire: ' + pronti + ' pz. Quando il DDT copre tutti i pezzi, la commessa diventa «spedita» da sola.');
+    + 'Pronti da spedire: ' + pronti + ' pz. Quando il DDT copre tutti i pezzi, la riga d’ordine diventa «spedita» da sola.');
 }
 
 // Alias compatibilità: tutti i call site esistenti continuano a funzionare.
@@ -26939,7 +26939,7 @@ function kioskFasiUtente(uid, opId) {
     return {
       fase_id: r.fase_id || null,
       ordine: f ? (f.ordine || 0) : 0,
-      nome: t?.nome || (r.fase_id ? 'Lavorazione' : 'Tutta la commessa'),
+      nome: t?.nome || (r.fase_id ? 'Lavorazione' : 'Tutta la riga d’ordine'),
       colore: t?.colore || '#6b6b64',
       fatta: !!r.completata_il,
     };
@@ -27196,7 +27196,7 @@ async function kioskFineFase(sess) {
     const durataS = res.elapsed;
     const h = Math.floor(durataS / 3600), m = Math.floor((durataS % 3600) / 60);
     const dur = (h > 0 ? h + 'h ' + m + 'm' : m + ' min')
-      + (res.gruppoN > 1 ? ' · diviso su ' + res.gruppoN + ' commesse del gruppo' : '');
+      + (res.gruppoN > 1 ? ' · diviso su ' + res.gruppoN + ' righe d’ordine del gruppo' : '');
     if (markOk) {
       const f = (state.opFasi || []).find(ff => ff.id === fid);
       const t = f && state.tipiLav.find(tt => tt.id === f.tipo_lavorazione_id);
@@ -27209,7 +27209,7 @@ async function kioskFineFase(sess) {
         const restano = conFasiVere.filter(r => !r.fatta).map(r => r.nome);
         extra = restano.length
           ? '\nTi resta: ' + restano.join(', ')
-          : '\n✓ Hai chiuso tutte le tue lavorazioni su questa commessa';
+          : '\n✓ Hai chiuso tutte le tue lavorazioni su questa riga d’ordine';
       }
       kioskShowDone({ title: 'Lavorazione completata ✓', detail: (t?.nome || 'Lavorazione') + '\nDurata: ' + dur + extra, ok: true });
     } else {
@@ -27701,7 +27701,7 @@ function kioskOpCard(o, opts = {}) {
     // ai pezzi (lavoro previsto), non in parti uguali.
     const voci = o._gruppoMembri.map(m => (m.numero_ordine || '—') + ' (' + (m.quantita ?? '?') + 'pz)');
     gruppoBanner = el('div', { class:'kop-gruppo-banner',
-      title:'Timbrando qui il tempo si divide sulle ' + voci.length + ' commesse in proporzione ai pezzi' },
+      title:'Timbrando qui il tempo si divide sulle ' + voci.length + ' righe d’ordine in proporzione ai pezzi' },
       '⊞ Gruppo di ' + voci.length + ' — tempo diviso per pezzi su: ' + voci.join('  ·  '));
   }
   const children = [ gruppoBanner, kioskInfoBlock(o), noteRow, fasiStrip, footer, progBar ];
@@ -27861,12 +27861,12 @@ function kioskRenderMateriali() {
     const dichiarata = !!o.senza_distinta;
     root.append(el('div', { class:'kmat-avviso' + (dalCliente || dichiarata ? '' : ' warn') },
       dichiarata
-        ? 'Dichiarata senza distinta: per questa commessa non c\'è una lista materiali '
+        ? 'Dichiarata senza distinta: per questa riga d’ordine non c\'è una lista materiali '
           + 'da preparare. Non manca nulla.'
       : dalCliente
-        ? 'Materiale fornito dal cliente: questa commessa non ha una lista perché non c\'è '
+        ? 'Materiale fornito dal cliente: questa riga d’ordine non ha una lista perché non c\'è '
           + 'niente da prelevare. Non manca nulla.'
-        : 'Questa commessa non ha ancora la sua lista materiali. '
+        : 'Questa riga d’ordine non ha ancora la sua lista materiali. '
           + 'Chiedi in ufficio prima di partire.'));
     return;
   }
@@ -27895,7 +27895,7 @@ function kioskRenderMateriali() {
           : r.mancano + (r.mancano === 1 ? ' componente manca' : ' componenti mancano')
             + ' su ' + r.totale),
         el('div', { class:'kmat-verdetto-sub' }, ok
-          ? 'Il magazzino copre questa commessa. Puoi partire.'
+          ? 'Il magazzino copre questa riga d’ordine. Puoi partire.'
           : 'Qui sotto in cima, in rosso. La mossa è dell\'ufficio: segnalalo, non ordinare da solo.'))));
 
     // ── La dichiarazione dell'ufficio, e la contraddizione se c'e' ──
@@ -27970,20 +27970,20 @@ function kioskEsitoMateriali(op) {
     // come un dato mancante e manda a chiedere.
     if (op && op.senza_distinta) {
       return { testo:'senza distinta', colore:'var(--mut)', manca:false,
-        titolo:'Dichiarata senza distinta: per questa commessa non c\'è una lista '
+        titolo:'Dichiarata senza distinta: per questa riga d’ordine non c\'è una lista '
           + 'materiali da preparare.' };
     }
     return materialeDalCliente(op && op.cliente_id)
       ? { testo:'dal cliente', colore:'var(--mut)', manca:false,
           titolo:'Materiale fornito dal cliente: non c\'è niente da prelevare.' }
       : { testo:'nessuna lista', colore:'var(--mut)', manca:false,
-          titolo:'Questa commessa non ha ancora la sua lista materiali.' };
+          titolo:'Questa riga d’ordine non ha ancora la sua lista materiali.' };
   }
   const r = kioskContoMateriali(op);
   if (!r) return { testo:'giacenze non lette', colore:'var(--yel)', manca:false,
     titolo:'Non ho le giacenze del magazzino: non posso dire se manca qualcosa.' };
   if (!r.mancano) return { testo:'✓ ' + r.totale + ' disponibili', colore:'var(--grn)', manca:false,
-    titolo:'Il magazzino copre tutti i ' + r.totale + ' componenti di questa commessa.' };
+    titolo:'Il magazzino copre tutti i ' + r.totale + ' componenti di questa riga d’ordine.' };
   // Nel titolo i primi codici che mancano: chi passa sopra alla card vuole
   // sapere QUALI, non solo quanti.
   const quali = r.voci.filter(v => v.st.manca > 0).slice(0, 8)
@@ -27991,7 +27991,7 @@ function kioskEsitoMateriali(op) {
   return { testo:'⚠ ' + r.mancano + (r.mancano === 1 ? ' manca' : ' mancano'),
     colore:'var(--red)', manca:true,
     titolo: r.mancano + (r.mancano === 1 ? ' componente su ' : ' componenti su ')
-      + r.totale + (r.mancano === 1 ? ' manca' : ' mancano') + ' a questa commessa:\n\n'
+      + r.totale + (r.mancano === 1 ? ' manca' : ' mancano') + ' a questa riga d’ordine:\n\n'
       + quali.join('\n') + (r.mancano > 8 ? '\n… e altri ' + (r.mancano - 8) : '') };
 }
 
@@ -28170,7 +28170,7 @@ async function kioskAvviaSessione(tipoId, faseId) {
   if (tipoChiedeDescrizione(tipo)) {
     const r = await kioskNotaSchermata({
       titolo: tipo.nome + ': cosa fai?',
-      sottotitolo: (o.numero_ordine || 'Commessa') + (o.pos ? ' / ' + o.pos : '')
+      sottotitolo: (o.numero_ordine || 'Riga d’ordine') + (o.pos ? ' / ' + o.pos : '')
         + ' — scrivi che tipo di lavoro stai facendo. Senza, il timbro non parte.',
       placeholder: 'Es. modifica cablaggio QE, sostituzione morsettiera…',
       azioni: [
@@ -28198,7 +28198,7 @@ async function kioskAvviaSessione(tipoId, faseId) {
       const fObj = (state.opFasi || []).find(ff => ff.id === fid);
       const tObj = fObj && state.tipiLav.find(tt => tt.id === fObj.tipo_lavorazione_id);
       const nf = tObj?.nome || 'questa lavorazione';
-      const ok = confirm('Hai già marcato finita la lavorazione "' + nf + '" su questa commessa.\n\n'
+      const ok = confirm('Hai già marcato finita la lavorazione "' + nf + '" su questa riga d’ordine.\n\n'
         + 'Vuoi riaprirla e ricominciare a timbrarci?');
       if (!ok) { kioskGoToTipo(); return; }
     }
@@ -28530,7 +28530,7 @@ function kioskRenderAttiva() {
     card.append(
       o ? kioskInfoBlock(o)
         : el('div', { class:'kiosk-attiva-cliente' },
-            '⚠ Commessa non più disponibile',
+            '⚠ Riga d’ordine non più disponibile',
             el('div', { style:'font-size:12px;color:var(--mut);font-weight:400;margin-top:6px;' },
               'Probabilmente è stata completata o spedita dal gestionale mentre lavoravi. '
               + 'Termina pure la sessione: le ore restano registrate.')),
@@ -28663,7 +28663,7 @@ async function kioskStopSessione(sess, modalita) {
       const h = Math.floor(durataS / 3600);
       const m = Math.floor((durataS % 3600) / 60);
       const durStr = (h > 0 ? h+'h '+m+'m' : m+' min')
-        + (res.gruppoN > 1 ? ' · diviso su ' + res.gruppoN + ' commesse del gruppo' : '');
+        + (res.gruppoN > 1 ? ' · diviso su ' + res.gruppoN + ' righe d’ordine del gruppo' : '');
       kioskShowDone({ title: 'Sessione sospesa', detail: 'Durata: ' + durStr, ok: true });
     } else {
       // Switch: vai a lista operazioni per scegliere nuova
@@ -28700,14 +28700,14 @@ function renderAnalisiClienti(root) {
   const righe = analisiClienti();
   root.append(el('div', { class:'toolbar' }, el('h2', {}, 'Analisi clienti')));
   root.append(el('div', { class:'sub', style:'margin:-4px 0 14px;max-width:900px;' },
-    'Base dati: commesse spedite/completate con almeno 1h timbrata, calcolo live dai timbri. '
+    'Base dati: righe d’ordine spedite/completate con almeno 1h timbrata, calcolo live dai timbri. '
     + 'Reale/pagato: ×1,00 = il tempo pagato regge; sopra = il cliente costa più di quanto paga (rosso da ×1,05). '
-    + '€/h: ricavo ÷ ore timbrate, calcolato solo sulle sue commesse con prezzo. '
-    + 'Ripartizione: quota media del tipo di lavorazione; il ± dice quanto balla da commessa a commessa. '
+    + '€/h: ricavo ÷ ore timbrate, calcolato solo sulle sue righe d’ordine con prezzo. '
+    + 'Ripartizione: quota media del tipo di lavorazione; il ± dice quanto balla da riga d’ordine a riga d’ordine. '
     + 'Prezzi vs consuntivo: quanto varrebbe ogni articolo alle ore realmente timbrate × tariffa del cliente; '
-    + '⚠ = una sola commessa alle spalle, indicativo.'));
+    + '⚠ = una sola riga d’ordine alle spalle, indicativo.'));
   if (!righe.length) {
-    root.append(el('div', { class:'empty' }, 'Nessuna commessa chiusa con timbri.'));
+    root.append(el('div', { class:'empty' }, 'Nessuna riga d’ordine chiusa con timbri.'));
     return;
   }
   righe.forEach(r => {
@@ -28718,7 +28718,7 @@ function renderAnalisiClienti(root) {
       const col = r.ratio > 1.05 ? 'var(--red)' : (r.ratio < 0.95 ? 'var(--grn)' : 'var(--txt)');
       ratioEl = el('span', {
         style:'font-family:JetBrains Mono,monospace;font-weight:700;font-size:15px;color:' + col + ';',
-        title:'Ore timbrate / ore pagate, media sulle sue commesse chiuse',
+        title:'Ore timbrate / ore pagate, media sulle sue righe d’ordine chiuse',
       }, 'reale/pagato ×' + r.ratio.toFixed(2).replace('.', ','));
     }
     // €/ora incassati: ricavo ÷ ore timbrate, solo commesse con prezzo.
@@ -28726,11 +28726,11 @@ function renderAnalisiClienti(root) {
     let euroOraEl = null;
     if (r.euroOra != null) {
       const copertura = r.nConPrezzo < r.nCommesse
-        ? ' (su ' + r.nConPrezzo + (r.nConPrezzo === 1 ? ' commessa' : ' commesse') + ' con prezzo)'
+        ? ' (su ' + r.nConPrezzo + (r.nConPrezzo === 1 ? ' riga d’ordine' : ' righe d’ordine') + ' con prezzo)'
         : '';
       euroOraEl = el('span', {
         style:'font-family:JetBrains Mono,monospace;font-weight:700;font-size:15px;',
-        title:'Ricavo ÷ ore timbrate, solo sulle sue commesse chiuse con prezzo',
+        title:'Ricavo ÷ ore timbrate, solo sulle sue righe d’ordine chiuse con prezzo',
       },
         r.euroOra.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €/h',
         copertura ? el('span', { class:'sub', style:'font-weight:400;font-size:11px;' }, copertura) : null);
@@ -28739,12 +28739,12 @@ function renderAnalisiClienti(root) {
     card.append(el('div', { style:'display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;' },
       el('span', { style:'font-weight:700;font-size:14px;' }, cli?.nome || '—'),
       el('span', { class:'sub' },
-        r.nCommesse + (r.nCommesse === 1 ? ' commessa chiusa' : ' commesse chiuse')
+        r.nCommesse + (r.nCommesse === 1 ? ' riga d’ordine chiusa' : ' righe d’ordine chiuse')
         + ' · ' + r.oreReali.toFixed(1).replace('.', ',') + 'h timbrate'
         + (r.orePagate > 0 ? ' su ' + r.orePagate.toFixed(1).replace('.', ',') + 'h pagate' : '')),
       ratioEl,
       euroOraEl,
-      debole ? el('span', { style:'color:var(--yel);font-size:11px;' }, '⚠ dati deboli (meno di 3 commesse)') : null,
+      debole ? el('span', { style:'color:var(--yel);font-size:11px;' }, '⚠ dati deboli (meno di 3 righe d’ordine)') : null,
     ));
     const wrap = el('div', { style:'margin-top:8px;display:flex;flex-direction:column;gap:4px;' });
     r.tipi.forEach(t => {
@@ -28775,7 +28775,7 @@ function renderAnalisiClienti(root) {
           sommario: 'Prezzi vs consuntivo — ' + sc.length
             + (sc.length === 1 ? ' articolo' : ' articoli')
             + (fuori ? ' · ' + fuori + ' oltre ±20%' : ' · tutti entro ±20%')
-            + (deboli ? ' · ' + deboli + ' su una sola commessa' : ''),
+            + (deboli ? ' · ' + deboli + ' su una sola riga d’ordine' : ''),
           debole: deboli === sc.length,
           righe: sc.map(x => {
             const art = state.articoli.find(a => a.id === x.articoloId);
@@ -28783,7 +28783,7 @@ function renderAnalisiClienti(root) {
               titolo: (art?.codice || '—') + (x.debole ? ' ⚠' : ''),
               meta: fmtE(x.prezzo) + ' oggi · ' + x.minPz.toLocaleString('it-IT',
                   { maximumFractionDigits: 0 }) + ' min/pz timbrati · '
-                + x.nCommesse + (x.nCommesse === 1 ? ' commessa' : ' commesse'),
+                + x.nCommesse + (x.nCommesse === 1 ? ' riga d’ordine' : ' righe d’ordine'),
               valore: fmtE(x.suggerito) + '  ' + pc(x.scarto),
             };
           }),
@@ -29080,7 +29080,7 @@ function openCartellinoExportModal() {
   ));
   const body = el('div', { class:'mbody' });
   body.append(el('div', { class:'sub', style:'margin-bottom:12px;' },
-    'Periodo da esportare. Include commesse e attività extra di tutti gli operatori. '
+    'Periodo da esportare. Include righe d’ordine e attività extra di tutti gli operatori. '
     + 'Due fogli: dettaglio attività e riepilogo giornaliero per operatore.'));
 
   const inDa = el('input', { type:'date', value: toLocalISO(primoMese) });
@@ -29152,7 +29152,7 @@ function cartellinoExportExcel(fromISO, toISO) {
     return {
       'Data':                  fmtIT(toLocalISO(ini)),
       'Operatore':             nomeOp(s.utente_id),
-      'Tipo':                  d.isAttivitaExtra ? 'Attività extra' : 'Commessa',
+      'Tipo':                  d.isAttivitaExtra ? 'Attività extra' : 'Riga d’ordine',
       'Cliente':               d.isAttivitaExtra ? '' : (d.cliente?.nome || ''),
       'Numero ordine':         d.isAttivitaExtra ? '' : (d.op?.numero_ordine || ''),
       'Numero OP':             d.isAttivitaExtra ? '' : (d.op?.numero_op || ''),
@@ -29165,7 +29165,7 @@ function cartellinoExportExcel(fromISO, toISO) {
       'Fine':                  fin ? (z(fin.getHours()) + ':' + z(fin.getMinutes())) : 'in corso',
       'Ore':                   +(sec / 3600).toFixed(2),
       'Note':                  _exportClean(s.note),
-      'Note commessa':         d.isAttivitaExtra ? '' : _exportClean(d.op?.note),
+      'Note riga d’ordine':         d.isAttivitaExtra ? '' : _exportClean(d.op?.note),
     };
   });
 
@@ -29606,7 +29606,7 @@ function renderGanttCommesse(root) {
         + (on
           ? `background:var(--sur2);border:1px solid ${def.color};color:var(--txt);`
           : 'background:transparent;border:1px solid var(--brd);color:var(--mut);opacity:.55;'),
-      title: (on ? 'Nascondi' : 'Mostra') + ' le commesse in stato ' + def.label.toLowerCase(),
+      title: (on ? 'Nascondi' : 'Mostra') + ' le righe d’ordine in stato ' + def.label.toLowerCase(),
       onclick: () => {
         if (statiVis.has(key)) statiVis.delete(key); else statiVis.add(key);
         renderTab('gantt_commesse');
@@ -29621,7 +29621,7 @@ function renderGanttCommesse(root) {
   // ── Ricerca commessa: salta la timeline sulle sue date ed evidenzia le barre ──
   const searchWrap = el('div', { style:'position:relative;margin-left:auto;' });
   const searchInput = el('input', {
-    type:'text', placeholder:'Cerca commessa…', value: state.ganttSearchQ || '',
+    type:'text', placeholder:'Cerca riga d’ordine…', value: state.ganttSearchQ || '',
     style:'font-size:12px;padding:5px 9px;width:210px;',
   });
   const results = el('div', {
@@ -29648,7 +29648,7 @@ function renderGanttCommesse(root) {
     if (q.length < 2) { results.style.display = 'none'; return; }
     const hits = state.operazioni.filter(o => matchOp(o, q)).slice(0, 12);
     if (hits.length === 0) {
-      results.append(el('div', { style:'padding:8px 10px;font-size:12px;color:var(--mut);' }, 'Nessuna commessa'));
+      results.append(el('div', { style:'padding:8px 10px;font-size:12px;color:var(--mut);' }, 'Nessuna riga d’ordine'));
       results.style.display = 'block'; return;
     }
     hits.forEach(o => {
@@ -29941,7 +29941,7 @@ function renderGanttCommesse(root) {
         style: `left:${left}px;width:${width}px;top:${idx*(BAR_H+GAP)}px;`
           + (c.faseTipo && c.faseTipo.colore && !sfora && !c.ritardo ? `background:${c.faseTipo.colore};` : ''),
         title:
-          'Commessa ' + (c.op.numero_ordine || '')
+          'Riga d’ordine ' + (c.op.numero_ordine || '')
           + (cli ? '\nCliente: ' + cli.nome : '')
           + (art ? '\nArticolo: ' + (art.codice || '') : '')
           + (c.faseTipo ? '\nFase: ' + c.faseTipo.nome : '')
@@ -29949,14 +29949,14 @@ function renderGanttCommesse(root) {
               + ' lavorativ' + (c.ritardo === 1 ? 'o' : 'i') + ' — barra ancorata a oggi' : '')
           + '\nQuota operatore: ' + prev.toFixed(1) + ' h'
           + (Math.abs(prevTot - prev) > 0.05
-              ? ' (' + (isFase ? 'lavorazione intera' : 'commessa intera') + ': ' + prevTot.toFixed(1) + ' h)' : '')
+              ? ' (' + (isFase ? 'lavorazione intera' : 'riga d’ordine intera') + ': ' + prevTot.toFixed(1) + ' h)' : '')
           + '\nSuo consuntivo: ' + cons.toFixed(1) + ' h'
           + (prev > 0 ? '  (' + Math.round(perc*100) + '%)' : '')
           + (sfora ? '\n⚠ SFORAMENTO quota: +' + (cons-prev).toFixed(1) + ' h' : '')
           + (attiva ? '\n● sta lavorando ora' : '')
           + '\nLavoro: ' + fmtIT(c.inizio) + ' → ' + fmtIT(c.fine)
           + '\nScadenza: ' + fmtIT(c.scadenza)
-          + '\n(clic per aprire la commessa)',
+          + '\n(clic per aprire la riga d’ordine)',
         onclick: () => { if (typeof openOperazioneModal === 'function') openOperazioneModal(c.op); },
       });
       // riempimento consuntivo
@@ -30278,7 +30278,7 @@ function openSessioneModal(s, onDone) {
       el('div', {}, el('span', { style:'color:var(--mut)' }, 'Numero OP: '), (d.op?.numero_op || '—')),
       el('div', {}, el('span', { style:'color:var(--mut)' }, 'Tipo lavorazione: '), d.tipoLav?.nome || '—'),
       el('div', { style:'white-space:pre-wrap;' },
-        el('span', { style:'color:var(--mut)' }, 'Note commessa: '),
+        el('span', { style:'color:var(--mut)' }, 'Note riga d’ordine: '),
         (d.op?.note || '').trim() || '—'),
     );
   }
@@ -31858,7 +31858,7 @@ function renderTimbriExtra(root) {
   root.innerHTML = '';
   root.append(el('div', { class:'toolbar' }, el('h2', {}, 'Attività extra')));
   root.append(el('div', { class:'sub', style:'margin:-4px 0 14px;max-width:900px;' },
-    'Le ore timbrate fuori dalle commesse: pulizia, manutenzione, riunioni, fermi. '
+    'Le ore timbrate fuori dalle righe d’ordine: pulizia, manutenzione, riunioni, fermi. '
     + 'Il "cosa" sta nell\'attività scelta al kiosk; la nota aggiunge il dettaglio.'));
 
   const tutti = (state.sessioni || []).filter(s => s.attivita_id);
@@ -32100,7 +32100,7 @@ function renderAttivitaExtra(root) {
   }
   root.append(toolbar);
   root.append(el('div', { class:'sub', style:'margin-bottom:14px;' },
-    'Attività che gli operatori possono timbrare al kiosk quando non lavorano su una commessa (pulizia officina, riunioni, formazione, manutenzione mezzi, ecc.).'));
+    'Attività che gli operatori possono timbrare al kiosk quando non lavorano su una riga d’ordine (pulizia officina, riunioni, formazione, manutenzione mezzi, ecc.).'));
 
   if (list.length === 0) {
     root.append(el('div', { class:'empty' },

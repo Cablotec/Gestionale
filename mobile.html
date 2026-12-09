@@ -10,12 +10,12 @@
 <title>Cablotec Mobile</title>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="core/db.js?v=2026-12-09.05"></script>
+<script src="core/db.js?v=2026-12-09.06"></script>
 <!-- Il MOTORE (30 set): il telefono usa le regole del gestionale invece di copiarle. -->
-<script src="domain/calendario.js?v=2026-12-09.05"></script>
-<script src="domain/mezzi.js?v=2026-12-09.05"></script>
-<script src="domain/scheduling.js?v=2026-12-09.05"></script>
-<script src="core/timbri.js?v=2026-12-09.05"></script>
+<script src="domain/calendario.js?v=2026-12-09.06"></script>
+<script src="domain/mezzi.js?v=2026-12-09.06"></script>
+<script src="domain/scheduling.js?v=2026-12-09.06"></script>
+<script src="core/timbri.js?v=2026-12-09.06"></script>
 
 <style>
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap');
@@ -272,7 +272,7 @@ button{font-family:inherit;}
 
 <!-- 2. Home: le mie commesse -->
 <div class="step" id="step-home">
-  <input type="text" class="search" id="home-search" placeholder="🔍 Cerca commessa…">
+  <input type="text" class="search" id="home-search" placeholder="🔍 Cerca riga d’ordine…">
   <div class="scroll" id="home-list"></div>
 </div>
 
@@ -1557,8 +1557,8 @@ function renderHome() {
   const altre = aperte.filter(o => !mieIds.has(o.id) && !conMiaSessione.has(o.id) && matchCommessa(o, q));
 
   // Le mie
-  root.append(elx('div', { class:'sec-hd' }, '⭐ Le tue commesse (' + mie.length + ')'));
-  if (mie.length === 0) root.append(elx('div', { class:'empty' }, q ? 'Nessuna corrispondenza.' : 'Nessuna commessa assegnata a te.'));
+  root.append(elx('div', { class:'sec-hd' }, '⭐ Le tue righe d’ordine (' + mie.length + ')'));
+  if (mie.length === 0) root.append(elx('div', { class:'empty' }, q ? 'Nessuna corrispondenza.' : 'Nessuna riga d’ordine assegnata a te.'));
   else {
     const l = elx('div', { class:'comm-list' });
     mie.forEach(o => l.append(elx('button', { class:'comm-row', onclick: () => goFase(o) }, infoCommessa(o))));
@@ -1579,7 +1579,7 @@ function renderHome() {
 
   // Altre (toggle, oppure sempre visibili se sto cercando)
   if (q || state.vediAltre) {
-    root.append(elx('div', { class:'sec-hd dim' }, 'Altre commesse aperte (' + altre.length + ')'));
+    root.append(elx('div', { class:'sec-hd dim' }, 'Altre righe d’ordine aperte (' + altre.length + ')'));
     if (altre.length === 0) root.append(elx('div', { class:'empty' }, 'Nessuna.'));
     else {
       const l = elx('div', { class:'comm-list' });
@@ -1589,7 +1589,7 @@ function renderHome() {
     if (!q) root.append(elx('button', { class:'toggle-btn', onclick: () => { state.vediAltre = false; renderHome(); } }, 'Nascondi le altre'));
   } else {
     root.append(elx('button', { class:'toggle-btn', onclick: () => { state.vediAltre = true; renderHome(); } },
-      'Vedi tutte le commesse aperte (' + altre.length + ')'));
+      'Vedi tutte le righe d’ordine aperte (' + altre.length + ')'));
   }
 }
 
@@ -1657,7 +1657,7 @@ function goFase(o) {
   }
 
   // Fallback: nessuna fase → tipo lavorazione libero
-  hint.textContent = 'Che lavorazione fai su questa commessa?';
+  hint.textContent = 'Che lavorazione fai su questa riga d’ordine?';
   const tipi = state.tipiLav.filter(t => t.attivo !== false)
     .sort((a, b) => (a.ordine || 0) - (b.ordine || 0));
   if (tipi.length === 0) { list.append(elx('div', { class:'empty' }, 'Nessun tipo di lavorazione configurato.')); return; }
@@ -1726,7 +1726,7 @@ async function chiudiAperteAltrove(uid) {
     const o = x.operazione_id ? state.operazioni.find(op => op.id === x.operazione_id) : null;
     const att = x.attivita_id ? (state.attivita || []).find(a => a.id === x.attivita_id) : null;
     const cosa = o ? o.numero_ordine + '/' + o.pos
-      : x.operazione_id ? 'una commessa' : (att?.nome || 'attività extra');
+      : x.operazione_id ? 'una riga d’ordine' : (att?.nome || 'attività extra');
     const d = new Date(x.inizio);
     return '• ' + cosa + ' dalle ' + fmtT(d)
       + (x.inizio.slice(0, 10) !== oggi ? ' del ' + fmtIT(x.inizio.slice(0, 10)) : '')
@@ -1758,7 +1758,7 @@ async function avvia(tipoId, faseId) {
   // da conferma: due finestre di fila per lo stesso gesto sarebbero troppe.
   let descrizione = null;
   if (tipoChiedeDescrizione(tipo)) {
-    const domanda = nomeTipo + ' su ' + (o.numero_ordine || 'questa commessa')
+    const domanda = nomeTipo + ' su ' + (o.numero_ordine || 'questa riga d’ordine')
       + '\n\nScrivi che tipo di lavoro stai facendo:';
     let msg = domanda;
     while (!descrizione) {
@@ -1767,7 +1767,7 @@ async function avvia(tipoId, faseId) {
       descrizione = descrizioneTimbro(r);
       msg = 'La descrizione è obbligatoria.\n\n' + domanda;
     }
-  } else if (!confirm('Iniziare a timbrare "' + nomeTipo + '" su ' + (o.numero_ordine || 'questa commessa') + '?')) return;
+  } else if (!confirm('Iniziare a timbrare "' + nomeTipo + '" su ' + (o.numero_ordine || 'questa riga d’ordine') + '?')) return;
   if (!(await chiudiAperteAltrove(u.id))) return;
   // Risolvo la fase. Se timbro un TIPO fuori piano su una commessa con fasi, la
   // fase viene creata al volo (urgenza): così sia la sessione sia l'iscrizione
@@ -1878,7 +1878,7 @@ function goAttiva() {
     card.append(infoCommessa(o));
   } else {
     card.append(
-      elx('div', { class:'cr-cod' }, '⚠ Commessa non più disponibile'),
+      elx('div', { class:'cr-cod' }, '⚠ Riga d’ordine non più disponibile'),
       elx('div', { class:'cr-sub', style:'white-space:normal;' },
         'Probabilmente è stata completata o spedita dal gestionale. Termina pure: le ore restano registrate.'),
     );
@@ -1931,7 +1931,7 @@ function durataFineStr(sess) {
 // salvata e' solo la prima fetta) e, se c'e', su quante commesse e' stato diviso.
 function dettaglioChiusura(sess, fineIso, esito) {
   return 'Durata: ' + durataFineStr({ inizio: sess.inizio, fine: fineIso })
-    + (esito && esito.gruppoN > 1 ? ' · divisa su ' + esito.gruppoN + ' commesse del gruppo' : '');
+    + (esito && esito.gruppoN > 1 ? ' · divisa su ' + esito.gruppoN + ' righe d’ordine del gruppo' : '');
 }
 
 async function stopSessione(sess) {
