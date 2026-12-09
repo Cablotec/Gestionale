@@ -13973,7 +13973,6 @@ function spareggiDopoClic(prec, vecchiaK, vecchiaDir, nuovaK) {
     .slice(0, SPAREGGI_MAX);
 }
 let matFiltroCat = '';
-let matFiltroOp = '';
 let matCerca = '';
 let matQuante = 400;                 // righe disegnate; il resto a richiesta
 let matAperti = new Set();           // codici col dettaglio commesse aperto
@@ -14217,67 +14216,6 @@ function matColonne(nf, oggi, opDelGest, usiDi, apriChiudi) {
   ];
 }
 
-// Il dettaglio sotto la riga: chi usa il codice, quanto, e se la sua parte
-// c'e'. ⚠ STESSO CONTO della scheda Materiali della commessa (fabbisognoDaListe
-// + disponibilePerNoi + ripartisciGiacenza, chi scade prima serve prima): se
-// qui dicesse "coperto" e aprendo la commessa si leggesse "manca", non si
-// crederebbe piu' a nessuna delle due.
-function matDettaglioUsi(m, usi, manPerCodice, nf) {
-  const cod = String(m.codice || '').trim();
-  const nostra = usi.reduce((a, u) => a + u.qta, 0);
-  const mm = manPerCodice[cod];
-  let esito, riservato = 0;
-  const gest = m.fonte === 'gestionale';
-  if (gest) {
-    // Dal registro movimenti: lo scaffale si ripartisce fra le commesse "da
-    // DDT" con la stessa regola (`arriviDaDdt` fa lo stesso conto).
-    esito = ripartisciGiacenza(usi, Number(m.giacenza) || 0).esito;
-  } else if (!mm) {
-    // Non sotto scorta: ce n'e' per tutti, e non dipende dall'ordine.
-    esito = usi.map(u => ({ commessa: u.commessa, qta: u.qta, coperto: u.qta, scoperto: 0 }));
-  } else {
-    const d = disponibilePerNoi(Number(mm.giacenza) || 0, mm.impegno, nostra);
-    riservato = d.riservato;
-    esito = ripartisciGiacenza(usi, d.disponibile).esito;
-  }
-  const um = m.um ? ' ' + m.um : '';
-  const box = el('div', { style:'padding:8px 10px 10px 22px;background:var(--sur2);' });
-  box.append(el('div', { class:'sub', style:'font-size:11px;margin-bottom:6px;' },
-    'Richiesti ' + nf(nostra) + um + ' da ' + usi.length + (usi.length === 1 ? ' riga d’ordine aperta' : ' righe d’ordine aperte')
-    + (gest
-      ? ' · sullo scaffale ' + nf(m.giacenza) + ' (somma dei movimenti del gestionale)'
-        + ' · ripartiti per priorità e scadenza: chi viene prima è servito prima.'
-      : ' · giacenza ' + nf(m.giacenza) + ' · impegno Alnus ' + nf(m.impegno)
-        + (riservato > 0 ? ' · ' + nf(riservato) + ' già impegnati da domanda che il gestionale non vede' : '')
-        + (mm ? ' · ripartiti per scadenza: chi scade prima viene servito prima.' : ' · non è sotto scorta.'))));
-  const tb = el('tbody');
-  esito.forEach(e => {
-    const o = e.commessa;
-    const cli = (state.aziende || []).find(a => a.id === o.cliente_id);
-    const art = (state.articoli || []).find(a => a.id === o.articolo_id);
-    const stato = (!gest && !mm) ? { t:'disponibile', c:'var(--mut)', tip:'Il codice non è sotto scorta.' }
-      : e.scoperto > 0 ? { t:'manca ' + nf(e.scoperto), c:'var(--red)', tip:'La giacenza non arriva fino a questa riga d’ordine.' }
-      : { t:'coperto', c:'var(--grn)', tip:'C\'è, perché scade prima delle altre: una riga d’ordine più urgente se lo può prendere.' };
-    tb.append(el('tr', {},
-      el('td', {}, el('a', { href:'#', class:'mono', style:'font-size:11px;color:var(--blu);',
-        onclick:(ev)=>{ ev.preventDefault(); openOperazioneModal(o, { scheda:'mat' }); } },
-        (o.numero_ordine || '—') + '/' + (o.pos || '—'))),
-      el('td', { class:'mono', style:'font-size:11px;color:var(--mut);' }, o.numero_op || '—'),
-      el('td', { style:'font-size:11px;' }, cli?.nome || '—'),
-      el('td', { class:'mono', style:'font-size:11px;' }, art?.codice || '—'),
-      el('td', { class:'mono', style:'font-size:11px;' }, o.scadenza ? fmtIT(o.scadenza) : '—'),
-      el('td', { class:'tr mono', style:'font-size:11px;' }, nf(e.qta) + um),
-      el('td', { style:'font-size:11px;font-weight:600;color:' + stato.c + ';', title: stato.tip }, stato.t),
-      el('td', { style:'font-size:11px;color:var(--mut);' },
-        !gest && o.numero_op && o.numero_op === m.numero_op ? 'prossimo impegno per Alnus' : ''),
-    ));
-  });
-  box.append(el('table', { class:'rt', style:'width:auto;' },
-    el('thead', {}, el('tr', {}, ...['Riga d’ordine', 'OP', 'Cliente', 'Prodotto', 'Scadenza', 'Qtà', 'Esito', '']
-      .map((t, i) => el('th', { class: i === 5 ? 'tr' : '' }, t)))), tb));
-  return box;
-}
-
 // ═══ RESTYLING DEL FABBISOGNO (9 dic, Nico: "restyling totale") ══════════
 // Lo STATO della lista: le categorie di `mancanteCategoria` piu' due cose che
 // prima stavano nei riquadri sopra la lista, cosi' ogni codice sta in UN posto:
@@ -14307,15 +14245,16 @@ function fabbStato(m, oggi) {
 // stava in quindici colonne: descrizione/tipo/UM sotto il codice, Libero e WIP
 // in una cella (Totale al passaggio del mouse), consegna + OF + fornitore in
 // «Prossimo arrivo». Impegno e Richiesto stanno nel titolo di Manca.
-function fabbColonne(nf, oggi, opDelGest, usiDi, apriChiudi) {
-  const base = matColonne(nf, oggi, opDelGest, usiDi, apriChiudi);
+function fabbColonne(nf, oggi) {
+  // Niente usi per codice: senza ▸ e senza Righe d'ordine (`.10`) non servono.
+  const base = matColonne(nf, oggi, new Map(), () => [], () => {});
   const di = (k) => base.find(c => c.k === k);
   const treFn = treGiacenzeFn(), treMemo = new Map();
   const treDi = (m) => { if (!treMemo.has(m)) treMemo.set(m, treFn(m)); return treMemo.get(m); };
   const statoMemo = new Map();
   const statoDi = (m) => { if (!statoMemo.has(m)) statoMemo.set(m, fabbStato(m, oggi)); return statoMemo.get(m); };
   const sub = 'display:block;font-size:11px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-  const colCodice = di('codice'), colManca = di('manca');
+  const colManca = di('manca');
   return [
     { k:'stato', t:'Stato', num:true, ord: m => FABB_STATO_ORDINE[statoDi(m)],
       cella: (m) => { const e = FABB_STATO_ETI[statoDi(m)] || FABB_STATO_ETI.da_ordinare;
@@ -14323,7 +14262,8 @@ function fabbColonne(nf, oggi, opDelGest, usiDi, apriChiudi) {
     { k:'articolo', t:'Articolo', ord: m => String(m.codice || ''),
       cella: (m) => {
         const altro = [m.descrizione || '—', m.tipo_parte, m.um].filter(Boolean).join(' · ');
-        return el('div', { style:'min-width:0;max-width:420px;' }, colCodice.cella(m),
+        return el('div', { style:'min-width:0;max-width:420px;' },
+          el('span', { class:'mono', style:'font-size:11px;white-space:nowrap;' }, m.codice),
           el('span', { style: sub, title: m.descrizione || '' }, altro));
       } },
     { k:'giacenza', t:'Libero · WIP', tr:true, num:true, giuInizio:true,
@@ -14442,39 +14382,17 @@ function renderFabbisogno(root) {
   if (avvisoListe) root.append(avvisoListe);
 
   // ── LA LISTA ───────────────────────────────────────────────────────────
+  // TOLTI il 9 dic (`.10`, Nico) la freccina ▸ sul codice (dettaglio delle
+  // righe d'ordine sotto la riga, `matDettaglioUsi`) e il filtro «Tutte le
+  // righe d’ordine»: il clic sulla riga apre la scheda articolo, che ha gia'
+  // «Ordini che lo usano» con la copertura di ciascuna.
   if (!righeOra.length) return;
-  const opDelGest = new Map();
-  (state.operazioni || []).forEach(o => { if (o.numero_op) opDelGest.set(o.numero_op, o); });
-  // Chi usa ogni codice, dalle liste congelate delle commesse aperte: la
-  // stessa domanda su cui si ripartisce la giacenza nella scheda commessa.
-  const { viveConLista, manPerCodice } = materialiBase(righeAlnus);
-  const usi = (typeof fabbisognoDaListe === 'function') ? fabbisognoDaListe(viveConLista) : new Map();
-  // Chi chiede i codici del gestionale: le righe C/L delle commesse "da DDT",
-  // che `viveConLista` non ha di proposito.
-  const usiGest = (typeof fabbisognoDaListe === 'function' && righeGest.length)
-    ? fabbisognoDaListe(commesseConDdtVive().map(c => Object.assign({}, c, { materiali: c.materiali.filter(eCL) })))
-    : new Map();
-  const usiDi = (cod) => { const k = String(cod == null ? '' : cod).trim();
-    return (codGest.has(k) ? usiGest.get(k) : usi.get(k)) || []; };
-  const apriChiudi = (cod) => {
-    const k = String(cod).trim();
-    if (matAperti.has(k)) matAperti.delete(k); else matAperti.add(k);
-    disegnaLista();
-  };
-  const colonne = fabbColonne(nf, oggi, opDelGest, usiDi, apriChiudi);
+  const colonne = fabbColonne(nf, oggi);
   if (FABB_SORT_VECCHIE[matSortKey]) matSortKey = FABB_SORT_VECCHIE[matSortKey];
   if (!colonne.some(c => c.k === matSortKey)) { matSortKey = 'stato'; matSortDir = 1; }
   matSortPrec = matSortPrec.map(s => Object.assign({}, s, { k: FABB_SORT_VECCHIE[s.k] || s.k }))
     .filter((s, i, a) => s.k !== matSortKey && a.findIndex(x => x.k === s.k) === i);
   if (matAbituali === null) caricaFornitoriAbituali();
-  const opConRighe = [...new Set(righeOra.map(m => m.numero_op))].filter(Boolean).sort();
-  // Codici di ogni commessa, per il filtro: una commessa "ha" un codice se ce
-  // l'ha nella SUA lista, non solo se Alnus gliel'ha attribuito.
-  const codiciDi = new Map();
-  [...usi, ...usiGest].forEach(([cod, righe]) => righe.forEach(r => {
-    if (!codiciDi.has(String(r.commessa.id))) codiciDi.set(String(r.commessa.id), new Set());
-    codiciDi.get(String(r.commessa.id)).add(cod);
-  }));
 
   // I RIQUADRI-FILTRO (restyling 9 dic) al posto della tendina degli stati e
   // dei due riquadri Consegne / Da ordinare: un numero per stato, il clic
@@ -14504,31 +14422,6 @@ function renderFabbisogno(root) {
     return d;
   }));
   aggiornaKpi();
-  // Due famiglie di voci: `c:` le commesse con la lista (tutti i codici che
-  // usano), `a:` gli OP che conosce solo Alnus (conto lavoro, o senza
-  // commessa qui) — per quelli resta l'attribuzione del file, l'unica che c'e'.
-  const inArchivio = new Set(righeOra.map(m => String(m.codice || '').trim()));
-  const vociOp = [];
-  viveConLista.slice()
-    .sort((a, b) => String(a.numero_ordine || '').localeCompare(String(b.numero_ordine || ''))
-      || String(a.pos || '').localeCompare(String(b.pos || ''), undefined, { numeric:true }))
-    .forEach(o => {
-      const n = [...(codiciDi.get(String(o.id)) || [])].filter(c => inArchivio.has(c)).length;
-      if (n) vociOp.push(el('option', { value:'c:' + o.id },
-        (o.numero_ordine || '—') + '/' + (o.pos || '—') + (o.numero_op ? ' — ' + o.numero_op : '') + ' · ' + n));
-    });
-  opConRighe.forEach(op => {
-    const o = opDelGest.get(op);
-    if (o && codiciDi.has(String(o.id))) return;
-    const n = righeOra.filter(m => m.numero_op === op).length;
-    vociOp.push(el('option', { value:'a:' + op },
-      op + (o ? ' — ' + (o.numero_ordine || '') + '/' + (o.pos || '') : ' — (nessuna riga d’ordine)')
-      + ' · ' + n + ' (da Alnus)'));
-  });
-  const selOp = el('select', { style:'max-width:300px;' },
-    el('option', { value:'' }, 'Tutte le righe d’ordine'), ...vociOp);
-  selOp.value = matFiltroOp;
-  if (selOp.value !== matFiltroOp) matFiltroOp = '';
   const inCerca = el('input', { class:'search', type:'search',
     placeholder:'Cerca codice, cod. fornitore, descrizione, fornitore, OF…', value: matCerca, style:'min-width:260px;' });
 
@@ -14540,12 +14433,6 @@ function renderFabbisogno(root) {
     tabWrap.innerHTML = '';
     let righe = righeOra.slice();
     if (matFiltroCat) righe = righe.filter(m => statoDi.get(m) === matFiltroCat);
-    if (matFiltroOp.startsWith('c:')) {
-      const cod = codiciDi.get(matFiltroOp.slice(2)) || new Set();
-      righe = righe.filter(m => cod.has(String(m.codice || '').trim()));
-    } else if (matFiltroOp.startsWith('a:')) {
-      righe = righe.filter(m => m.numero_op === matFiltroOp.slice(2));
-    }
     if (matCerca.trim()) {
       // Una sola casella su tutte le colonne di testo: con qualche migliaio di
       // codici trovare il proprio e' il gesto piu' frequente della scheda, e
@@ -14636,10 +14523,6 @@ function renderFabbisogno(root) {
       // altre distinte"): cancellava la riga dell'estrazione Alnus (`mancanti`).
       // L'elenco si corregge col prossimo import.
       tb.append(tr);
-      if (matAperti.has(String(m.codice || '').trim()) && usiDi(m.codice).length) {
-        tb.append(el('tr', {}, el('td', { colspan: String(colonne.length), style:'padding:0;' },
-          matDettaglioUsi(m, usiDi(m.codice), manPerCodice, nf))));
-      }
     });
 
     const tw = el('div', { class:'tw' });
@@ -14657,15 +14540,14 @@ function renderFabbisogno(root) {
     }
   };
 
-  selOp.onchange  = () => { matFiltroOp  = selOp.value;  matQuante = 400; disegnaLista(); };
   inCerca.oninput = () => { matCerca = inCerca.value;    matQuante = 400; disegnaLista(); };
   inCerca.style.flex = '1';
   root.append(kpis);
   root.append(el('div', { style:'display:flex;gap:8px;align-items:center;margin:0 0 10px;flex-wrap:wrap;' },
-    inCerca, selOp,
+    inCerca,
     el('button', { class:'btnsm', onclick: () => {
-      matFiltroCat = ''; matFiltroOp = ''; matCerca = ''; matQuante = 400;
-      selOp.value = ''; inCerca.value = '';
+      matFiltroCat = ''; matCerca = ''; matQuante = 400;
+      inCerca.value = '';
       aggiornaKpi(); disegnaLista();
     } }, 'Azzera')));
   root.append(tabWrap);
