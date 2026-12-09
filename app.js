@@ -13504,7 +13504,7 @@ async function apriSchedaCodice(codice, v0, opts) {
   // per il C/L, terzista per la lavorazione), aprire o copiare l'OF, copiare il codice.
   // Aperta da una commessa il menu porta lo stato di quella (OF, chi lo manda); se
   // no quello del Fabbisogno. Lo STATO mostrato nella scheda e' sempre quello del codice.
-  const btnContatta = el('button', { type:'button', class:'btnsm', title:'Scrivi a chi lo manda, apri o copia l’OF, copia il codice' }, '✉ Contatta');
+  const btnContatta = el('button', { type:'button', class:'btnsm', title:'Scrivi a chi lo manda: fornitore dell’OF, fornitore abituale, cliente (C/L), terzista' }, '✉ Contatta');
   btnContatta.onclick = (ev) => {
     ev.stopPropagation();
     let stato = opts && opts.statoMat, op = (opts && opts.op) || null;
@@ -13830,7 +13830,8 @@ function apriMenuMateriale(ancora, info) {
   // lista Ordini fornitore. Se nel gestionale non c'e' (non ancora importato da
   // Alnus) lo si dice, e resta «Copia OF» in fondo. Il «genera OF» per i da
   // ordinare e' rimandato (Nico, 3 dic: "ci pensiamo poi").
-  if (r.of) voce('↗ Apri ' + r.of, () => apriOfDaNumero(r.of), r.fornitore ? 'fornitore ' + r.fornitore : 'l’ordine intero: righe, arrivi, commesse');
+  // SOLO CONTATTI (9 dic, Nico): tolti «↗ Apri OF», «⧉ Copia codice», «⧉ Copia OF» e
+  // «📇 Scheda del codice». Il menu si apre da «✉ Contatta» nella scheda del codice.
 
   if (r.stato === 'attesa_cliente' && op && op.cliente_id) {
     contatti({ aziendaId: op.cliente_id }, 'il cliente ' + nomeAziendaDi(op.cliente_id), 'materiale in conto lavoro');
@@ -13869,16 +13870,12 @@ function apriMenuMateriale(ancora, info) {
       } else {
         // Il fornitore abituale si scrive nella SCHEDA del codice (19 nov, Nico:
         // "non piu' cliccando sullo stato"): da qui si rimanda li'.
-        vAb.replaceChildren('Fornitore abituale: nessuno', subEl('si imposta nella scheda del codice'));
-        vAb.disabled = false;
-        vAb.onclick = (e) => { e.stopPropagation(); chiudi(); apriSchedaCodice(codice); };
+        vAb.replaceChildren('Fornitore abituale: nessuno', subEl('si imposta qui nella scheda, da «🔓 Sblocca»'));
       }
     });
   }
-  if (!info.daScheda) voce('📇 Scheda del codice', () => apriSchedaCodice(codice), 'fornitore abituale, codici dei fornitori, ultimi movimenti');
-  voce('⧉ Copia codice', () => copiaTesto(codice, 'Codice'));
-  if (r.of) voce('⧉ Copia ' + r.of, () => copiaTesto(r.of, 'OF'));
 
+  if (!menu.children.length) { const b = voce('Nessun contatto', async () => {}, 'voce generica della distinta: nessuno da contattare'); b.disabled = true; }
   document.body.append(menu);
   const rc = ancora.getBoundingClientRect();
   const h = menu.offsetHeight, w = menu.offsetWidth;
@@ -14061,11 +14058,8 @@ function matColonne(nf, oggi, opDelGest, usiDi, apriChiudi) {
         // Clic = lo stesso menu della commessa (9 nov): scrivere a chi lo
         // manda, fornitore abituale, copia codice/OF.
         // Dal 25 nov il menu sta nella colonna ✉ in fondo (Nico), non sul badge.
-        // Con un OF il badge apre l'ordine intero (3 dic, Nico).
-        const c = primaCons(m);
-        if (c && c.ordine) return el('span', { class:'badge ' + eti.cls, style:'cursor:pointer;',
-          title: eti.tip + ' · clic: apri l’ordine ' + c.ordine,
-          onclick: (e) => { e.stopPropagation(); apriOfDaNumero(c.ordine); } }, eti.txt + ' ↗');
+        // Il «↗» che apriva l'OF (3 dic) e' TOLTO il 9 dic (Nico): il clic va alla riga
+        // (scheda del codice, dove «In arrivo» ha gli OF).
         return el('span', { class:'badge ' + eti.cls, title: eti.tip }, eti.txt);
       } },
     // Il codice apre il dettaglio delle commesse che lo usano, quando ce n'e'.
