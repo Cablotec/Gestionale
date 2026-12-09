@@ -13378,7 +13378,7 @@ async function apriSchedaCodice(codice, v0, opts) {
   if (!cod) return;
   const sbloccato = !!(opts && opts.sblocca);
   if (state.codiciFornitore === undefined) await caricaCodiciFornitore();
-  const v = veloRiusa(v0, 'Codice ' + cod, 1180);
+  const v = veloRiusa(v0, 'Scheda articolo', 1180);
   const admin = eAdminOra();
   const nf = (n) => (n == null || !Number.isFinite(Number(n))) ? '—' : Number(n).toLocaleString('it-IT', { maximumFractionDigits: 3 });
   const titoloSez = (t, nota) => el('div', { style:'font-weight:700;font-size:12px;margin:16px 0 6px;display:flex;gap:8px;align-items:baseline;' },
@@ -13546,16 +13546,16 @@ async function apriSchedaCodice(codice, v0, opts) {
     el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' }, etichetta),
     el('div', { class:'mono', style:'font-size:20px;font-weight:700;margin-top:2px;' + (colore ? 'color:' + colore + ';' : '') }, valore));
   const numeri = el('div', { style:'display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;' },
-    riquadro('Libero', g.libero == null ? '—' : nf(g.libero), g.libero == null ? 'var(--mut)' : g.libero <= 0 ? 'var(--red)' : '', 'Sullo scaffale, a disposizione di tutte le commesse'),
-    riquadro('WIP', g.wip > 0 ? nf(g.wip) : '—', g.wip > 0 ? 'var(--or)' : 'var(--mut)', 'Già di una commessa: in reparto o presso i terzisti'),
+    riquadro('Libero', g.libero == null ? '—' : nf(g.libero), g.libero == null ? 'var(--mut)' : g.libero <= 0 ? 'var(--red)' : '', 'Sullo scaffale, a disposizione di tutti gli ordini'),
+    riquadro('WIP', g.wip > 0 ? nf(g.wip) : '—', g.wip > 0 ? 'var(--or)' : 'var(--mut)', 'Già di un ordine: in reparto o presso i terzisti'),
     riquadro('Totale', g.totale == null ? '—' : nf(g.totale), '', 'Libero + WIP'),
-    riquadro('Impegno', fabb ? nf(fabb.impegno) : '—', fabb ? '' : 'var(--mut)', 'Quanto chiedono le commesse (dal Fabbisogno)'),
+    riquadro('Impegno', fabb ? nf(fabb.impegno) : '—', fabb ? '' : 'var(--mut)', 'Quanto chiedono gli ordini (dal Fabbisogno)'),
     riquadro('Manca', det && det.manca > 0 ? nf(det.manca) : '—', det && det.manca > 0 ? 'var(--red)' : 'var(--mut)',
-      det && det.manca > det.mancaAlnus ? 'Alnus ' + nf(det.mancaAlnus) + ' · ' + nf(det.extra) + ' chiesti da commesse che Alnus non vede' : 'Dal Fabbisogno'),
+      det && det.manca > det.mancaAlnus ? 'Alnus ' + nf(det.mancaAlnus) + ' · ' + nf(det.extra) + ' chiesti da ordini che Alnus non vede' : 'Dal Fabbisogno'),
     el('div', { style:'flex:1 1 120px;border:1px solid var(--brd);border-radius:10px;padding:8px 12px;min-width:0;' },
       el('div', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' }, 'Stato'),
       el('div', { style:'margin-top:6px;' }, eti ? el('span', { class:'badge ' + eti.cls, title: eti.tip }, eti.txt)
-        : el('span', { class:'sub', style:'font-size:12px;' }, 'nessuna commessa lo chiede')),
+        : el('span', { class:'sub', style:'font-size:12px;' }, 'nessun ordine lo chiede')),
       // Lo stato della commessa (con i quanti) resta nella sua lista materiali: qui
       // solo quello del codice, uguale da dovunque si apra la scheda (9 dic, Nico).
       ''));
@@ -13573,7 +13573,7 @@ async function apriSchedaCodice(codice, v0, opts) {
   const cons = fabb ? mancanteConsegne(fabb) : [];
   const oggi = toLocalISO(new Date());
   sx.append(titoloSez('In arrivo', cons.length ? 'consegne attese dagli ordini fornitore' : ''));
-  if (!fabb) sx.append(vuotoSub('Non è nel fabbisogno: nessuna commessa aperta lo chiede.'));
+  if (!fabb) sx.append(vuotoSub('Non è nel fabbisogno: nessun ordine aperto lo chiede.'));
   else if (!cons.length) sx.append(vuotoSub(cat === 'da_ordinare' ? 'Nessun ordine: è da ordinare.' : 'Nessuna consegna attesa.'));
   else {
     const CC = 'display:grid;grid-template-columns:90px 80px 120px minmax(0,1fr);gap:8px;align-items:center;';
@@ -13587,15 +13587,15 @@ async function apriSchedaCodice(codice, v0, opts) {
 
   // Commesse aperte (non spedite ne' annullate) con il codice nella loro lista.
   const usi = usiArticolo(cod);
-  sx.append(titoloSez('Commesse che lo usano', usi.commesse.length ? String(usi.commesse.length) : ''));
-  if (!usi.commesse.length) sx.append(vuotoSub('Nessuna commessa aperta lo ha in lista.'));
+  sx.append(titoloSez('Ordini che lo usano', usi.commesse.length ? String(usi.commesse.length) : ''));
+  if (!usi.commesse.length) sx.append(vuotoSub('Nessun ordine aperto lo ha in lista.'));
   else {
     const CO = 'display:grid;grid-template-columns:130px minmax(0,1fr) 90px 80px;gap:8px;align-items:center;';
-    sx.append(el('div', { style: CO + 'border-bottom:1px solid var(--brd);padding-bottom:3px;' }, et('Commessa'), et('Cliente'), et('In lista', 1), et('Consegna')));
+    sx.append(el('div', { style: CO + 'border-bottom:1px solid var(--brd);padding-bottom:3px;' }, et('Ordine'), et('Cliente'), et('In lista', 1), et('Consegna')));
     usi.commesse.slice().sort((a, b) => String(a.scadenza || '9999').localeCompare(String(b.scadenza || '9999'))).forEach(o => {
       const q = (o.materiali || []).filter(r => chiaveCodice(r.codice) === cod).reduce((s, r) => s + (Number(r.qta) || 0), 0);
       sx.append(riga(CO,
-        link((o.numero_ordine || '—') + '/' + (o.pos || '—'), () => openOperazioneModal(o, { scheda:'mat' }), 'Apri la commessa'),
+        link((o.numero_ordine || '—') + '/' + (o.pos || '—'), () => openOperazioneModal(o, { scheda:'mat' }), 'Apri l’ordine'),
         el('span', { style:'font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, nomeAziendaDi(o.cliente_id) || '—'),
         el('span', { class:'mono', style:'text-align:right;' }, nf(q) + u_),
         el('span', { class:'mono', style:'font-size:11px;' }, o.scadenza ? fmtIT(o.scadenza) : '—')));
@@ -13681,7 +13681,7 @@ async function apriSchedaCodice(codice, v0, opts) {
     if (tipoNuovo !== tipoPrima) {
       const scelta = await chiediConferma({ titolo: 'Dare il tipo ' + tipoNuovo + ' a ' + cod + '?',
         testo: 'Dopo non si cambia più da qui.\n'
-          + (usi.commesse.length ? 'È nella lista di ' + usi.commesse.length + (usi.commesse.length === 1 ? ' commessa aperta' : ' commesse aperte') + ': '
+          + (usi.commesse.length ? 'È nella lista di ' + usi.commesse.length + (usi.commesse.length === 1 ? ' ordine aperto' : ' ordini aperti') + ': '
             + usi.commesse.slice(0, 6).map(o => (o.numero_ordine || '') + '/' + (o.pos || '')).join(', ') + (usi.commesse.length > 6 ? '…' : '') + '.\n' : '')
           + (usi.movimenti ? 'Ha ' + usi.movimenti + (usi.movimenti === 1 ? ' movimento' : ' movimenti') + ' di magazzino.\n' : '')
           + '\nListe, lotti e giacenza lo tratteranno da ' + tipoNuovo + ' da adesso (per esempio un MAC non va in giacenza).',
