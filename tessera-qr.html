@@ -19,8 +19,7 @@
   window.addEventListener("storage", function (e) {
     if (e.key !== "theme") return;
     applica();
-    var c = document.getElementById("url"); // ridisegna le quote col colore nuovo
-    if (c) c.dispatchEvent(new Event("input"));
+    if (window.ridisegnaTessere) window.ridisegnaTessere(); // quote e miniature col colore nuovo
   });
 })();
 </script>
@@ -73,6 +72,16 @@ button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
   background: var(--bg); padding: 1px 4px; border-radius: 3px;
 }
 #aiuto { margin: 6px 0 0; font-family: var(--ui); font-size: 11px; color: var(--mut); line-height: 1.45; }
+#righe { display: flex; flex-direction: column; gap: 4px; }
+.riga-t { display: grid; grid-template-columns: 18px 1fr 36px 30px; gap: 8px; align-items: center; padding: 4px 6px; border: 1px solid transparent; border-radius: 4px; }
+.riga-t.attiva { border-color: var(--brd); background: var(--sur2); }
+.riga-t .num { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--mut); text-align: right; }
+.riga-t .mini { width: 36px; height: 57px; cursor: pointer; display: block; }
+.riga-t.errata input { border-color: var(--red); }
+.riga-t .togli, #aggiungi { margin-top: 0; background: transparent; color: var(--mut); border: 1px solid var(--brd); font-family: var(--ui); text-transform: none; letter-spacing: 0; font-weight: 600; }
+.riga-t .togli { padding: 5px 0; }
+#aggiungi { margin-top: 8px; padding: 6px 12px; }
+.riga-t .togli:hover, #aggiungi:hover:not(:disabled) { color: var(--txt); border-color: var(--mut); filter: none; }
 #esito { margin: 10px 0 0; min-height: 1.4em; font-family: var(--ui); font-size: 12px; color: var(--mut); }
 #esito.errore { color: var(--red); }
 </style>
@@ -80,10 +89,11 @@ button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 <body>
 <main>
   <h1>Tessera QR Cablotec</h1>
-  <label for="url">Link delle cartelle, uno per riga</label>
-  <textarea id="url" rows="3" placeholder="https://qr.cablotec.app/s/…" autocomplete="off" spellcheck="false"></textarea>
+  <label>Tessere: un link per riga</label>
+  <div id="righe"></div>
+  <button id="aggiungi" type="button">＋ Aggiungi tessera</button>
   <div id="vista" aria-label="Anteprima 3D della tessera con le misure"><div id="vuoto">Inserisci il link per vedere l'anteprima</div></div>
-  <p id="aiuto">Con più link esce un solo 3MF con tutte le tessere sul piatto, già impostate: l'anteprima mostra la riga dove sta il cursore. Trascina per ruotare, rotella o due dita per lo zoom, doppio clic per tornare alla vista iniziale.</p>
+  <p id="aiuto">Con più tessere esce un solo 3MF con tutte sul piatto, già impostate. Invio passa alla riga dopo, incollando una lista di link ognuno prende la sua riga. L'anteprima mostra la tessera selezionata: trascina per ruotare, rotella o due dita per lo zoom, doppio clic per tornare alla vista iniziale.</p>
   <button id="scarica" type="button">Scarica 3MF</button>
   <p id="esito" role="status"></p>
 </main>
@@ -3239,7 +3249,7 @@ var qrcode = function() {
 <script>
 (function () {
   "use strict";
-  var campo = document.getElementById("url"), bottone = document.getElementById("scarica"), esito = document.getElementById("esito");
+  var elenco = document.getElementById("righe"), aggiungi = document.getElementById("aggiungi"), bottone = document.getElementById("scarica"), esito = document.getElementById("esito");
 
   // Tessera Cablotec: tutto fisso
   var FISSI = { formato: "tessera", materiale: "petg", cornice: true, corniceL: 1, fori: "nessuno", diamForo: 3.5, testo: "DOCUMENTS",
@@ -3281,23 +3291,20 @@ var qrcode = function() {
   function codiceDi(link) {
     return (link.split("/").filter(Boolean).pop() || "qr").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 30) || "qr";
   }
-  function righe() {
-    return campo.value.split(/\r?\n/).map(function (r) { return r.trim(); }).filter(Boolean);
-  }
 
   function scarica() {
-    var links = righe();
-    if (!links.length) { messaggio("Inserisci il link.", true); campo.focus(); return; }
-    var lista = [];
-    for (var i = 0; i < links.length; i++) {
-      var dove = links.length > 1 ? "Riga " + (i + 1) + ": " : "";
-      if (!/^https?:\/\/\S+$/i.test(links[i])) { messaggio(dove + "il link deve iniziare con https://", true); campo.focus(); return; }
-      var p = progetto(links[i]);
-      if (p.errori && p.errori.length) { messaggio(dove + p.errori[0], true); return; }
-      lista.push({ p: p, g: TargaQR.costruisci(p), nome: codiceDi(links[i]) });
+    var rr = righeEl(), lista = [];
+    for (var i = 0; i < rr.length; i++) {
+      var link = linkDi(rr[i]);
+      if (!link) continue;
+      var dove = rr.length > 1 ? "Tessera " + (i + 1) + ": " : "";
+      var err = null, p = null;
+      if (!/^https?:\/\/\S+$/i.test(link)) err = "il link deve iniziare con https://";
+      else { p = progetto(link); if (p.errori && p.errori.length) err = p.errori[0]; }
+      if (err) { messaggio(dove + err, true); seleziona(rr[i]); rr[i].querySelector("input").focus(); return; }
+      lista.push({ p: p, g: TargaQR.costruisci(p), nome: codiceDi(link) });
     }
-    var max = TargaQR.maxTessere(lista[0].p.W, lista[0].p.H);
-    if (lista.length > max) { messaggio("Sul piatto ne stanno al massimo " + max + ": dividi i link in più file.", true); return; }
+    if (!lista.length) { messaggio("Inserisci il link.", true); rr[0].querySelector("input").focus(); return; }
     var nome = lista.length === 1 ? "tessera-" + lista[0].nome + ".3mf" : "tessere-qr-" + lista.length + "-" + lista[0].nome + ".3mf";
     var dati = TargaQR.progetto3mfTessere(lista);
     bottone.disabled = true; messaggio("Preparazione…");
@@ -3414,20 +3421,117 @@ var qrcode = function() {
     etichette.forEach(function (et) { et.el.remove(); }); etichette = [];
   }
 
-  // la riga dove sta il cursore (o l'ultima scritta, se il cursore e' su una riga vuota)
-  function rigaCorrente() {
-    var v = campo.value, pos = campo.selectionStart || 0;
-    var inizio = v.lastIndexOf(String.fromCharCode(10), pos - 1) + 1, fine = v.indexOf(String.fromCharCode(10), pos);
-    var r = v.slice(inizio, fine < 0 ? v.length : fine).trim();
-    if (r) return r;
-    var tutte = righe();
-    return tutte.length ? tutte[tutte.length - 1] : "";
+  /* ---------------- Righe: una per tessera, con la sua miniatura ----------------
+     9 dic, Nico: "una riga per link per tessera e anteprima". Ogni riga ha il link, la tessera
+     vista dall'alto e la ✕; l'anteprima 3D grande mostra la riga selezionata. */
+  var MAX = TargaQR.maxTessere(53.98, 85.6);   // tessera formato carta: 12 sul piatto dell'H2S
+  var attiva = null;
+
+  function righeEl() { return Array.prototype.slice.call(elenco.querySelectorAll(".riga-t")); }
+  function linkDi(r) { return r.querySelector("input").value.trim(); }
+  function righe() { return righeEl().map(linkDi).filter(Boolean); }
+
+  function numera() {
+    var rr = righeEl();
+    rr.forEach(function (r, i) { r.querySelector(".num").textContent = i + 1; });
+    aggiungi.disabled = rr.length >= MAX;
+    aggiungi.textContent = rr.length >= MAX ? "Massimo " + MAX + " tessere per piatto" : "＋ Aggiungi tessera";
   }
-  var ultimaAnteprima = null;
+
+  function seleziona(r) {
+    if (attiva === r) return;
+    attiva = r;
+    righeEl().forEach(function (x) { x.classList.toggle("attiva", x === r); });
+    aggiornaAnteprima();
+  }
+
+  // la tessera vista dall'alto: base arancio e facce superiori del rilievo
+  function miniatura(r) {
+    var cv = r.querySelector(".mini"), ctx = cv.getContext("2d"), link = linkDi(r);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    r.classList.remove("errata"); cv.title = "";
+    if (!link) return;
+    var err = null, p = null;
+    if (!/^https?:\/\/\S+$/i.test(link)) err = "Il link deve iniziare con https://";
+    else { p = progetto(link); if (p.errori && p.errori.length) err = p.errori[0]; }
+    if (err) {
+      r.classList.add("errata"); cv.title = err;
+      ctx.fillStyle = colore("--red"); ctx.font = "bold 44px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("!", cv.width / 2, cv.height / 2);
+      return;
+    }
+    var g = TargaQR.costruisci(p), s = Math.min(cv.width / p.W, cv.height / p.H);
+    var ox = (cv.width - p.W * s) / 2, oy = (cv.height - p.H * s) / 2;
+    function X(x) { return ox + x * s; }
+    function Y(y) { return cv.height - oy - y * s; }
+    var rr = p.raggio * s, x0 = X(0), x1 = X(p.W), y0 = Y(p.H), y1 = Y(0);
+    ctx.fillStyle = FISSI.coloreBase; ctx.beginPath();
+    ctx.moveTo(x0 + rr, y0); ctx.arcTo(x1, y0, x1, y1, rr); ctx.arcTo(x1, y1, x0, y1, rr); ctx.arcTo(x0, y1, x0, y0, rr); ctx.arcTo(x0, y0, x1, y0, rr);
+    ctx.fill();
+    var zTop = p.opz.spessore + p.opz.rilievo - 0.01;
+    ctx.fillStyle = "#151515"; ctx.beginPath();
+    g.rilievo.t.forEach(function (t) {
+      if (t[2] < zTop || t[5] < zTop || t[8] < zTop) return;   // solo le facce in cima (fondo e pareti si annullerebbero)
+      ctx.moveTo(X(t[0]), Y(t[1])); ctx.lineTo(X(t[3]), Y(t[4])); ctx.lineTo(X(t[6]), Y(t[7])); ctx.closePath();
+    });
+    ctx.fill();
+    cv.title = "Tessera " + codiceDi(link);
+  }
+
+  function togli(r) {
+    var rr = righeEl();
+    if (rr.length === 1) { r.querySelector("input").value = ""; miniatura(r); aggiornaAnteprima(); r.querySelector("input").focus(); return; }
+    var i = rr.indexOf(r), prossima = rr[i + 1] || rr[i - 1];
+    r.remove(); numera();
+    if (attiva === r) { attiva = null; seleziona(prossima); }
+    prossima.querySelector("input").focus();
+  }
+
+  function nuovaRiga(valore, dopo) {
+    if (righeEl().length >= MAX) return null;
+    var r = document.createElement("div"); r.className = "riga-t";
+    r.innerHTML = '<span class="num"></span>' +
+      '<input type="url" placeholder="https://qr.cablotec.app/s/…" autocomplete="off" spellcheck="false" aria-label="Link della cartella">' +
+      '<canvas class="mini" width="72" height="114"></canvas>' +
+      '<button type="button" class="togli" title="Togli questa tessera" aria-label="Togli questa tessera">✕</button>';
+    var inp = r.querySelector("input"), timerRiga = null;
+    inp.value = valore || "";
+    elenco.insertBefore(r, dopo ? dopo.nextSibling : null);
+    inp.addEventListener("focus", function () { seleziona(r); });
+    r.querySelector(".mini").addEventListener("click", function () { seleziona(r); });
+    r.querySelector(".togli").addEventListener("click", function () { togli(r); });
+    inp.addEventListener("input", function () {
+      if (esito.className) messaggio("");
+      clearTimeout(timerRiga);
+      timerRiga = setTimeout(function () { miniatura(r); if (attiva === r) aggiornaAnteprima(); }, 250);
+    });
+    // incollando piu' righe (una lista di link) ogni link prende la sua riga
+    inp.addEventListener("paste", function (e) {
+      var testo = (e.clipboardData || window.clipboardData).getData("text") || "";
+      var links = testo.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+      if (links.length < 2) return;
+      e.preventDefault();
+      inp.value = links[0]; miniatura(r);
+      var ultima = r, fuori = 0;
+      links.slice(1).forEach(function (l) { var n = nuovaRiga(l, ultima); if (n) { ultima = n; miniatura(n); } else fuori++; });
+      numera(); attiva = null; seleziona(r);
+      if (fuori) messaggio(fuori + " link non entrano: al massimo " + MAX + " tessere per piatto.", true);
+    });
+    // Invio = riga dopo (nuova se e' l'ultima); Ctrl+Invio scarica
+    inp.addEventListener("keydown", function (e) {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      if (e.ctrlKey || e.metaKey) { scarica(); return; }
+      var rr = righeEl(), dopo = rr[rr.indexOf(r) + 1] || (linkDi(r) ? nuovaRiga("", r) : null);
+      numera();
+      if (dopo) dopo.querySelector("input").focus();
+    });
+    numera();
+    return r;
+  }
 
   function aggiornaAnteprima() {
-    var link = rigaCorrente();
-    ultimaAnteprima = link;
+    var link = attiva ? linkDi(attiva) : "";
     if (!R && !avvia3D()) return;
     svuota();
     if (!/^https?:\/\/\S+$/i.test(link)) { vuoto.style.display = ""; vuoto.textContent = link ? "Il link deve iniziare con https://" : "Inserisci il link per vedere l'anteprima"; disegna(); return; }
@@ -3465,18 +3569,13 @@ var qrcode = function() {
     function dist() { var a = Array.from(punti.values()); return Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y); }
   }
 
-  campo.addEventListener("input", function () { clearTimeout(timer); timer = setTimeout(aggiornaAnteprima, 250); });
-  aggiornaAnteprima();
-
-  // spostando il cursore su un'altra riga l'anteprima passa a quel link
-  function seCambiaRiga() { if (rigaCorrente() !== ultimaAnteprima) aggiornaAnteprima(); }
-  campo.addEventListener("click", seCambiaRiga);
-  campo.addEventListener("keyup", seCambiaRiga);
-
+  aggiungi.addEventListener("click", function () {
+    var rr = righeEl(), n = nuovaRiga("", rr[rr.length - 1]);
+    if (n) n.querySelector("input").focus();
+  });
   bottone.addEventListener("click", scarica);
-  // Invio va a capo (un link per riga); Ctrl+Invio scarica
-  campo.addEventListener("keydown", function (e) { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); scarica(); } });
-  campo.addEventListener("input", function () { if (esito.className) messaggio(""); });
+  window.ridisegnaTessere = function () { righeEl().forEach(miniatura); aggiornaAnteprima(); };
+  seleziona(nuovaRiga(""));
 })();
 </script>
 </body>
