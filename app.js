@@ -1674,8 +1674,23 @@ const TAB_STRUCTURE = {
     adminOnly: false,
     tabs: [
       { id: 'generale',    label: 'Generale',    adminOnly: false },
-      { id: 'cal_mezzi',   label: 'Mezzi',       adminOnly: false },
       { id: 'cal_assenze', label: 'Assenze',     adminOnly: false },
+    ],
+  },
+  // MEZZI (10 dic, Nico: "forse converrebbe fare una scheda apposita per i
+  // mezzi?"). Arrivano i tracker FMC920 e i mezzi diventano un argomento a
+  // se': posizione, prenotazioni e anagrafica stavano in tre posti (Mappa
+  // nuova, Calendari → Mezzi, Impostazioni → Calendari). Le prenotazioni
+  // tengono l'id `cal_mezzi`: indirizzi salvati e ridisegni continuano a
+  // funzionare. La Mappa solo admin (posizioni delle persone a bordo);
+  // l'Anagrafica solo al super admin, come prima (il database lo impone gia').
+  mezzi: {
+    label: 'Mezzi',
+    adminOnly: false,
+    tabs: [
+      { id: 'mezzi_mappa',      label: 'Mappa',        adminOnly: true },
+      { id: 'cal_mezzi',        label: 'Prenotazioni', adminOnly: false },
+      { id: 'mezzi_anagrafica', label: 'Anagrafica',   adminOnly: true, soloSuperAdmin: true },
     ],
   },
   lavoro: {
@@ -1895,7 +1910,10 @@ function renderTab(name) {
   // ognuno di quei salvataggi avrebbe cancellato le altre tre sezioni
   // lasciando a schermo solo la sua. Rimappare qui e' una riga; inseguire
   // diciotto chiamate e' il modo di dimenticarne una.
-  if (name === 'mezzi' || name === 'chiusure' || name === 'tipi_assenza') name = 'imp_calendari';
+  if (name === 'chiusure' || name === 'tipi_assenza') name = 'imp_calendari';
+  // 10 dic: l'anagrafica dei mezzi e' uscita da Impostazioni → Calendari ed
+  // e' in Mezzi → Anagrafica; `renderTab('mezzi')` dopo un salvataggio va li'.
+  if (name === 'mezzi') name = 'mezzi_anagrafica';
   const root = $('#tab-content');
   // ⚠ LA CASELLA DI RICERCA NON SI TOGLIE DI MANO (18 nov, dai reparti: "alcuni
   // caratteri si perdono"). Ridisegnare la scheda ricrea anche la casella: se
@@ -1916,6 +1934,8 @@ function renderTab(name) {
   try {
     if (name === 'generale')          renderGenerale(root);
     else if (name === 'cal_mezzi')    renderCalMezzi(root);
+    else if (name === 'mezzi_mappa')  renderMezziMappa(root);
+    else if (name === 'mezzi_anagrafica') renderMezziAnagrafica(root);
     else if (name === 'cal_assenze')  renderAssenze(root);
     else if (name === 'aziende')      renderAziende(root);
     else if (name === 'articoli')     renderArticoli(root);
@@ -2693,7 +2713,7 @@ function renderMezzi(root) {
   const tbl = el('table', { class:'rt' });
   tbl.append(el('thead', {}, el('tr', {},
     el('th', {}, ''), el('th', {}, 'Nome'), el('th', {}, 'Targa'), el('th', {}, 'Tipo'),
-    el('th', {}, 'Stato'),
+    el('th', {}, 'Stato'), el('th', {}, 'Tracker (IMEI)'),
     el('th', {}, 'Operatori (ultimi 6 mesi)'),
     el('th', { class:'tc' }, 'Pren.'),
     isAdmin ? el('th', { class:'tc' }, 'Azioni') : null,
@@ -2720,6 +2740,7 @@ function renderMezzi(root) {
       el('td', { class:'mono' }, m.targa || '—'),
       el('td', { class:'mono' }, m.tipo || '—'),
       el('td', {}, m.attivo ? el('span', { class:'badge bok' }, 'attivo') : el('span', { class:'badge bgry' }, 'disattivo')),
+      el('td', { class:'mono' }, m.imei || el('span', { class:'sub' }, '—')),
       el('td', {}, utentiCell),
       el('td', { class:'tc mono' }, String(stats.totale)),
       isAdmin ? el('td', { class:'tc' },
@@ -2732,6 +2753,404 @@ function renderMezzi(root) {
   tbl.append(tb);
   tw.append(tbl);
   root.append(tw);
+}
+
+// ═══════════════════════════════════════════════════════════
+// MEZZI → MAPPA (10 dic) — tracker FMC920 via Traccar
+//
+// Nico: "abbiamo preso dei FMC920 da mettere sui mezzi. voglio integrarli
+// con anche una mappa". Giro dei dati in strumenti/migrazione-posizioni-mezzi.sql
+// e strumenti/edge-posizioni-traccar.ts. Le regole (stato, viaggi, km) sono
+// in domain/mezzi.js.
+//
+// ⚠ La mappa (Leaflet + OpenStreetMap) si carica SOLO aprendo questa scheda,
+//   da cdnjs: nessun peso in piu' per chi non la apre.
+// ⚠ L'elemento della mappa NASCE UNA VOLTA (`mappaMezzi.el`) e a ogni
+//   ridisegno della scheda viene rimesso al suo posto: il realtime ridisegna
+//   la scheda e la mappa non deve tornare al punto di partenza ne' ricaricare
+//   le tessere.
+// ⚠ Le posizioni NON passano da `applyChange`: arrivano ogni pochi secondi e
+//   ridisegnare la scheda aperta (qualunque sia) a ogni punto toglierebbe di
+//   mano le caselle a chi scrive. Canale a parte, aperto solo da questa
+//   scheda, e solo questa scheda si aggiorna.
+// ═══════════════════════════════════════════════════════════
+
+const LEAFLET_VER = '1.9.4';
+let _leafletPromessa = null;
+function caricaLeaflet() {
+  if (window.L && window.L.map) return Promise.resolve(window.L);
+  if (_leafletPromessa) return _leafletPromessa;
+  _leafletPromessa = new Promise((ok, ko) => {
+    const base = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/' + LEAFLET_VER + '/';
+    document.head.append(el('link', { rel:'stylesheet', href: base + 'leaflet.min.css' }));
+    const s = el('script', { src: base + 'leaflet.min.js' });
+    s.onload = () => ok(window.L);
+    s.onerror = () => { _leafletPromessa = null; ko(new Error('mappa non scaricata (rete?)')); };
+    document.head.append(s);
+  });
+  return _leafletPromessa;
+}
+
+const mappaMezzi = {
+  el: null, mappa: null, livello: null,     // elemento, mappa Leaflet, livello dei disegni
+  stato: 'da-caricare',                     // da-caricare | carico | pronta | manca-sql | errore
+  errore: null,
+  recenti: {},                               // mezzo_id → posizioni delle ultime 24 h (in ordine)
+  aggiornataIl: null,
+  sel: null,                                 // mezzo scelto
+  giorno: null,                              // 'YYYY-MM-DD' della giornata mostrata
+  intervallo: null,                          // { da, a, etichetta } (dalla prenotazione) al posto del giorno
+  giornata: null,                            // { chiave, posizioni, viaggi } del mezzo scelto
+  viaggioSel: null,                          // indice del viaggio evidenziato
+  inquadrata: null,                          // cosa e' gia' stato inquadrato (per non rifarlo a ogni ridisegno)
+  canale: null,
+};
+const COLONNE_POSIZIONI = 'id,mezzo_id,imei,rilevata_il,lat,lon,velocita,direzione,accensione,movimento,km_totali,tensione';
+const BADGE_STATO_MEZZO = { moto:'bok', fermo:'byel', spento:'bgry', muto:'berr', mai:'bgry' };
+
+// Le colonne del tracker ci sono (SQL eseguito)? Si vede dalle righe dei mezzi.
+function mezziHaImei() { return (state.mezzi || []).some(m => Object.prototype.hasOwnProperty.call(m, 'imei')); }
+const tabellaMancante = (e) => !!e && (e.code === '42P01' || e.code === 'PGRST205' || /does not exist|schema cache/i.test(e.message || ''));
+const oraHM = (iso) => { const d = new Date(iso); return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0'); };
+function durataTesto(min) {
+  if (min == null) return '—';
+  if (min < 60) return min + ' min';
+  if (min < 48 * 60) return Math.floor(min / 60) + ' h' + (min % 60 ? ' ' + (min % 60) + ' min' : '');
+  return Math.round(min / 1440) + ' giorni';
+}
+const kmTesto = (km) => (Math.round(km * 10) / 10).toLocaleString('it-IT') + ' km';
+
+// Le ultime 24 ore di tutti i mezzi + l'ultimo segnale di chi in 24 ore non ha
+// mandato niente. Una lettura all'apertura e col ⟳; poi il realtime.
+async function caricaPosizioniRecenti() {
+  mappaMezzi.stato = 'carico';
+  const da = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+  const [rec, ult] = await Promise.all([
+    fetchTutte(() => sb.from('posizioni_mezzi').select(COLONNE_POSIZIONI)
+      .not('mezzo_id', 'is', null).gte('rilevata_il', da).order('rilevata_il').order('id')),
+    sb.from('posizioni_mezzi_ultime').select(COLONNE_POSIZIONI).not('mezzo_id', 'is', null),
+  ]);
+  const err = rec.error || ult.error;
+  if (err) {
+    mappaMezzi.stato = tabellaMancante(err) ? 'manca-sql' : 'errore';
+    mappaMezzi.errore = err.message;
+    return;
+  }
+  const per = {};
+  (rec.data || []).forEach(p => (per[p.mezzo_id] = per[p.mezzo_id] || []).push(p));
+  (ult.data || []).forEach(p => { if (!per[p.mezzo_id]) per[p.mezzo_id] = [p]; });
+  mappaMezzi.recenti = per;
+  mappaMezzi.aggiornataIl = new Date();
+  mappaMezzi.stato = 'pronta';
+  apriCanalePosizioni();
+}
+
+function apriCanalePosizioni() {
+  if (mappaMezzi.canale || typeof sb?.channel !== 'function') return;
+  mappaMezzi.canale = sb.channel('posizioni-mezzi')
+    .on('postgres_changes', { event:'INSERT', schema:'public', table:'posizioni_mezzi' },
+        (p) => nuovaPosizioneMezzo(p.new))
+    .subscribe();
+}
+
+let _mappaRidisegnoTimer = null;
+function nuovaPosizioneMezzo(p) {
+  if (!p || !p.mezzo_id) return;
+  const lista = (mappaMezzi.recenti[p.mezzo_id] = mappaMezzi.recenti[p.mezzo_id] || []);
+  if (!lista.some(x => x.id === p.id)) {
+    lista.push(p);
+    lista.sort((a, b) => a.rilevata_il < b.rilevata_il ? -1 : a.rilevata_il > b.rilevata_il ? 1 : 0);
+  }
+  const g = mappaMezzi.giornata;
+  if (g && g.mezzoId === p.mezzo_id && p.rilevata_il >= g.da && p.rilevata_il < g.a && !g.posizioni.some(x => x.id === p.id)) {
+    g.posizioni.push(p);
+    g.viaggi = viaggiDaPosizioni(g.posizioni);
+  }
+  mappaMezzi.aggiornataIl = new Date();
+  clearTimeout(_mappaRidisegnoTimer);
+  _mappaRidisegnoTimer = setTimeout(() => { if (state.currentTab === 'mezzi_mappa') renderTab('mezzi_mappa'); }, 1500);
+}
+
+// L'intervallo della giornata mostrata: il giorno scelto, o quello della prenotazione.
+function intervalloGiornata() {
+  if (mappaMezzi.intervallo) return mappaMezzi.intervallo;
+  const g = mappaMezzi.giorno || toLocalISO(new Date());
+  const da = new Date(g + 'T00:00'), a = new Date(da); a.setDate(a.getDate() + 1);
+  return { da: da.toISOString(), a: a.toISOString(), etichetta: null };
+}
+
+const chiaveGiornata = () => { const iv = intervalloGiornata(); return mappaMezzi.sel + '|' + iv.da + '|' + iv.a; };
+
+async function caricaGiornataMezzo() {
+  const id = mappaMezzi.sel;
+  if (!id) { mappaMezzi.giornata = null; return; }
+  const iv = intervalloGiornata();
+  const chiave = chiaveGiornata();
+  if (mappaMezzi.giornata?.chiave === chiave) return;
+  mappaMezzi.giornata = { chiave, mezzoId: id, da: iv.da, a: iv.a, posizioni: null, viaggi: [] };
+  const { data, error } = await fetchTutte(() => sb.from('posizioni_mezzi').select(COLONNE_POSIZIONI)
+    .eq('mezzo_id', id).gte('rilevata_il', iv.da).lt('rilevata_il', iv.a).order('rilevata_il').order('id'));
+  if (mappaMezzi.giornata?.chiave !== chiave) return;   // nel frattempo si e' scelto altro
+  if (error) { mappaMezzi.giornata.errore = error.message; mappaMezzi.giornata.posizioni = []; }
+  else { mappaMezzi.giornata.posizioni = data || []; mappaMezzi.giornata.viaggi = viaggiDaPosizioni(data || []); }
+}
+
+// Da una prenotazione (📍 Percorso): mappa sul suo mezzo e sul suo orario.
+function apriPercorsoPrenotazione(p) {
+  const iv = intervalloPrenotazione(p);
+  const fino = p.data_fine !== p.data_inizio ? fmtIT(p.data_fine) + ' ' : '';
+  mappaMezzi.sel = p.mezzo_id;
+  mappaMezzi.intervallo = { ...iv, etichetta: 'prenotazione ' + fmtIT(p.data_inizio) + ' '
+    + (p.ora_inizio || '00:00').slice(0, 5) + ' → ' + fino + (p.ora_fine || '23:59').slice(0, 5) };
+  mappaMezzi.giorno = p.data_inizio;
+  mappaMezzi.viaggioSel = null;
+  mappaMezzi.inquadrata = null;
+  switchToTab('mezzi', 'mezzi_mappa');
+}
+
+function scegliMezzoMappa(id) {
+  mappaMezzi.sel = mappaMezzi.sel === id ? null : id;
+  mappaMezzi.intervallo = null;
+  mappaMezzi.viaggioSel = null;
+  mappaMezzi.inquadrata = null;
+  renderTab('mezzi_mappa');
+}
+
+function renderMezziMappa(root) {
+  root.innerHTML = '';
+  const conTracker = (state.mezzi || []).filter(m => m.attivo !== false);
+  const adesso = new Date();
+
+  // Barra
+  const agg = mappaMezzi.aggiornataIl
+    ? 'aggiornata alle ' + oraHM(mappaMezzi.aggiornataIl.toISOString()) : '';
+  root.append(el('div', { class:'toolbar' },
+    el('h2', {}, 'Mappa dei mezzi'),
+    el('span', { class:'sub', style:'margin-left:auto;' }, agg),
+    el('button', { class:'btnsm', title:'Rileggi le posizioni', onclick: async () => {
+      mappaMezzi.giornata = null; await caricaPosizioniRecenti(); await caricaGiornataMezzo(); renderTab('mezzi_mappa');
+    } }, '⟳'),
+  ));
+
+  if (mappaMezzi.stato === 'da-caricare') {
+    caricaPosizioniRecenti().then(() => caricaGiornataMezzo()).then(() => {
+      if (state.currentTab === 'mezzi_mappa') renderTab('mezzi_mappa');
+    });
+  }
+  if (mappaMezzi.stato === 'manca-sql' || (state.mezzi.length && !mezziHaImei())) {
+    root.append(el('div', { class:'sub', style:'margin:4px 0 8px;color:var(--yel);' },
+      '⚠ Manca lo SQL strumenti/migrazione-posizioni-mezzi.sql: i mezzi non hanno il campo del tracker '
+      + 'e le posizioni non hanno dove arrivare. La mappa si vede, vuota.'));
+  } else if (mappaMezzi.stato === 'errore') {
+    root.append(el('div', { class:'sub', style:'margin:4px 0 8px;color:var(--red);' },
+      '⚠ Posizioni non lette: ' + (mappaMezzi.errore || 'errore')));
+  }
+
+  // Elenco dei mezzi
+  const righe = conTracker.map(m => {
+    const pos = mappaMezzi.recenti[m.id] || [];
+    const st = m.imei || pos.length ? statoMezzo(pos, adesso) : null;
+    return { m, pos, st };
+  }).sort((a, b) => (a.st ? MEZZI_STATI[a.st.codice].ordine : 9) - (b.st ? MEZZI_STATI[b.st.codice].ordine : 9)
+    || String(a.m.nome).localeCompare(String(b.m.nome)));
+
+  const lista = el('div', { style:'display:flex;flex-direction:column;gap:6px;min-width:0;' });
+  righe.forEach(({ m, st }) => {
+    const pren = prenotazioneInCorso(m.id, adesso, state.prenotazioni);
+    const chi = pren ? (state.prenOp || []).filter(r => r.prenotazione_id === pren.id)
+      .map(r => state.utentiById?.[r.utente_id]?.nome).filter(Boolean) : [];
+    let dettaglio = '';
+    if (st) {
+      if (st.codice === 'moto') dettaglio = Math.round(Number(st.ultima.velocita) || 0) + ' km/h';
+      else if (st.codice === 'muto') dettaglio = 'ultimo segnale ' + durataTesto(st.minuti) + ' fa';
+      else if (st.codice !== 'mai') dettaglio = 'da ' + durataTesto(st.minuti);
+    }
+    const scelto = mappaMezzi.sel === m.id;
+    lista.append(el('div', {
+      class: 'mezzo-mappa' + (scelto ? ' scelto' : ''),
+      style: 'cursor:pointer;padding:8px 10px;border-radius:4px;background:var(--sur);border:1px solid '
+        + (scelto ? 'var(--acc)' : 'var(--brd)') + ';' + (st ? '' : 'opacity:.55;'),
+      title: st?.ultima ? 'Ultimo segnale ' + fmtIT(st.ultima.rilevata_il.slice(0, 10)) + ' ' + oraHM(st.ultima.rilevata_il) : '',
+      onclick: () => scegliMezzoMappa(m.id),
+    },
+      el('div', { style:'display:flex;align-items:center;gap:6px;' },
+        el('span', { class:'swatch', style:`background:${m.colore||'#4eb8ff'}` }),
+        el('b', {}, m.nome),
+        el('span', { class:'mono sub', style:'margin-left:auto;' }, m.targa || '')),
+      el('div', { style:'margin-top:4px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;' },
+        st ? el('span', { class:'badge ' + BADGE_STATO_MEZZO[st.codice] }, st.testo)
+           : el('span', { class:'badge bgry' }, 'nessun tracker'),
+        dettaglio ? el('span', { class:'sub' }, dettaglio) : null),
+      pren ? el('div', { class:'sub', style:'margin-top:3px;' },
+        'prenotato: ' + (chi.length ? chi.join(', ') : 'sì') + (pren.ora_fine ? ' · fino alle ' + pren.ora_fine.slice(0, 5) : '')) : null,
+    ));
+  });
+  if (!righe.length) lista.append(el('div', { class:'empty' }, 'Nessun mezzo attivo.'));
+
+  // La mappa (nasce una volta, si rimette al suo posto)
+  if (!mappaMezzi.el) mappaMezzi.el = el('div', { style:'height:520px;border:1px solid var(--brd);border-radius:4px;background:var(--sur2);' });
+  const colMappa = el('div', { style:'min-width:0;' }, mappaMezzi.el);
+  root.append(el('div', { style:'display:grid;grid-template-columns:260px minmax(0,1fr);gap:10px;align-items:start;' },
+    lista, colMappa));
+
+  // La giornata del mezzo scelto
+  const sel = mappaMezzi.sel && state.mezzi.find(m => m.id === mappaMezzi.sel);
+  if (sel) root.append(pannelloGiornataMezzo(sel));
+
+  caricaLeaflet().then(() => {
+    if (state.currentTab !== 'mezzi_mappa') return;
+    disegnaMappaMezzi(righe);
+  }).catch(e => {
+    mappaMezzi.el.replaceChildren(el('div', { class:'empty', style:'color:var(--red);' }, '⚠ ' + e.message));
+  });
+}
+
+function pannelloGiornataMezzo(m) {
+  const box = el('div', { style:'margin-top:10px;background:var(--sur);border:1px solid var(--brd);border-radius:4px;padding:10px 14px;' });
+  const g = mappaMezzi.giornata?.chiave === chiaveGiornata() ? mappaMezzi.giornata : null;
+  const iv = intervalloGiornata();
+  const giorno = el('input', { type:'date', value: mappaMezzi.giorno || toLocalISO(new Date()),
+    style:'width:150px;', onchange: (e) => {
+      mappaMezzi.giorno = e.target.value || toLocalISO(new Date());
+      mappaMezzi.intervallo = null; mappaMezzi.viaggioSel = null; mappaMezzi.inquadrata = null;
+      caricaGiornataMezzo().then(() => renderTab('mezzi_mappa'));
+      renderTab('mezzi_mappa');
+    } });
+  const testa = el('div', { style:'display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;' },
+    el('span', { class:'swatch', style:`background:${m.colore||'#4eb8ff'}` }),
+    el('b', {}, 'Percorso di ' + m.nome),
+    iv.etichetta
+      ? el('span', { class:'badge bblu' }, iv.etichetta, ' ',
+          el('a', { href:'#', title:'Torna al giorno intero', onclick: (e) => { e.preventDefault();
+            mappaMezzi.intervallo = null; mappaMezzi.inquadrata = null;
+            caricaGiornataMezzo().then(() => renderTab('mezzi_mappa')); renderTab('mezzi_mappa'); } }, '✕'))
+      : giorno);
+  box.append(testa);
+
+  if (!g || g.posizioni == null) {
+    if (!g) caricaGiornataMezzo().then(() => { if (state.currentTab === 'mezzi_mappa') renderTab('mezzi_mappa'); });
+    box.append(el('div', { class:'sub' }, 'Lettura del percorso…'));
+    return box;
+  }
+  if (g.errore) { box.append(el('div', { class:'sub', style:'color:var(--red);' }, '⚠ ' + g.errore)); return box; }
+  if (!g.posizioni.length) { box.append(el('div', { class:'sub' }, 'Nessuna posizione in questo intervallo.')); return box; }
+
+  const tot = totaliViaggi(g.viaggi);
+  testa.append(el('span', { class:'sub' },
+    tot.viaggi + (tot.viaggi === 1 ? ' viaggio' : ' viaggi') + ' · ' + kmTesto(tot.km) + ' · ' + durataTesto(tot.minuti) + ' alla guida'));
+  if (!g.viaggi.length) { box.append(el('div', { class:'sub' }, 'Fermo: ' + g.posizioni.length + ' segnali, nessun viaggio.')); return box; }
+
+  const tbl = el('table', { class:'rt' });
+  tbl.append(el('thead', {}, el('tr', {},
+    el('th', {}, 'Partenza'), el('th', {}, 'Arrivo'), el('th', { class:'tr' }, 'Km'), el('th', { class:'tr' }, 'Durata'),
+    el('th', { class:'tr' }, 'Velocità max'))));
+  const tb = el('tbody');
+  g.viaggi.forEach((v, i) => {
+    const vmax = Math.max(...v.punti.map(p => Number(p.velocita) || 0));
+    const altroGiorno = v.inizio.slice(0, 10) !== v.fine.slice(0, 10) ? fmtIT(v.fine.slice(0, 10)) + ' ' : '';
+    tb.append(el('tr', {
+      style: 'cursor:pointer;' + (mappaMezzi.viaggioSel === i ? 'background:var(--hover3);' : ''),
+      title: 'Mostra solo questo viaggio sulla mappa (di nuovo = tutti)',
+      onclick: () => { mappaMezzi.viaggioSel = mappaMezzi.viaggioSel === i ? null : i; mappaMezzi.inquadrata = null; renderTab('mezzi_mappa'); },
+    },
+      el('td', { class:'mono' }, oraHM(v.inizio)),
+      el('td', { class:'mono' }, v.inCorso ? el('span', { class:'badge bok' }, 'in viaggio') : altroGiorno + oraHM(v.fine)),
+      el('td', { class:'tr mono' }, kmTesto(v.km)),
+      el('td', { class:'tr mono' }, durataTesto(v.minuti)),
+      el('td', { class:'tr mono' }, Math.round(vmax) + ' km/h'),
+    ));
+  });
+  tbl.append(tb);
+  box.append(el('div', { class:'tw' }, tbl));
+  return box;
+}
+
+function disegnaMappaMezzi(righe) {
+  const L = window.L;
+  if (!mappaMezzi.mappa) {
+    mappaMezzi.mappa = L.map(mappaMezzi.el, { zoomControl: true }).setView([44.29, 11.88], 9);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19, attribution: '© OpenStreetMap',
+    }).addTo(mappaMezzi.mappa);
+    mappaMezzi.livello = L.layerGroup().addTo(mappaMezzi.mappa);
+  }
+  const mappa = mappaMezzi.mappa;
+  mappa.invalidateSize();   // l'elemento e' stato rimesso nella pagina
+  const liv = mappaMezzi.livello;
+  liv.clearLayers();
+  const inquadra = [];
+
+  // Il percorso del mezzo scelto (o solo il viaggio scelto)
+  const g = mappaMezzi.giornata?.chiave === chiaveGiornata() ? mappaMezzi.giornata : null;
+  const sel = mappaMezzi.sel && state.mezzi.find(m => m.id === mappaMezzi.sel);
+  if (sel && g?.posizioni?.length) {
+    const colore = sel.colore || '#4eb8ff';
+    const viaggi = mappaMezzi.viaggioSel != null && g.viaggi[mappaMezzi.viaggioSel]
+      ? [g.viaggi[mappaMezzi.viaggioSel]] : g.viaggi;
+    viaggi.forEach(v => {
+      const linea = v.punti.map(p => [p.lat, p.lon]);
+      L.polyline(linea, { color: colore, weight: 4, opacity: .85 }).addTo(liv);
+      L.circleMarker(linea[0], { radius: 5, color: colore, fillColor: '#fff', fillOpacity: 1, weight: 2 })
+        .bindTooltip('Partenza ' + oraHM(v.inizio)).addTo(liv);
+      if (!v.inCorso) L.circleMarker(linea[linea.length - 1], { radius: 5, color: '#fff', fillColor: colore, fillOpacity: 1, weight: 2 })
+        .bindTooltip('Arrivo ' + oraHM(v.fine)).addTo(liv);
+      inquadra.push(...linea);
+    });
+    if (!viaggi.length) inquadra.push(...g.posizioni.map(p => [p.lat, p.lon]));
+  }
+
+  // Un pallino per mezzo, all'ultima posizione
+  righe.forEach(({ m, st }) => {
+    if (!st?.ultima) return;
+    const p = st.ultima, scelto = mappaMezzi.sel === m.id;
+    L.circleMarker([p.lat, p.lon], {
+      radius: scelto ? 11 : 8, color: '#fff', weight: 2, fillColor: m.colore || '#4eb8ff',
+      fillOpacity: st.codice === 'muto' ? .45 : 1,
+    }).bindTooltip(m.nome + ' · ' + st.testo + (st.codice === 'moto' ? ' ' + Math.round(Number(p.velocita) || 0) + ' km/h' : ''),
+      { direction: 'top', offset: [0, -8] })
+      .on('click', () => scegliMezzoMappa(m.id))
+      .addTo(liv);
+    if (!sel || (scelto && !inquadra.length)) inquadra.push([p.lat, p.lon]);
+  });
+
+  // Inquadra solo quando cambia cosa si guarda, non a ogni segnale.
+  // Col mezzo scelto si aspetta il suo percorso: inquadrare prima il pallino
+  // e poi il percorso, con l'animazione di mezzo, lasciava la mappa sul pallino.
+  const inAttesa = sel && (!g || g.posizioni == null);
+  const cosa = (mappaMezzi.sel || 'tutti') + '|' + (g?.chiave || '') + '|' + mappaMezzi.viaggioSel;
+  if (inquadra.length && !inAttesa && mappaMezzi.inquadrata !== cosa) {
+    mappaMezzi.inquadrata = cosa;
+    if (inquadra.length === 1) mappa.setView(inquadra[0], 14, { animate: false });
+    else mappa.fitBounds(inquadra, { padding: [30, 30], maxZoom: 15, animate: false });
+  }
+}
+
+// MEZZI → ANAGRAFICA: la lista di sempre (renderMezzi) + i tracker che
+// mandano posizioni ma non sono su nessun mezzo (IMEI sbagliato o da assegnare).
+function renderMezziAnagrafica(root) {
+  root.innerHTML = '';
+  const lista = el('div', {});
+  const liberi = el('div', { style:'margin-top:22px;' });
+  root.append(lista, liberi);
+  renderMezzi(lista);
+  if (!mezziHaImei()) return;
+  sb.from('posizioni_mezzi_ultime').select('imei,rilevata_il,lat,lon').is('mezzo_id', null).then(({ data, error }) => {
+    const assegnati = new Set((state.mezzi || []).map(m => m.imei).filter(Boolean));
+    const righe = (data || []).filter(p => !assegnati.has(p.imei));
+    if (error || !righe.length) return;
+    liberi.append(
+      el('h3', {}, 'Tracker non assegnati'),
+      el('div', { class:'sub', style:'margin-bottom:8px;' },
+        'Mandano posizioni ma il loro IMEI non e\' su nessun mezzo: scrivilo nella scheda del mezzo (Modifica). '
+        + 'Le posizioni arrivate prima restano senza mezzo.'),
+      el('div', { class:'tw' }, el('table', { class:'rt' },
+        el('thead', {}, el('tr', {}, el('th', {}, 'IMEI'), el('th', {}, 'Ultimo segnale'), el('th', {}, 'Dove'))),
+        el('tbody', {}, ...righe.map(p => el('tr', {},
+          el('td', { class:'mono' }, p.imei),
+          el('td', { class:'mono' }, fmtIT(p.rilevata_il.slice(0, 10)) + ' ' + oraHM(p.rilevata_il)),
+          el('td', {}, el('a', { href: 'https://www.openstreetmap.org/?mlat=' + p.lat + '&mlon=' + p.lon + '#map=16/' + p.lat + '/' + p.lon,
+            target:'_blank', rel:'noopener' }, p.lat.toFixed(5) + ', ' + p.lon.toFixed(5) + ' ↗'))))))));
+  });
 }
 
 async function deleteMezzo(m) {
@@ -24876,6 +25295,12 @@ function openMezzoModal(m) {
         s.value = String(!!m.attivo); return s;
       })()),
     ),
+    // Il tracker FMC920 montato sul mezzo (10 dic): l'IMEI e' sull'etichetta
+    // del tracker e nel Teltonika Configurator, 15 cifre.
+    el('div', { class:'field' }, el('label', {}, 'Tracker GPS (IMEI)'),
+      el('input', { type:'text', name:'imei', value:m.imei||'', inputmode:'numeric', maxlength:'15',
+        placeholder: mezziHaImei() ? '15 cifre, vuoto = nessun tracker' : 'manca lo SQL migrazione-posizioni-mezzi.sql',
+        disabled: mezziHaImei() ? null : 'true' })),
   );
   body.append(form);
   modal.append(body);
@@ -24889,6 +25314,13 @@ function openMezzoModal(m) {
         attivo: fd.get('attivo') === 'true',
       };
       if (!payload.nome) return toast('Nome obbligatorio', 'err');
+      if (mezziHaImei()) {
+        const imei = String(fd.get('imei') || '').replace(/\s+/g, '');
+        if (imei && !/^\d{15}$/.test(imei)) return toast('L\'IMEI e\' di 15 cifre', 'err');
+        const altro = imei && state.mezzi.find(x => x.imei === imei && x.id !== m.id);
+        if (altro) return toast('Tracker gia\' su «' + altro.nome + '»: toglilo prima da li\'', 'err');
+        payload.imei = imei || null;
+      }
       const { data, error } = await eseguiConRetry(
         () => isNew ? sb.from('mezzi').insert(payload).select().single() : sb.from('mezzi').update(payload).eq('id', m.id).select().single(),
         { label: 'salvataggio mezzi' }
@@ -25264,6 +25696,12 @@ async function openPrenotazioneModal(p, opts = {}) {
       closeModal();
       openPrenotazioneModal(sorgente, { dup: { consegne, utenti: utentiSel } });
     }}, '⧉ Duplica'));
+  }
+  // 📍 Percorso (10 dic): la Mappa sul mezzo e sull'orario di questa
+  // prenotazione. Solo admin (come la Mappa) e solo se il mezzo ha il tracker.
+  if (!isNew && eAdminOra() && state.mezzi.find(x => x.id === p.mezzo_id)?.imei) {
+    foot.append(el('button', { class:'btng', title:'Dove e\' andato il mezzo durante questa prenotazione',
+      onclick: () => { chiudiTutteLeFinestre(); apriPercorsoPrenotazione(p); } }, '📍 Percorso'));
   }
   if (!isNew && canEdit) {
     foot.append(el('button', { class:'btnd', onclick: async () => {
@@ -31204,7 +31642,7 @@ function renderImpCalendari(root) {
   sezione(renderChiusure);
   sezione(renderFinestreAssenze);
   sezione(renderTipiAssenza);
-  sezione(renderMezzi);
+  // L'anagrafica dei mezzi dal 10 dic sta in Mezzi → Anagrafica.
 }
 
 // Le finestre di apertura delle assenze + i gruppi esenti. Si chiamava
