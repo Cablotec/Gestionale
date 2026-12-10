@@ -1016,3 +1016,16 @@ table.assv2-rie td.ore-tot{background:rgba(212,255,78,.06);font-weight:700;color
 :root.gest :is([style*="font-size:12.5px"],[style*="font-size: 12.5px"]){font-size:13.5px!important}
 :root.gest :is([style*="font-size:13px"],[style*="font-size: 13px"]){font-size:14px!important}
 :root.gest :is([style*="font-size:14px"],[style*="font-size: 14px"]){font-size:15px!important}
+
+/* MAPPA DEI MEZZI (10 dic): tessere OpenStreetMap in bianco e nero col tema,
+   come la mappa di Home Assistant. Il filtro tocca SOLO le tessere: percorsi
+   e pallini (overlay) restano coi loro colori. */
+.mappa-mezzi.scura{background:#191a1a;}
+.mappa-mezzi.scura .leaflet-tile-pane{filter:grayscale(1) invert(1) brightness(.9) contrast(.85);}
+.mappa-mezzi.chiara{background:#f2f2f0;}
+.mappa-mezzi.chiara .leaflet-tile-pane{filter:grayscale(1) brightness(1.06) contrast(.88);}
+.mappa-mezzi.scura .leaflet-control-attribution{background:rgba(25,26,26,.75);color:#999;}
+.mappa-mezzi.scura .leaflet-control-attribution a{color:#bbb;}
+.mappa-mezzi.scura .leaflet-bar a{background:#2a2b2b;color:#ddd;border-bottom-color:#3a3b3b;}
+.mappa-mezzi.scura .leaflet-bar a:hover{background:#353636;}
+.mappa-mezzi.scura .leaflet-bar{border-color:rgba(255,255,255,.15);}

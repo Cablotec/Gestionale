@@ -116,6 +116,8 @@ function applyTheme(theme) {
   else document.documentElement.removeAttribute('data-theme');
   const btn = document.getElementById('btn-theme');
   if (btn) btn.textContent = theme === 'light' ? '☀️' : '🌙';
+  // Chi segue il tema da se' (la Mappa dei mezzi) ascolta questo evento.
+  document.dispatchEvent(new CustomEvent('cablotec:tema'));
 }
 function toggleTheme() {
   const cur = localStorage.getItem('theme') || 'dark';
@@ -1688,7 +1690,9 @@ const TAB_STRUCTURE = {
     label: 'Mezzi',
     adminOnly: false,
     tabs: [
-      { id: 'mezzi_mappa',      label: 'Mappa',        adminOnly: true },
+      // ⚠ Solo il super admin, per ora (10 dic, Nico). Anche nel database:
+      // policy di `posizioni_mezzi` su e_super_admin().
+      { id: 'mezzi_mappa',      label: 'Mappa',        adminOnly: true, soloSuperAdmin: true },
       { id: 'cal_mezzi',        label: 'Prenotazioni', adminOnly: false },
       { id: 'mezzi_anagrafica', label: 'Anagrafica',   adminOnly: true, soloSuperAdmin: true },
     ],
@@ -3065,13 +3069,35 @@ function pannelloGiornataMezzo(m) {
   return box;
 }
 
+// MAPPA NERA O BIANCA COL TEMA (10 dic, Nico: "nera/bianca in base al tema
+// come quella di Home Assistant"). ⚠ Le tessere di Home Assistant (CARTO
+// dark_all / light_all) dal 10 dic chiedono una chiave: scritta «API KEY
+// REQUIRED» sopra la mappa. Quindi le tessere di OpenStreetMap, senza chiave,
+// portate in bianco e nero con un filtro sul solo strato delle tessere
+// (classi `.mappa-mezzi.scura/.chiara` in app.css): percorsi e pallini
+// restano coi loro colori. Cambiando tema col 🌙/☀️ cambia solo il filtro:
+// zoom, percorso e pallini restano, niente tessere da riscaricare.
+function tessereMappaDelTema() {
+  const L = window.L, mappa = mappaMezzi.mappa;
+  if (!L || !mappa) return;
+  if (!mappaMezzi.tessere) {
+    mappaMezzi.tessere = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
+    }).addTo(mappa);
+  }
+  const chiaro = document.documentElement.getAttribute('data-theme') === 'light';
+  mappaMezzi.el.classList.add('mappa-mezzi');
+  mappaMezzi.el.classList.toggle('chiara', chiaro);
+  mappaMezzi.el.classList.toggle('scura', !chiaro);
+}
+
 function disegnaMappaMezzi(righe) {
   const L = window.L;
   if (!mappaMezzi.mappa) {
     mappaMezzi.mappa = L.map(mappaMezzi.el, { zoomControl: true }).setView([44.29, 11.88], 9);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19, attribution: '© OpenStreetMap',
-    }).addTo(mappaMezzi.mappa);
+    tessereMappaDelTema();
+    document.addEventListener('cablotec:tema', tessereMappaDelTema);
     mappaMezzi.livello = L.layerGroup().addTo(mappaMezzi.mappa);
   }
   const mappa = mappaMezzi.mappa;
@@ -25698,8 +25724,9 @@ async function openPrenotazioneModal(p, opts = {}) {
     }}, '⧉ Duplica'));
   }
   // 📍 Percorso (10 dic): la Mappa sul mezzo e sull'orario di questa
-  // prenotazione. Solo admin (come la Mappa) e solo se il mezzo ha il tracker.
-  if (!isNew && eAdminOra() && state.mezzi.find(x => x.id === p.mezzo_id)?.imei) {
+  // prenotazione. Chi vede la Mappa (per ora il super admin) e solo se il
+  // mezzo ha il tracker.
+  if (!isNew && eSuperAdmin() && state.mezzi.find(x => x.id === p.mezzo_id)?.imei) {
     foot.append(el('button', { class:'btng', title:'Dove e\' andato il mezzo durante questa prenotazione',
       onclick: () => { chiudiTutteLeFinestre(); apriPercorsoPrenotazione(p); } }, '📍 Percorso'));
   }

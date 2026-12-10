@@ -16,6 +16,10 @@
 --
 -- ⚠ Dal 30 ott le tabelle nuove nascono mute: i GRANT sono qui sotto.
 --   Niente `anon`.
+--
+-- ⚠ 10 dic, dopo: la Mappa per ora la vede SOLO il super admin (Nico). La
+--   policy di lettura qui sotto e' gia' quella; chi ha eseguito la prima
+--   versione (con «ruolo = 'admin'») esegue il blocco in fondo.
 -- ═══════════════════════════════════════════════════════════════════
 
 -- 1. Il tracker del mezzo
@@ -64,7 +68,7 @@ alter table public.posizioni_mezzi enable row level security;
 drop policy if exists posizioni_mezzi_leggi on public.posizioni_mezzi;
 create policy posizioni_mezzi_leggi on public.posizioni_mezzi
   for select to authenticated
-  using (exists (select 1 from public.profili where id = auth.uid() and ruolo = 'admin'));
+  using (public.e_super_admin());
 
 -- 3. L'ultimo segnale di ogni tracker (security_invoker: vale la RLS di sopra)
 create or replace view public.posizioni_mezzi_ultime
@@ -91,6 +95,11 @@ select
   (select count(*) from pg_policies where tablename='posizioni_mezzi') as policy,
   (select count(*) from pg_publication_tables where pubname='supabase_realtime' and tablename='posizioni_mezzi') as realtime,
   has_table_privilege('anon', 'public.posizioni_mezzi', 'select') as anon_legge;
+
+-- ── 10 dic, dopo: LETTURA SOLO AL SUPER ADMIN (per chi aveva la prima versione) ──
+-- drop policy if exists posizioni_mezzi_leggi on public.posizioni_mezzi;
+-- create policy posizioni_mezzi_leggi on public.posizioni_mezzi
+--   for select to authenticated using (public.e_super_admin());
 
 -- ── PER TORNARE INDIETRO ──
 -- alter publication supabase_realtime drop table public.posizioni_mezzi;
