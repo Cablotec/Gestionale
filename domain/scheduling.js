@@ -1700,6 +1700,57 @@ function prezzoFornitoreProdotto(op, aziendaId) {
   return { prezzoPz, pezzi, costo: Math.round(prezzoPz * pezzi * 100) / 100 };
 }
 
+// COSTO MATERIALI DELLA RIGA D'ORDINE (11 dic, Nico: "nel consuntivo possiamo scalare
+// il costo materiali"; scelte: ACQ e MAC, prezzo = ultimo alla data dell'ordine). Il C/L
+// e' del cliente: non costa. Per ogni riga ACQ/MAC della lista congelata: q.ta' =
+// qta_pz × pezzi ordinati (stessa base del prezzo totale) × il prezzo dell'ultimo OF
+// d'acquisto (non annullato, di Alnus o nostro) fino alla data dell'ordine cliente
+// (`data_ordine`, se manca `created_at`); nessuno prima = il primo dopo. Codici senza
+// prezzo: dichiarati, mai stimati. `tipoDi(riga)` facoltativo (in app il tipo come la
+// lista reparto), altrimenti il tipo scritto sulla riga.
+const TIPI_COSTO_MATERIALE = ['ACQ', 'MAC'];
+function prezzoAcquistoAllaData(codice, dataRif) {
+  const c = String(codice || '').trim().toUpperCase();
+  if (!c) return null;
+  const d = String(dataRif || '').slice(0, 10);
+  let prima = null, dopo = null;
+  (state.ordiniFornitore || []).forEach(of => {
+    if (of.tipo !== 'acquisto' || of.stato === 'annullato') return;
+    const r = (of.righe || []).find(x => String(x.codice || '').trim().toUpperCase() === c && Number(x.prezzo) > 0);
+    if (!r) return;
+    const k = String(of.data || '').slice(0, 10) + '|' + String(of.anno).padStart(4, '0') + '|' + String(of.numero).padStart(8, '0');
+    const v = { prezzo: Number(r.prezzo), data: of.data, numero: (of.serie || 'OF') + ' ' + of.numero + '/' + of.anno, um: r.um || '', k };
+    if (!d || k.slice(0, 10) <= d) { if (!prima || k > prima.k) prima = v; }
+    else if (!dopo || k < dopo.k) dopo = v;
+  });
+  const v = prima || dopo;
+  if (!v) return null;
+  return { prezzo: v.prezzo, data: v.data, numero: v.numero, um: v.um, dopo: !prima };
+}
+function costoMaterialiCommessa(op, tipoDi) {
+  const pezzi = Number(op && op.quantita) || 0;
+  const dataRif = (op && (op.data_ordine || op.created_at)) || null;
+  const perCodice = new Map();
+  ((op && op.materiali) || []).forEach(r => {
+    const tipo = String((typeof tipoDi === 'function' ? tipoDi(r) : r && r.tipo) || '').trim().toUpperCase();
+    if (!TIPI_COSTO_MATERIALE.includes(tipo)) return;
+    const cod = String(r.codice || '').trim();
+    if (!cod) return;
+    const q = r.qta_pz != null && pezzi > 0 ? (Number(r.qta_pz) || 0) * pezzi : (Number(r.qta) || 0);
+    if (!(q > 0)) return;
+    const k = cod.toUpperCase();
+    const g = perCodice.get(k) || { codice: cod, tipo, qta: 0, um: r.um || '' };
+    g.qta += q; perCodice.set(k, g);
+  });
+  const righe = [...perCodice.values()].map(g => {
+    const p = prezzoAcquistoAllaData(g.codice, dataRif);
+    const qta = +g.qta.toFixed(6);
+    return { ...g, qta, prezzo: p ? p.prezzo : null, of: p ? p.numero : null, dataOf: p ? p.data : null, dopo: !!(p && p.dopo),
+      costo: p ? Math.round(qta * p.prezzo * 100) / 100 : null };
+  }).sort((a, b) => (b.costo || 0) - (a.costo || 0) || a.codice.localeCompare(b.codice));
+  const costo = Math.round(righe.reduce((s, r) => s + (r.costo || 0), 0) * 100) / 100;
+  return { costo, righe, senzaPrezzo: righe.filter(r => r.costo == null).length };
+}
 function contoCommessa(op) {
   if (!op) return null;
   const prezzo = (Number(op.prezzo_unitario) || 0) * (Number(op.quantita) || 0);
@@ -1726,10 +1777,12 @@ function contoCommessa(op) {
   const costoFornitori = Math.round(fornitori.reduce((s, f) => s + (f.costo || 0), 0) * 100) / 100;
   const cc = consuntivoCommessa(op);
   const oreInterne = cc ? cc.oreInterne : opCalcOreReali(op);
-  const resta = Math.round((prezzo - costoFornitori) * 100) / 100;
+  // Materiali ACQ/MAC (11 dic): il tipo come la lista reparto, se l'app lo sa leggere.
+  const materiali = costoMaterialiCommessa(op, typeof tipoMaterialeTerzista === 'function' ? tipoMaterialeTerzista : null);
+  const resta = Math.round((prezzo - costoFornitori - materiali.costo) * 100) / 100;
   const cli = (state.aziende || []).find(a => a.id === op.cliente_id);
   return {
-    prezzo: Math.round(prezzo * 100) / 100, fornitori, costoFornitori,
+    prezzo: Math.round(prezzo * 100) / 100, fornitori, costoFornitori, materiali,
     senzaCosto: fornitori.filter(f => f.costo == null).length,
     resta, oreInterne,
     euroOra: oreInterne > 0.05 ? Math.round(resta / oreInterne * 100) / 100 : null,

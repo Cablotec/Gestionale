@@ -23096,6 +23096,24 @@ function openOperazioneModal(o, opts) {
             : f.fonte === 'prodotto' ? ' (' + String(f.prezzoPz).replace('.', ',') + ' €/pz × ' + f.pezzi + ')'
             : f.fonte === 'ore' ? ' (ore × tariffa)' : ''),
         f.costo != null ? fE(f.costo) : 'costo non noto', f.costo == null ? 'color:var(--yel);' : '')));
+      // MATERIALI ACQ/MAC (11 dic, Nico: "nel consuntivo possiamo scalare il costo
+      // materiali"): q.ta' della lista × ultimo prezzo d'acquisto alla data dell'ordine.
+      // Il dettaglio per codice si apre col clic; i codici senza prezzo in giallo.
+      const cm = c.materiali;
+      if (cm && cm.righe.length) {
+        const det = el('div', { style:'display:none;margin:2px 0 4px 10px;font-size:11px;' });
+        const nP = (n, d) => Number(n).toLocaleString('it-IT', { maximumFractionDigits: d == null ? 3 : d });
+        cm.righe.forEach(r => det.append(el('div', { style:'display:flex;justify-content:space-between;gap:12px;padding:1px 0;' + (r.costo == null ? 'color:var(--yel);' : 'color:var(--mut);'),
+          title: r.of ? r.of + ' del ' + fmtIT(String(r.dataOf || '').slice(0, 10)) + (r.dopo ? ' (nessun OF prima dell’ordine: il primo dopo)' : '') : 'Mai comprato con un prezzo in un OF' },
+          el('span', { style:'min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' },
+            r.codice + ' · ' + r.tipo + ' · ' + nP(r.qta) + (r.um ? ' ' + r.um : '') + (r.prezzo != null ? ' × ' + cartaEuro(r.prezzo, 5) + (r.dopo ? ' *' : '') : '')),
+          el('span', {}, r.costo != null ? fE(r.costo) : 'senza prezzo'))));
+        const lbl = el('span', { style:'color:var(--mut);cursor:pointer;', title:'Mostra il costo codice per codice' },
+          '▸ − Materiali (' + cm.righe.length + (cm.righe.length === 1 ? ' codice' : ' codici') + ' ACQ/MAC)');
+        lbl.onclick = () => { const ap = det.style.display === 'none'; det.style.display = ap ? '' : 'none'; lbl.textContent = (ap ? '▾' : '▸') + lbl.textContent.slice(1); };
+        box.append(el('div', { style:'display:flex;justify-content:space-between;gap:16px;padding:2px 0;' }, lbl,
+          el('span', { style:'font-weight:600;' + (cm.senzaPrezzo ? 'color:var(--yel);' : '') }, fE(cm.costo) + (cm.senzaPrezzo ? ' + ?' : ''))), det);
+      }
       box.append(riga('= Resta per il lavoro nostro', fE(c.resta), 'border-top:1px solid var(--brd);margin-top:3px;padding-top:4px;'),
         riga('Ore nostre timbrate', c.oreInterne.toFixed(1).replace('.', ',') + ' h'));
       if (c.euroOra != null) {
@@ -23111,6 +23129,9 @@ function openOperazioneModal(o, opts) {
       } else {
         box.append(el('div', { class:'sub', style:'font-size:11px;padding-top:4px;' }, 'Nessuna ora nostra timbrata: il €/h si calcola quando ci sono.'));
       }
+      if (c.materiali && c.materiali.senzaPrezzo) box.append(el('div', { style:'margin-top:6px;font-size:11px;color:var(--yel);' },
+        c.materiali.senzaPrezzo + (c.materiali.senzaPrezzo === 1 ? ' codice ACQ/MAC senza prezzo' : ' codici ACQ/MAC senza prezzo')
+        + ' (mai in un OF d’acquisto con un prezzo): il conto è più bello del vero.'));
       if (c.senzaCosto) box.append(el('div', { style:'margin-top:6px;font-size:11px;color:var(--yel);' },
         c.senzaCosto + (c.senzaCosto === 1 ? ' fornitore senza costo' : ' fornitori senza costo')
         + ': scrivi il suo €/pz nella scheda prodotto (Prezzi), o l’importo dell’ordine in Lavorazione → fornitori, o il conto è più bello del vero.'));

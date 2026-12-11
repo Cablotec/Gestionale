@@ -60,5 +60,37 @@ ctx.state.opFornitori = [{ operazione_id: 'O1', azienda_id: 'ALTRO', fase_id: nu
 t('prodotto: altro fornitore senza prezzo = costo non noto', ctx.contoCommessa(opA).senzaCosto === 1);
 ctx.state.articoli = [];
 
+// COSTO MATERIALI (11 dic): ACQ e MAC × ultimo prezzo d'acquisto alla data dell'ordine.
+const ofA = (n, d, righe, stato) => ({ tipo: 'acquisto', stato: stato || 'emesso', serie: 'OF', numero: n, anno: 2026, data: d, righe });
+ctx.state.ordiniFornitore = [
+  ofA(100, '2026-03-01', [{ codice: 'ACQ1', prezzo: 1 }, { codice: 'MAC1', prezzo: 0.1 }]),
+  ofA(200, '2026-06-01', [{ codice: 'ACQ1', prezzo: 1.5 }]),
+  ofA(300, '2026-09-01', [{ codice: 'ACQ1', prezzo: 2 }, { codice: 'TARDI', prezzo: 4 }]),
+  ofA(400, '2026-05-01', [{ codice: 'ACQ1', prezzo: 99 }], 'annullato'),
+  { tipo: 'terzista', stato: 'emesso', serie: 'OL', numero: 9, anno: 2026, data: '2026-01-01', righe: [{ articolo: 'ACQ1', prezzo_pz: 50 }] },
+];
+ctx.state.opFornitori = [];
+const opM = { id: 'OM', quantita: 10, prezzo_unitario: 20, data_ordine: '2026-07-15', materiali: [
+  { codice: 'ACQ1', tipo: 'ACQ', qta_pz: 2, qta: 20 },
+  { codice: 'MAC1', tipo: 'MAC', qta_pz: 0.5, qta: 5 },
+  { codice: 'CL1', tipo: 'C/L', qta_pz: 1, qta: 10 },
+  { codice: 'TARDI', tipo: 'ACQ', qta_pz: 1, qta: 10 },
+  { codice: 'MAI', tipo: 'ACQ', qta_pz: 1, qta: 10 },
+] };
+const cm = ctx.costoMaterialiCommessa(opM);
+const rM = (c) => cm.righe.find(r => r.codice === c);
+t('materiali: ACQ al prezzo dell’ultimo OF fino alla data (1,5, non 2 ne’ l’annullato 99)', rM('ACQ1').prezzo === 1.5 && rM('ACQ1').costo === 30);
+t('materiali: MAC conta', rM('MAC1').costo === 0.5);
+t('materiali: C/L del cliente non conta', !rM('CL1'));
+t('materiali: nessun OF prima = il primo dopo', rM('TARDI').prezzo === 4 && rM('TARDI').dopo === true);
+t('materiali: mai comprato = senza prezzo, non stimato', rM('MAI').costo === null && cm.senzaPrezzo === 1);
+t('materiali: totale 30 + 0,5 + 40', cm.costo === 70.5);
+t('materiali: OF al terzista non e’ un prezzo d’acquisto', ctx.prezzoAcquistoAllaData('ACQ1', '2026-02-01').prezzo === 1);
+t('materiali: q.ta’ dai pezzi ordinati (qta_pz × 10)', rM('ACQ1').qta === 20);
+const cM = ctx.contoCommessa(opM);
+t('conto: resta = 200 − 70,50 di materiali', cM.resta === 129.5 && cM.materiali.costo === 70.5);
+t('conto: tipo dal resolver dell’app', ctx.costoMaterialiCommessa({ quantita: 1, materiali: [{ codice: 'ACQ1', qta_pz: 1 }] }, () => 'ACQ').costo === 2);
+ctx.state.ordiniFornitore = [];
+
 console.log('\n' + ok + ' ok, ' + ko + ' ko');
 process.exit(ko ? 1 : 0);
