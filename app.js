@@ -730,6 +730,7 @@ async function loadAllData() {
       caricaMancanti(),
       caricaMovimenti(),
       caricaRicevimenti(),
+      caricaPrezziRiferimento(),
       // Come prima: al primo caricamento lo specchio si leggeva sempre (i movimenti
       // non erano ancora letti), i tipi se mancavano.
       state.alnus === undefined ? caricaAlnus() : null,
@@ -7699,6 +7700,17 @@ function stampaDdtTerzista(x, num, mittente, t) {
 // Prezzo di una commessa: «€ ordine» scritto sulla commessa (totale, vince)
 // > €/pz della scheda prodotto > «da definire».
 // `state.ordiniFornitore` null = tabella assente (migrazione non eseguita).
+// Prezzi di riferimento scritti a mano (11 dic, `articoli.prezzo_rif`): pochi codici,
+// letti tutti all'avvio. null = colonne non ancora create (SQL migrazione-prezzo-riferimento).
+async function caricaPrezziRiferimento() {
+  try {
+    const { data, error } = await fetchTutte(() => sb.from('articoli').select('codice,prezzo_rif,prezzo_rif_data,prezzo_rif_nota,prezzo_rif_da')
+      .not('prezzo_rif', 'is', null).order('codice'));
+    if (error) { state.prezziRif = null; return; }
+    state.prezziRif = new Map((data || []).map(r => [chiaveCodice(r.codice), { prezzo: Number(r.prezzo_rif), data: r.prezzo_rif_data || null,
+      nota: r.prezzo_rif_nota || '', da: r.prezzo_rif_da || '' }]));
+  } catch (e) { state.prezziRif = null; }
+}
 async function caricaOrdiniFornitore() {
   try {
     const { data, error } = await fetchTutte(() =>
@@ -8150,6 +8162,10 @@ function apriAndamentoPrezzi(codice, descr) {
   v.finestra.querySelector('.mclose').onclick = () => v.chiudi();
   v.corpo.append(el('div', { style:'display:flex;gap:10px;align-items:baseline;margin-bottom:4px;' },
     el('span', { class:'mono', style:'font-size:16px;font-weight:700;' }, cod), el('span', { style:'font-weight:600;' }, descr || '')));
+  const rif = typeof prezzoRiferimento === 'function' ? prezzoRiferimento(cod) : null;
+  if (rif) v.corpo.append(el('div', { class:'sub', style:'font-size:12px;margin-top:6px;' },
+    'Prezzo d’acquisto di riferimento (a mano): ', el('b', { class:'mono' }, cartaEuro(rif.prezzo, 5)),
+    ' del ' + (rif.data ? fmtIT(String(rif.data).slice(0, 10)) : '—') + (rif.nota ? ' · ' + rif.nota : '') + (dati.acquisto.length ? ' · non usato: ci sono OF' : '')));
   const serie = SERIE_PREZZI.filter(x => dati[x.k].length);
   if (!serie.length) { v.corpo.append(el('div', { class:'sub', style:'margin-top:10px;' }, 'Nessun ordine con un prezzo per questo codice.')); }
   serie.forEach(x => {
@@ -14045,7 +14061,17 @@ async function apriSchedaCodice(codice, v0, opts) {
   // allineano). I documenti gia' emessi tengono la loro; Alnus resta con la sua.
   const descrDaCambiare = admin && abOk && (!!m || !!prodotto);
   const inDescr = el('input', { type:'text', value: descr, style:'width:100%;font-size:14px;font-weight:600;' });
-  const modificabile = tipoDaDare || puoAb || (admin && codiciOk) || descrDaCambiare || (admin && !!parti);
+  // PREZZO DI RIFERIMENTO (11 dic, Nico): a mano, per i codici che nessun OF ha con un
+  // prezzo (comprati anni fa). Admin, codice in anagrafica, colonne create.
+  const rifOk = admin && abOk && !!m && state.prezziRif != null;
+  const rifPrima = state.prezziRif ? prezzoRiferimento(cod) : null;
+  const rifVal = (x) => x == null ? '' : String(x).replace('.', ',');
+  const inRifP = el('input', { type:'text', inputmode:'decimal', value: rifPrima ? rifVal(rifPrima.prezzo) : '', placeholder:'€', style:'width:84px;font-size:12px;text-align:right;' });
+  const inRifD = el('input', { type:'date', value: (rifPrima && rifPrima.data) || toLocalISO(new Date()), style:'font-size:12px;' });
+  const inRifN = el('input', { type:'text', value: (rifPrima && rifPrima.nota) || '', placeholder:'da dove viene (listino, fattura…)', style:'font-size:12px;width:100%;' });
+  const rifFirma = () => [inRifP.value.trim(), inRifP.value.trim() ? inRifD.value : '', inRifP.value.trim() ? inRifN.value.trim() : ''].join('|');
+  const rifFirmaPrima = rifFirma();
+  const modificabile = tipoDaDare || puoAb || (admin && codiciOk) || descrDaCambiare || (admin && !!parti) || rifOk;
 
   // Uscire da una scheda sbloccata con modifiche: si chiede.
   let modificata = () => false;
@@ -14303,7 +14329,8 @@ async function apriSchedaCodice(codice, v0, opts) {
     if (acq || ter || vend) tAnd.append(el('a', { href:'#', style:'margin-left:auto;font-size:11px;font-weight:600;color:var(--blu);',
       title:'Tutti i prezzi nel tempo: comprato, dal terzista, venduto', onclick: vaiA(() => apriAndamentoPrezzi(cod, descr)) }, '📈 Andamento'));
     dx.append(tAnd);
-    if (!acq && !ter && !vend) dx.append(vuotoSub(ofLetti ? 'Nessun ordine con un prezzo per questo codice.' : 'Ordini fornitore non letti; nessuna vendita con un prezzo.'));
+    if (!acq && !ter && !vend && !rifPrima && !(sbloccato && rifOk)) dx.append(vuotoSub((ofLetti ? 'Nessun ordine con un prezzo per questo codice.' : 'Ordini fornitore non letti; nessuna vendita con un prezzo.')
+      + (rifOk ? ' Un prezzo d’acquisto di riferimento si scrive da «🔓 Sblocca».' : '')));
     else {
       dx.append(el('div', { style: CP + 'border-bottom:1px solid var(--brd);padding-bottom:3px;' }, et(''), et('Prezzo'), et('Ordine'), et('Data')));
       if (acq) dx.append(rigaPrezzo('Comprato', acq, acq.numero, nomeAziendaDi(acq.fornitore_id), () => apriOfDaNumero(acq.numero)));
@@ -14314,6 +14341,24 @@ async function apriSchedaCodice(codice, v0, opts) {
         dx.append(rigaPrezzo('Venduto', { prezzo: vend.prezzo, data: (opV && opV.data_ordine) || vend.data, um: 'pz' },
           opV ? (opV.numero_ordine || '—') + '/' + (opV.pos || '—') : '—', nomeAziendaDi(vend.clienteId),
           opV ? () => openOperazioneModal(opV) : null));
+      }
+      // Riferimento a mano: vale solo senza OF d'acquisto (lo dice se c'e' un OF).
+      if (sbloccato && rifOk) {
+        dx.append(el('div', { style:'padding:6px 0;border-bottom:1px solid var(--brd);font-size:12px;' },
+          el('div', { style:'display:flex;gap:6px;align-items:center;flex-wrap:wrap;' },
+            el('span', { class:'sub', style:'font-size:11px;width:90px;' }, 'Riferimento'),
+            inRifP, el('span', { class:'sub', style:'font-size:11px;' }, '€/' + (um || 'UM') + ' al'), inRifD),
+          el('div', { style:'margin:4px 0 0 96px;' }, inRifN),
+          el('div', { class:'sub', style:'font-size:11px;margin:3px 0 0 96px;' },
+            acq ? 'C’è già un OF con un prezzo: il riferimento si usa solo per i codici senza OF.' : 'Usato nel conto del Consuntivo finché nessun OF d’acquisto ha un prezzo. Vuoto = tolto.')));
+      } else if (rifPrima) {
+        dx.append(riga(CP,
+          el('span', { class:'sub', style:'font-size:11px;' }, 'Riferimento'),
+          el('span', { class:'mono', style:'font-weight:700;' + (acq ? 'color:var(--mut);' : '') }, cartaEuro(rifPrima.prezzo, 5) + (um ? ' /' + um : '')),
+          el('span', { class:'sub', style:'font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;',
+            title: [rifPrima.nota, rifPrima.da ? 'scritto da ' + rifPrima.da : ''].filter(Boolean).join(' · ') },
+            'a mano' + (rifPrima.nota ? ' · ' + rifPrima.nota : '') + (acq ? ' · non usato: c’è un OF' : '')),
+          el('span', { class:'mono', style:'font-size:11px;' }, rifPrima.data ? fmtIT(String(rifPrima.data).slice(0, 10)) : '—')));
       }
     }
   }
@@ -14353,7 +14398,7 @@ async function apriSchedaCodice(codice, v0, opts) {
   const firma = (rr) => JSON.stringify(rr.map(r => [r.id || '', r.azienda_id || '', String(r.codice_fornitore || '').trim(), String(r.nota || '').trim()]));
   const firmaPrima = firma(prima);
   modificata = () => (descrDaCambiare && inDescr.value.trim() !== descr) || (tipoDaDare && selTipoArt.value !== tipoPrima) || (puoAb && selAb.value !== abValoreIniziale) || (admin && codiciOk && firma(righe) !== firmaPrima)
-    || (!!parti && parti.modificata());
+    || (!!parti && parti.modificata()) || (rifOk && rifFirma() !== rifFirmaPrima);
   aggiornaSalvaPoi = () => aggiornaSalva();
   function aggiornaSalva() {
     const mod = modificata();
@@ -14363,6 +14408,7 @@ async function apriSchedaCodice(codice, v0, opts) {
   selTipoArt.addEventListener('change', aggiornaSalva);
   selAb.addEventListener('change', aggiornaSalva);
   inDescr.addEventListener('input', aggiornaSalva);
+  [inRifP, inRifD, inRifN].forEach(x => x.addEventListener('input', aggiornaSalva));
   if (!sbloccato) {
     v.piede.append(msg, el('button', { class:'btng', onclick: v.chiudi }, 'Chiudi'));
     if (modificabile) v.piede.append(el('button', { class:'btnp', title:'I campi modificabili diventano caselle, al loro posto',
@@ -14391,8 +14437,12 @@ async function apriSchedaCodice(codice, v0, opts) {
     const altrove = valide.map(r => ({ r, x: (state.codiciFornitore || []).find(z => z.azienda_id === r.azienda_id
       && chiaveCodice(z.codice_fornitore) === chiaveCodice(r.codice_fornitore) && chiaveCodice(z.codice) !== cod) })).find(o => o.x);
     const descrNuova = inDescr.value.trim();
+    const rifCambiato = rifOk && rifFirma() !== rifFirmaPrima;
+    const rifNuovo = inRifP.value.trim() ? numeroDaTesto(inRifP.value) : null;
     const err = !admin ? null
       : descrDaCambiare && !descrNuova ? 'La descrizione non può essere vuota'
+      : rifCambiato && rifNuovo != null && (isNaN(rifNuovo) || !(rifNuovo > 0)) ? 'Il prezzo di riferimento deve essere un numero maggiore di zero'
+      : rifCambiato && rifNuovo != null && !inRifD.value ? 'Il prezzo di riferimento vuole la data'
       : valide.some(r => !r.azienda_id) ? 'Ogni codice fornitore vuole il fornitore'
       : valide.some(r => !String(r.codice_fornitore || '').trim()) ? 'Ogni riga vuole il codice del fornitore'
       : doppia ? 'Lo stesso codice dello stesso fornitore è scritto due volte'
@@ -14444,6 +14494,16 @@ async function apriSchedaCodice(codice, v0, opts) {
           if (!(data || []).length) throw new Error('non autorizzato a scrivere (serve un admin)');
         }
         await caricaCodiciFornitore();
+      }
+      if (rifCambiato) {
+        const campi = rifNuovo == null ? { prezzo_rif: null, prezzo_rif_data: null, prezzo_rif_nota: null, prezzo_rif_da: null }
+          : { prezzo_rif: rifNuovo, prezzo_rif_data: inRifD.value, prezzo_rif_nota: inRifN.value.trim() || null,
+              prezzo_rif_da: (state.profile && (state.profile.nome || state.profile.email)) || null };
+        const { data, error } = await sb.from('articoli').update(campi).eq('codice', m.codice).select('codice');
+        if (error) throw error;
+        if (!(data || []).length) throw new Error('prezzo di riferimento non salvato (serve un admin)');
+        if (rifNuovo == null) state.prezziRif.delete(cod);
+        else state.prezziRif.set(cod, { prezzo: rifNuovo, data: campi.prezzo_rif_data, nota: campi.prezzo_rif_nota || '', da: campi.prezzo_rif_da || '' });
       }
       toast('Scheda di ' + cod + ' salvata', 'ok');
       // La colonna Fornitore delle liste si aggiorna ridisegnando la scheda aperta.
@@ -23104,9 +23164,11 @@ function openOperazioneModal(o, opts) {
         const det = el('div', { style:'display:none;margin:2px 0 4px 10px;font-size:11px;' });
         const nP = (n, d) => Number(n).toLocaleString('it-IT', { maximumFractionDigits: d == null ? 3 : d });
         cm.righe.forEach(r => det.append(el('div', { style:'display:flex;justify-content:space-between;gap:12px;padding:1px 0;' + (r.costo == null ? 'color:var(--yel);' : 'color:var(--mut);'),
-          title: r.of ? r.of + ' del ' + fmtIT(String(r.dataOf || '').slice(0, 10)) + (r.dopo ? ' (nessun OF prima dell’ordine: il primo dopo)' : '') : 'Mai comprato con un prezzo in un OF' },
+          title: r.rif ? 'Prezzo di riferimento scritto a mano (scheda articolo) del ' + fmtIT(String(r.dataOf || '').slice(0, 10)) + ': nessun OF con un prezzo'
+            : r.of ? r.of + ' del ' + fmtIT(String(r.dataOf || '').slice(0, 10)) + (r.dopo ? ' (nessun OF prima dell’ordine: il primo dopo)' : '')
+            : 'Mai comprato con un prezzo in un OF: scrivi un prezzo di riferimento nella scheda articolo' },
           el('span', { style:'min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' },
-            r.codice + ' · ' + r.tipo + ' · ' + nP(r.qta) + (r.um ? ' ' + r.um : '') + (r.prezzo != null ? ' × ' + cartaEuro(r.prezzo, 5) + (r.dopo ? ' *' : '') : '')),
+            r.codice + ' · ' + r.tipo + ' · ' + nP(r.qta) + (r.um ? ' ' + r.um : '') + (r.prezzo != null ? ' × ' + cartaEuro(r.prezzo, 5) + (r.dopo ? ' *' : '') + (r.rif ? ' (rif.)' : '') : '')),
           el('span', {}, r.costo != null ? fE(r.costo) : 'senza prezzo'))));
         const lbl = el('span', { style:'color:var(--mut);cursor:pointer;', title:'Mostra il costo codice per codice' },
           '▸ − Materiali (' + cm.righe.length + (cm.righe.length === 1 ? ' codice' : ' codici') + ' ACQ/MAC)');
@@ -23131,7 +23193,7 @@ function openOperazioneModal(o, opts) {
       }
       if (c.materiali && c.materiali.senzaPrezzo) box.append(el('div', { style:'margin-top:6px;font-size:11px;color:var(--yel);' },
         c.materiali.senzaPrezzo + (c.materiali.senzaPrezzo === 1 ? ' codice ACQ/MAC senza prezzo' : ' codici ACQ/MAC senza prezzo')
-        + ' (mai in un OF d’acquisto con un prezzo): il conto è più bello del vero.'));
+        + ' (mai in un OF d’acquisto con un prezzo): il conto è più bello del vero. Scrivi un prezzo di riferimento nella scheda articolo.'));
       if (c.senzaCosto) box.append(el('div', { style:'margin-top:6px;font-size:11px;color:var(--yel);' },
         c.senzaCosto + (c.senzaCosto === 1 ? ' fornitore senza costo' : ' fornitori senza costo')
         + ': scrivi il suo €/pz nella scheda prodotto (Prezzi), o l’importo dell’ordine in Lavorazione → fornitori, o il conto è più bello del vero.'));

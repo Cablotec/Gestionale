@@ -90,6 +90,14 @@ t('materiali: q.ta’ dai pezzi ordinati (qta_pz × 10)', rM('ACQ1').qta === 20)
 const cM = ctx.contoCommessa(opM);
 t('conto: resta = 200 − 70,50 di materiali', cM.resta === 129.5 && cM.materiali.costo === 70.5);
 t('conto: tipo dal resolver dell’app', ctx.costoMaterialiCommessa({ quantita: 1, materiali: [{ codice: 'ACQ1', qta_pz: 1 }] }, () => 'ACQ').costo === 2);
+// PREZZO DI RIFERIMENTO (11 dic): solo quando nessun OF ha un prezzo.
+ctx.state.prezziRif = new Map([['MAI', { prezzo: 3, data: '2024-01-10', nota: 'listino Fabbi' }], ['ACQ1', { prezzo: 77, data: '2026-12-01' }]]);
+const cmR = ctx.costoMaterialiCommessa(opM);
+const rR = (c) => cmR.righe.find(r => r.codice === c);
+t('riferimento: codice senza OF prende il prezzo a mano', rR('MAI').prezzo === 3 && rR('MAI').rif === true && cmR.senzaPrezzo === 0 && cmR.costo === 100.5);
+t('riferimento: con un OF vince l’OF', rR('ACQ1').prezzo === 1.5 && rR('ACQ1').rif === false);
+ctx.state.prezziRif = null;
+t('riferimento: colonne assenti = come prima', ctx.costoMaterialiCommessa(opM).senzaPrezzo === 1);
 ctx.state.ordiniFornitore = [];
 
 console.log('\n' + ok + ' ok, ' + ko + ' ko');

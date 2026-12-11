@@ -1709,6 +1709,15 @@ function prezzoFornitoreProdotto(op, aziendaId) {
 // prezzo: dichiarati, mai stimati. `tipoDi(riga)` facoltativo (in app il tipo come la
 // lista reparto), altrimenti il tipo scritto sulla riga.
 const TIPI_COSTO_MATERIALE = ['ACQ', 'MAC'];
+// PREZZO DI RIFERIMENTO (11 dic, Nico, su 05 205 0016 mai in un OF importato): scritto a
+// mano nella scheda articolo (`articoli.prezzo_rif`), vale SOLO se nessun OF d'acquisto ha
+// un prezzo per il codice. `state.prezziRif` = Map(CODICE → { prezzo, data, nota, da }),
+// null = colonne non ancora create.
+function prezzoRiferimento(codice) {
+  const m = state.prezziRif;
+  if (!m || typeof m.get !== 'function') return null;
+  return m.get(String(codice || '').trim().toUpperCase()) || null;
+}
 function prezzoAcquistoAllaData(codice, dataRif) {
   const c = String(codice || '').trim().toUpperCase();
   if (!c) return null;
@@ -1724,8 +1733,12 @@ function prezzoAcquistoAllaData(codice, dataRif) {
     else if (!dopo || k < dopo.k) dopo = v;
   });
   const v = prima || dopo;
-  if (!v) return null;
-  return { prezzo: v.prezzo, data: v.data, numero: v.numero, um: v.um, dopo: !prima };
+  if (!v) {
+    // Nessun OF: il prezzo di riferimento scritto a mano nella scheda articolo (11 dic).
+    const r = prezzoRiferimento(c);
+    return r ? { prezzo: r.prezzo, data: r.data, numero: 'riferimento', um: '', dopo: false, rif: true, nota: r.nota } : null;
+  }
+  return { prezzo: v.prezzo, data: v.data, numero: v.numero, um: v.um, dopo: !prima, rif: false };
 }
 function costoMaterialiCommessa(op, tipoDi) {
   const pezzi = Number(op && op.quantita) || 0;
@@ -1745,7 +1758,7 @@ function costoMaterialiCommessa(op, tipoDi) {
   const righe = [...perCodice.values()].map(g => {
     const p = prezzoAcquistoAllaData(g.codice, dataRif);
     const qta = +g.qta.toFixed(6);
-    return { ...g, qta, prezzo: p ? p.prezzo : null, of: p ? p.numero : null, dataOf: p ? p.data : null, dopo: !!(p && p.dopo),
+    return { ...g, qta, prezzo: p ? p.prezzo : null, of: p ? p.numero : null, dataOf: p ? p.data : null, dopo: !!(p && p.dopo), rif: !!(p && p.rif),
       costo: p ? Math.round(qta * p.prezzo * 100) / 100 : null };
   }).sort((a, b) => (b.costo || 0) - (a.costo || 0) || a.codice.localeCompare(b.codice));
   const costo = Math.round(righe.reduce((s, r) => s + (r.costo || 0), 0) * 100) / 100;
