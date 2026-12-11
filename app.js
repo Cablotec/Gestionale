@@ -8068,6 +8068,125 @@ function ultimoPrezzoOfCodice(codice, tipo) {
   }
   return null;
 }
+// ANDAMENTO PREZZI (11 dic, Nico: "si può di conseguenza avere un andamento prezzi
+// consultabile?"). Tutti i prezzi di un codice, stesse fonti di «Ultimi prezzi»: righe
+// degli OF d'acquisto e al terzista (non annullati) e righe d'ordine cliente col €/pz.
+// { acquisto: [...], terzista: [...], vendita: [...] }, ognuna dalla piu' vecchia:
+// { data, prezzo, qta, um, ordine, controparte, apri }.
+function storicoPrezziCodice(codice) {
+  const c = chiaveCodice(codice);
+  const out = { acquisto: [], terzista: [], vendita: [] };
+  if (!c) return out;
+  (state.ordiniFornitore || []).forEach(o2 => {
+    if (o2.stato === 'annullato' || (o2.tipo !== 'acquisto' && o2.tipo !== 'terzista')) return;
+    const ter = o2.tipo === 'terzista';
+    (o2.righe || []).forEach(r => {
+      const p = Number(ter ? r.prezzo_pz : r.prezzo);
+      if (chiaveCodice(ter ? r.articolo : r.codice) !== c || !(p > 0)) return;
+      const numero = numeroOrdineFornitore(o2);
+      out[o2.tipo].push({ data: String(o2.data || '').slice(0, 10), prezzo: p,
+        qta: Number(ter ? r.pezzi : (r.qta_ordinata != null ? r.qta_ordinata : r.qta)) || null, um: ter ? 'pz' : (r.um || ''),
+        ordine: numero, controparte: nomeAziendaDi(o2.fornitore_id) || '', apri: () => apriOfDaNumero(numero) });
+    });
+  });
+  const artIds = new Set((state.articoli || []).filter(a => chiaveCodice(a.codice) === c).map(a => a.id));
+  (state.operazioni || []).forEach(o => {
+    if (!artIds.has(o.articolo_id) || !(Number(o.prezzo_unitario) > 0)) return;
+    out.vendita.push({ data: String(o.data_ordine || o.created_at || o.scadenza || '').slice(0, 10), prezzo: Number(o.prezzo_unitario),
+      qta: Number(o.quantita) || null, um: 'pz', ordine: (o.numero_ordine || '—') + '/' + (o.pos || '—'),
+      controparte: nomeAziendaDi(o.cliente_id) || '', apri: () => openOperazioneModal(o) });
+  });
+  Object.values(out).forEach(l => l.sort((a, b) => a.data.localeCompare(b.data)));
+  return out;
+}
+const SERIE_PREZZI = [
+  { k: 'acquisto', t: 'Comprato', nota: 'dagli OF d’acquisto' },
+  { k: 'terzista', t: 'Dal terzista', nota: 'lavorazione, dagli OF al terzista' },
+  { k: 'vendita',  t: 'Venduto', nota: 'dalle righe d’ordine cliente' },
+];
+// Un grafico per serie (ognuna col suo asse: comprato e venduto hanno scale diverse).
+// A gradini (un prezzo vale fino all'ordine dopo), linea 2px, punti 8px, prezzo al passaggio del mouse, ultimo valore scritto in fondo.
+function graficoPrezzi(punti) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const W = 820, H = 150, L = 62, R = 70, T = 12, B = 24;
+  const s = (tag, at, testo) => { const e = document.createElementNS(NS, tag); Object.entries(at).forEach(([k, v]) => e.setAttribute(k, v)); if (testo != null) e.textContent = testo; return e; };
+  const svg = s('svg', { viewBox: '0 0 ' + W + ' ' + H, width: '100%', style: 'display:block;max-width:' + W + 'px;' });
+  const t = punti.map(p => Date.parse(p.data) || 0);
+  let t0 = Math.min(...t), t1 = Math.max(...t);
+  if (t1 - t0 < 864e5) { t0 -= 15 * 864e5; t1 += 15 * 864e5; }
+  let y0 = Math.min(...punti.map(p => p.prezzo)), y1 = Math.max(...punti.map(p => p.prezzo));
+  const pad = (y1 - y0) * 0.15 || y1 * 0.1 || 1; y0 = Math.max(0, y0 - pad); y1 += pad;
+  const X = (v) => L + (v - t0) / (t1 - t0) * (W - L - R), Y = (v) => T + (1 - (v - y0) / (y1 - y0)) * (H - T - B);
+  const decAsse = (y1 - y0) < 0.06 ? 4 : (y1 - y0) < 0.6 ? 3 : 2;
+  for (let i = 0; i <= 3; i++) {
+    const v = y0 + (y1 - y0) * i / 3;
+    svg.append(s('line', { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: 'var(--brd)', 'stroke-width': 1 }),
+      s('text', { x: L - 6, y: Y(v) + 4, 'text-anchor': 'end', 'font-size': 10, fill: 'var(--mut)', 'font-family': 'var(--mono, monospace)' }, cartaEuro(+v.toFixed(decAsse), decAsse)));
+  }
+  [t0, t1].forEach((v, i) => svg.append(s('text', { x: X(v), y: H - 6, 'text-anchor': i ? 'end' : 'start', 'font-size': 10, fill: 'var(--mut)' }, fmtIT(new Date(v).toISOString().slice(0, 10)))));
+  if (punti.length > 1) svg.append(s('polyline', { points: punti.map((p, i) => (i ? X(t[i]) + ',' + Y(punti[i - 1].prezzo) + ' ' : '') + X(t[i]) + ',' + Y(p.prezzo)).join(' '),
+    fill: 'none', stroke: 'var(--blu)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+  punti.forEach((p, i) => {
+    svg.append(s('circle', { cx: X(t[i]), cy: Y(p.prezzo), r: 4, fill: 'var(--blu)', stroke: 'var(--sur)', 'stroke-width': 2 }));
+    const hit = s('circle', { cx: X(t[i]), cy: Y(p.prezzo), r: 11, fill: 'transparent', style: 'cursor:pointer;' });
+    hit.append(s('title', {}, fmtIT(p.data) + ' · ' + cartaEuro(p.prezzo, 5) + (p.um ? '/' + p.um : '') + '\n' + p.ordine + (p.controparte ? ' · ' + p.controparte : '')
+      + (p.qta ? '\nq.tà ' + p.qta.toLocaleString('it-IT') + (p.um ? ' ' + p.um : '') : '')));
+    hit.addEventListener('click', p.apri);
+    svg.append(hit);
+  });
+  const ul = punti[punti.length - 1];
+  svg.append(s('text', { x: X(t[t.length - 1]) + 8, y: Y(ul.prezzo) + 4, 'font-size': 11, 'font-weight': 700, fill: 'var(--txt)' }, cartaEuro(ul.prezzo, 4)));
+  return svg;
+}
+function apriAndamentoPrezzi(codice, descr) {
+  const cod = chiaveCodice(codice);
+  const dati = storicoPrezziCodice(cod);
+  // Aperta sopra la scheda articolo: alla chiusura l'Esc torna a quella sotto.
+  const escSotto = window.__confermaChiudi;
+  const v = veloTerzista('Andamento prezzi', 960);
+  const chiudiBase = v.chiudi;
+  v.chiudi = () => { chiudiBase(); window.__confermaChiudi = escSotto || null; };
+  window.__confermaChiudi = v.chiudi;
+  v.finestra.querySelector('.mclose').onclick = () => v.chiudi();
+  v.corpo.append(el('div', { style:'display:flex;gap:10px;align-items:baseline;margin-bottom:4px;' },
+    el('span', { class:'mono', style:'font-size:16px;font-weight:700;' }, cod), el('span', { style:'font-weight:600;' }, descr || '')));
+  const serie = SERIE_PREZZI.filter(x => dati[x.k].length);
+  if (!serie.length) { v.corpo.append(el('div', { class:'sub', style:'margin-top:10px;' }, 'Nessun ordine con un prezzo per questo codice.')); }
+  serie.forEach(x => {
+    const l = dati[x.k], pr = l.map(p => p.prezzo);
+    const primo = l[0].prezzo, ult = l[l.length - 1].prezzo;
+    const varPct = primo > 0 ? (ult - primo) / primo * 100 : 0;
+    v.corpo.append(el('div', { style:'margin-top:16px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;' },
+      el('span', { style:'font-weight:700;font-size:13px;' }, x.t),
+      el('span', { class:'sub', style:'font-size:11px;' }, x.nota + ' · ' + l.length + (l.length === 1 ? ' prezzo' : ' prezzi')
+        + ' · min ' + cartaEuro(Math.min(...pr), 5) + ' · max ' + cartaEuro(Math.max(...pr), 5)
+        + (l.length > 1 ? ' · dal primo all’ultimo ' + (varPct > 0 ? '+' : '') + varPct.toLocaleString('it-IT', { maximumFractionDigits: 1 }) + '%' : ''))),
+      graficoPrezzi(l));
+  });
+  // Tabella: tutti i prezzi, dal piu' recente, con la variazione sul precedente della stessa serie.
+  if (serie.length) {
+    const righe = [];
+    serie.forEach(x => dati[x.k].forEach((p, i) => righe.push({ ...p, serie: x.t, prima: i ? dati[x.k][i - 1].prezzo : null })));
+    righe.sort((a, b) => b.data.localeCompare(a.data));
+    const CT = 'display:grid;grid-template-columns:80px 96px 110px 70px 100px 150px minmax(0,1fr);gap:8px;align-items:center;';
+    const et = (t, dx) => el('span', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' + (dx ? 'text-align:right;' : '') }, t);
+    v.corpo.append(el('div', { style:'font-weight:700;font-size:12px;margin:18px 0 6px;' }, 'Tutti i prezzi'),
+      el('div', { style: CT + 'border-bottom:1px solid var(--brd);padding-bottom:3px;' }, et('Data'), et(''), et('Prezzo', 1), et('Var.', 1), et('Q.tà', 1), et('Ordine'), et('Fornitore / cliente')));
+    righe.forEach(p => {
+      const d = p.prima > 0 ? (p.prezzo - p.prima) / p.prima * 100 : null;
+      v.corpo.append(el('div', { style: CT + 'padding:4px 0;border-bottom:1px solid var(--brd);font-size:12px;' },
+        el('span', { class:'mono', style:'font-size:11px;' }, p.data ? fmtIT(p.data) : '—'),
+        el('span', { class:'sub', style:'font-size:11px;' }, p.serie),
+        el('span', { class:'mono', style:'text-align:right;font-weight:700;' }, cartaEuro(p.prezzo, 5) + (p.um ? '/' + p.um : '')),
+        el('span', { class:'mono', style:'text-align:right;font-size:11px;' + (d == null || Math.abs(d) < 0.05 ? 'color:var(--mut);' : '') },
+          d == null ? '—' : Math.abs(d) < 0.05 ? '=' : (d > 0 ? '▲ +' : '▼ ') + d.toLocaleString('it-IT', { maximumFractionDigits: 1 }) + '%'),
+        el('span', { class:'mono', style:'text-align:right;font-size:11px;' }, p.qta ? p.qta.toLocaleString('it-IT') + (p.um ? ' ' + p.um : '') : '—'),
+        el('a', { href:'#', class:'mono', style:'font-size:11px;color:var(--blu);', onclick: (ev) => { ev.preventDefault(); p.apri(); } }, p.ordine + ' ↗'),
+        el('span', { class:'sub', style:'font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, p.controparte)));
+    });
+  }
+  v.piede.append(el('button', { class:'btng', onclick: v.chiudi }, 'Chiudi'));
+}
 // CONSEGNA PER RIGA (19 nov, Nico: "consegna richiesta per ogni riga").
 // Ogni riga porta la sua `consegna` (data ISO) dentro `righe`; la colonna
 // `ordini_fornitore.consegna` resta = la PRIMA delle righe (elenco, ciclo).
@@ -14180,7 +14299,10 @@ async function apriSchedaCodice(codice, v0, opts) {
         apri ? link(doc + ' ↗', apri, 'Apri l’ordine') : el('span', { class:'mono', style:'font-size:11px;' }, doc),
         chi ? el('span', { class:'sub' }, ' · ' + chi) : ''),
       el('span', { class:'mono', style:'font-size:11px;' }, p.data ? fmtIT(String(p.data).slice(0, 10)) : '—'));
-    dx.append(titoloSez('Ultimi prezzi', 'dall’ultimo ordine con un prezzo'));
+    const tAnd = titoloSez('Ultimi prezzi', 'dall’ultimo ordine con un prezzo');
+    if (acq || ter || vend) tAnd.append(el('a', { href:'#', style:'margin-left:auto;font-size:11px;font-weight:600;color:var(--blu);',
+      title:'Tutti i prezzi nel tempo: comprato, dal terzista, venduto', onclick: vaiA(() => apriAndamentoPrezzi(cod, descr)) }, '📈 Andamento'));
+    dx.append(tAnd);
     if (!acq && !ter && !vend) dx.append(vuotoSub(ofLetti ? 'Nessun ordine con un prezzo per questo codice.' : 'Ordini fornitore non letti; nessuna vendita con un prezzo.'));
     else {
       dx.append(el('div', { style: CP + 'border-bottom:1px solid var(--brd);padding-bottom:3px;' }, et(''), et('Prezzo'), et('Ordine'), et('Data')));
