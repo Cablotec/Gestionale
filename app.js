@@ -8048,6 +8048,26 @@ function ultimoPrezzoAcquisto(fornitoreId, codice, escludiId) {
   }
   return null;
 }
+// ULTIMI PREZZI DI UN CODICE (11 dic, Nico: "in anagrafica, vorrei poter vedere ultimo
+// prezzo a cui abbiamo comprato un articolo o venduto un prodotto"). Per la scheda
+// articolo: l'ultimo OF (di Alnus o nostro, non annullato, qualunque fornitore) che ha
+// il codice con un prezzo. `tipo` 'acquisto' = righe a codice (`prezzo`), 'terzista' =
+// righe a prodotto (`articolo`, `prezzo_pz`: la lavorazione pagata al terzista).
+// { prezzo, data, numero, fornitore_id, um } o null. La vendita e' `prezzoListino`.
+function ultimoPrezzoOfCodice(codice, tipo) {
+  const c = chiaveCodice(codice);
+  if (!c) return null;
+  const ofs = (state.ordiniFornitore || []).filter(of => of.tipo === tipo && of.stato !== 'annullato')
+    .sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')) || (b.anno - a.anno) || (b.numero - a.numero));
+  for (const o2 of ofs) {
+    const r = (o2.righe || []).find(x => tipo === 'terzista'
+      ? chiaveCodice(x.articolo) === c && x.prezzo_pz != null && Number(x.prezzo_pz) > 0
+      : chiaveCodice(x.codice) === c && x.prezzo != null && Number(x.prezzo) > 0);
+    if (r) return { prezzo: Number(tipo === 'terzista' ? r.prezzo_pz : r.prezzo), data: o2.data, numero: numeroOrdineFornitore(o2),
+      fornitore_id: o2.fornitore_id, um: tipo === 'terzista' ? 'pz' : (r.um || '') };
+  }
+  return null;
+}
 // CONSEGNA PER RIGA (19 nov, Nico: "consegna richiesta per ogni riga").
 // Ogni riga porta la sua `consegna` (data ISO) dentro `righe`; la colonna
 // `ordini_fornitore.consegna` resta = la PRIMA delle righe (elenco, ciclo).
@@ -14140,6 +14160,40 @@ async function apriSchedaCodice(codice, v0, opts) {
       el('span', { style:'font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' + (p.art && p.art.attivo === false ? 'color:var(--mut);' : '') },
         ((p.art && p.art.descrizione) || '') + (p.art && p.art.attivo === false ? ' (disattivato)' : '')),
       el('span', { class:'mono', style:'text-align:right;' }, nf(p.qta) + u_))));
+  }
+
+  // ULTIMI PREZZI (11 dic, Nico): comprato (ultimo OF d'acquisto), lavorazione al
+  // terzista (ultimo OF al terzista) e venduto (ultima riga d'ordine col €/pz,
+  // `prezzoListino`). Solo admin, come gli altri prezzi della scheda.
+  if (admin) {
+    const artIds = (state.articoli || []).filter(a => chiaveCodice(a.codice) === cod).map(a => a.id);
+    const vend = artIds.map(id => prezzoListino(id, null)).filter(Boolean)
+      .sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')))[0] || null;
+    const ofLetti = Array.isArray(state.ordiniFornitore);
+    const acq = ofLetti ? ultimoPrezzoOfCodice(cod, 'acquisto') : null;
+    const ter = ofLetti ? ultimoPrezzoOfCodice(cod, 'terzista') : null;
+    const CP = 'display:grid;grid-template-columns:90px 110px minmax(0,1fr) 74px;gap:8px;align-items:center;';
+    const rigaPrezzo = (cosa, p, doc, chi, apri) => riga(CP,
+      el('span', { class:'sub', style:'font-size:11px;' }, cosa),
+      el('span', { class:'mono', style:'font-weight:700;' }, cartaEuro(p.prezzo, 5) + (p.um ? ' /' + p.um : '')),
+      el('span', { style:'font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' },
+        apri ? link(doc + ' ↗', apri, 'Apri l’ordine') : el('span', { class:'mono', style:'font-size:11px;' }, doc),
+        chi ? el('span', { class:'sub' }, ' · ' + chi) : ''),
+      el('span', { class:'mono', style:'font-size:11px;' }, p.data ? fmtIT(String(p.data).slice(0, 10)) : '—'));
+    dx.append(titoloSez('Ultimi prezzi', 'dall’ultimo ordine con un prezzo'));
+    if (!acq && !ter && !vend) dx.append(vuotoSub(ofLetti ? 'Nessun ordine con un prezzo per questo codice.' : 'Ordini fornitore non letti; nessuna vendita con un prezzo.'));
+    else {
+      dx.append(el('div', { style: CP + 'border-bottom:1px solid var(--brd);padding-bottom:3px;' }, et(''), et('Prezzo'), et('Ordine'), et('Data')));
+      if (acq) dx.append(rigaPrezzo('Comprato', acq, acq.numero, nomeAziendaDi(acq.fornitore_id), () => apriOfDaNumero(acq.numero)));
+      if (ter) dx.append(rigaPrezzo('Dal terzista', ter, ter.numero, nomeAziendaDi(ter.fornitore_id), () => apriOfDaNumero(ter.numero)));
+      if (vend) {
+        const opV = (state.operazioni || []).find(o => artIds.includes(o.articolo_id) && Number(o.prezzo_unitario) === vend.prezzo
+          && o.cliente_id === vend.clienteId && (o.created_at || o.scadenza || null) === vend.data) || null;
+        dx.append(rigaPrezzo('Venduto', { prezzo: vend.prezzo, data: (opV && opV.data_ordine) || vend.data, um: 'pz' },
+          opV ? (opV.numero_ordine || '—') + '/' + (opV.pos || '—') : '—', nomeAziendaDi(vend.clienteId),
+          opV ? () => openOperazioneModal(opV) : null));
+      }
+    }
   }
 
   // Dove si trova (sede, reparto, terzisti) e ultimi movimenti (19 nov, Nico).
