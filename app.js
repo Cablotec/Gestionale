@@ -10902,6 +10902,17 @@ function codiceInGiacenzaGestionale(codice, mittenteId) {
   // codici di Alnus; i movimenti di Alnus importati restano solo registro (confronto).
   return true;
 }
+// MAC SOLO REGISTRO (11 dic, Nico: "sistemiamo i MAC nel carico da DDT"; in ufficio:
+// "tutti i MAC non fanno valore magazzino, sono difficili da gestire quantita' veritiere").
+// Come in Alnus (l'EA1 di un MAC e' un movimento che non fa giacenza): un MAC che arriva
+// con un DDT parte `fuori_giacenza` — si vede nel DDT, chiude la riga d'OF, non entra in
+// giacenza. Lista reparto e lotto li trattano gia' come consumo. Tipi non letti = come prima.
+function caricoDdtInGiacenza(codice, mittenteId) {
+  if (!codiceInGiacenzaGestionale(codice, mittenteId)) return false;
+  const c = String(codice || '').trim();
+  const t = alnusTipi && (alnusTipi.get(c) || alnusTipi.get(c.toUpperCase()));
+  return String(t || '').toUpperCase() !== 'MAC';
+}
 // ── DDT IN ENTRATA e RICEVIMENTO (23 nov) ──────────────────────────────────
 // Nico: "rendere agevole all'operatore l'inserimento e l'abbinamento dei codici in
 // entrata agli ordini fornitori che aspettano l'ingresso di quei codici". UNA finestra
@@ -11297,9 +11308,10 @@ async function apriDdtEntrataManuale(poi, ric) {
     if (daFare.length && !confirm(daFare.length + (daFare.length === 1 ? ' riga è ancora' : ' righe sono ancora') + ' da abbinare ('
       + daFare.slice(0, 5).map(r => r.codice).join(', ') + (daFare.length > 5 ? '…' : '') + ').\nEntrano col codice del fornitore. Confermi lo stesso?')) return;
     ok.disabled = true; ok.textContent = 'Salvataggio…';
+    if (!alnusTipi) { try { await caricaTipiMateriali(); } catch (e) {} }
     const p_righe = valide.map(r => ({ pos: r.pos || '', codice: chiaveCodice(r.codice), codice_mittente: r.codice_mittente || '',
       descrizione: r.descrizione || r.descr_nostra || '', um: r.um || '', qta: r.qta, ordine_rif: r.ordine_rif || '', note: r.note || '',
-      file: (ric && ric.file) || '', fuori_giacenza: !codiceInGiacenzaGestionale(r.codice, selMitt.value) }));
+      file: (ric && ric.file) || '', fuori_giacenza: !caricoDdtInGiacenza(r.codice, selMitt.value) }));
     const visti = new Set();
     const p_abbinamenti = valide.filter(r => r.codice_mittente && chiaveCodice(r.codice_mittente) !== chiaveCodice(r.codice)
       && abbinata(r) && !codiceNostroDaFornitore(selMitt.value, r.codice_mittente))
@@ -11570,7 +11582,8 @@ async function apriDdtEntrataDaOrdini(poi) {
       })()
       + '\n\nRegistrare?')) return;
     ok.disabled = true; ok.textContent = 'Caricamento…';
-    const p_righe = valide.map(r => Object.assign({}, r, { pos: '', file: '', fuori_giacenza: !codiceInGiacenzaGestionale(r.codice, selMitt.value) }));
+    if (!alnusTipi) { try { await caricaTipiMateriali(); } catch (e) {} }
+    const p_righe = valide.map(r => Object.assign({}, r, { pos: '', file: '', fuori_giacenza: !caricoDdtInGiacenza(r.codice, selMitt.value) }));
     const manca = (e) => e && /(could not find|does not exist|schema cache)/i.test(e.message || '');
     let data, error, nRie = 0;
     if (rUsati.length) {
