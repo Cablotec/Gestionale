@@ -7742,6 +7742,11 @@ function tastoOf(b) {
   return t;
 }
 function ofBloccato() { if (OF_DAL_GESTIONALE) return false; toast(MSG_OF_BLOCCATO, 'err', 8000); return true; }
+// 🧪 PROVA DEL «⚡ GENERA OF» (11 dic, Nico: "sblocchi il genera OF da ordinare ma solo per
+// test? voglio provarlo"). Finche' gli OF nascono in Alnus il tasto si apre SOLO al super
+// admin e «Emetti» SIMULA: nessuna scrittura nel database, solo l'elenco degli OF che
+// nascerebbero e la stampa fac simile (numero «PROVA»). Il giorno del cambio non serve piu'.
+function ofGeneraInProva() { return !OF_DAL_GESTIONALE && eSuperAdmin(); }
 
 // Serie (20 nov): «OFS» nostri, «OF»/«OL» ordini di Alnus caricati col loro numero.
 function numeroOrdineFornitore(of) { return of ? (of.serie || 'OF') + ' ' + of.numero + '/' + of.anno : ''; }
@@ -8374,11 +8379,14 @@ async function apriOrdineAcquisto(poi) {
 // I codici senza fornitore abituale si elencano: vanno ordinati a mano o
 // gli si da' l'abituale dalla scheda del codice.
 async function apriOfMassivi(poi) {
-  if (ofBloccato()) return;
+  const prova = ofGeneraInProva();
+  if (!prova && ofBloccato()) return;
   if (state.ordiniFornitore == null) return toast('Gli ordini fornitore non sono attivi: manca la tabella.', 'err', 9000);
   if (!matAbituali) await caricaFornitoriAbituali();
   const { per, senza, coperti } = daOrdinarePerFornitore(null);
-  const v = veloTerzista('Genera OF da ordinare', 1150);
+  const v = veloTerzista(prova ? '🧪 Genera OF da ordinare — PROVA' : 'Genera OF da ordinare', 1150);
+  if (prova) v.corpo.append(el('div', { style:'padding:8px 10px;margin-bottom:10px;border:1px dashed var(--or);border-radius:8px;font-size:12px;color:var(--or);' },
+    '🧪 Modalità prova: «Simula» non scrive niente nel database. Vedi gli OF che nascerebbero e puoi stamparli fac simile (numero «PROVA»).'));
   const C = 'display:grid;grid-template-columns:22px 150px minmax(170px,1fr) 46px 80px 128px 92px 92px;gap:6px;align-items:center;';
   const et = (t, dx) => el('span', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' + (dx ? 'text-align:right;' : '') }, t);
   const valido = (r) => r.scelta && r.qta > 0;
@@ -8401,7 +8409,7 @@ async function apriOfMassivi(poi) {
       if (b.scelta && val.length) { nOf++; nRighe += val.length; euro += e; }
     });
     totGenEl.textContent = nOf + (nOf === 1 ? ' ordine' : ' ordini') + ' · ' + nRighe + (nRighe === 1 ? ' riga' : ' righe') + ' · totale ' + cartaEuro(euro);
-    ok.textContent = nOf ? '🖨 Emetti ' + nOf + (nOf === 1 ? ' OF' : ' OF') : 'Emetti';
+    ok.textContent = prova ? (nOf ? '🧪 Simula ' + nOf + ' OF' : 'Simula') : (nOf ? '🖨 Emetti ' + nOf + (nOf === 1 ? ' OF' : ' OF') : 'Emetti');
     ok.disabled = !nOf;
   };
   const dateRighe = [];   // { r, inp }: «stessa consegna» le riscrive
@@ -8479,14 +8487,20 @@ async function apriOfMassivi(poi) {
       msg.style.color = ''; msg.textContent = 'Emissione ' + (fatti.length + falliti.length + 1) + ' di ' + da.length + ': ' + b.az.nome + '…';
       const righe = b.righe.filter(valido).map(r => ({ codice: r.codice, descrizione: r.descrizione || '', um: r.um || '', qta: r.qta,
         consegna: r.consegna || null, prezzo: r.prezzo == null ? null : r.prezzo, totale: r.prezzo == null ? null : Math.round(r.qta * r.prezzo * 100) / 100 }));
+      if (prova) {   // niente database: un ordine finto solo per vederlo e stamparlo
+        fatti.push({ id: null, tipo: 'acquisto', serie: 'PROVA', numero: fatti.length + 1, anno: new Date().getFullYear(),
+          fornitore_id: b.az.id, data: toLocalISO(new Date()), consegna: primaConsegnaRighe(righe), note: 'PROVA — ordine non emesso', righe, stato: 'emesso', origine: 'gestionale' });
+        continue;
+      }
       try {
         fatti.push(await salvaOrdineFornitore(null, { tipo: 'acquisto', fornitore: b.az.id, consegna: primaConsegnaRighe(righe), note: null, righe }));
       } catch (e) { falliti.push({ nome: b.az.nome, errore: e.message || String(e) }); }
     }
     // Il risultato al posto delle bozze: un 🖨 per ordine, gli errori in rosso.
     v.corpo.innerHTML = ''; v.piede.innerHTML = '';
-    v.corpo.append(el('div', { style:'font-size:13px;margin-bottom:10px;' }, fatti.length
-      ? fatti.length + (fatti.length === 1 ? ' ordine emesso' : ' ordini emessi') + '. Stampali uno per uno:' : 'Nessun ordine emesso.'));
+    v.corpo.append(el('div', { style:'font-size:13px;margin-bottom:10px;' }, prova
+      ? '🧪 PROVA: nascerebbero ' + fatti.length + (fatti.length === 1 ? ' ordine' : ' ordini') + '. Nel database non è stato scritto niente; la stampa è un fac simile.'
+      : fatti.length ? fatti.length + (fatti.length === 1 ? ' ordine emesso' : ' ordini emessi') + '. Stampali uno per uno:' : 'Nessun ordine emesso.'));
     fatti.forEach(of => v.corpo.append(el('div', { style:'display:flex;gap:10px;align-items:center;padding:4px 0;border-bottom:1px solid var(--brd);font-size:12px;' },
       el('span', { class:'mono', style:'font-weight:700;min-width:110px;' }, numeroOrdineFornitore(of)),
       el('span', { style:'flex:1;' }, nomeAziendaDi(of.fornitore_id) + ' · ' + (of.righe || []).length + ((of.righe || []).length === 1 ? ' riga · ' : ' righe · ')
@@ -8494,6 +8508,7 @@ async function apriOfMassivi(poi) {
       el('button', { type:'button', class:'btnsm', onclick: () => stampaOrdineFornitore(of) }, '🖨 Stampa'))));
     falliti.forEach(f => v.corpo.append(el('div', { style:'color:var(--red);font-size:12px;padding:4px 0;' }, '✕ ' + f.nome + ': ' + f.errore + ' — non emesso, rifallo da «＋ Nuovo OF d’acquisto».')));
     v.piede.append(el('button', { class:'btnp', onclick: () => { v.chiudi(); if (typeof poi === 'function') poi(); } }, 'Chiudi'));
+    if (prova) return;
     if (fatti.length) toast(fatti.length + (fatti.length === 1 ? ' OF emesso' : ' OF emessi') + (falliti.length ? ', ' + falliti.length + ' non emessi' : ''), falliti.length ? 'err' : 'ok', 9000);
   };
   v.piede.append(msg, el('button', { class:'btng', onclick: v.chiudi }, 'Annulla'), ok);
@@ -15091,10 +15106,14 @@ function renderFabbisogno(root) {
   // «⚡ Genera OF da ordinare» qui e non in Ordini fornitore (4 dic, Nico): parte dai
   // da ordinare di questa lista. Ancora col lucchetto (`tastoOf`) fino al cambio.
   root.append(el('div', { class:'toolbar' }, el('h2', {}, 'Fabbisogno'),
-    (eAdminOra() && state.ordiniFornitore != null) ? tastoOf(el('button', { class:'btng', style:'margin-left:auto;',
-      title:'Una bozza per ogni fornitore abituale coi codici da ordinare di tutte le righe d’ordine, da rivedere ed emettere insieme',
-      onclick: () => apriOfMassivi(() => { if (state.currentTab === 'fabbisogno' && root.isConnected) renderFabbisogno(root); }) },
-      '⚡ Genera OF da ordinare')) : ''));
+    (eAdminOra() && state.ordiniFornitore != null) ? (() => {
+      const b = el('button', { class:'btng', style:'margin-left:auto;',
+        title: ofGeneraInProva() ? 'PROVA: simula gli OF dai da ordinare, senza scrivere niente nel database'
+          : 'Una bozza per ogni fornitore abituale coi codici da ordinare di tutte le righe d’ordine, da rivedere ed emettere insieme',
+        onclick: () => apriOfMassivi(() => { if (state.currentTab === 'fabbisogno' && root.isConnected) renderFabbisogno(root); }) },
+        ofGeneraInProva() ? '🧪 Genera OF da ordinare (prova)' : '⚡ Genera OF da ordinare');
+      return ofGeneraInProva() ? b : tastoOf(b);
+    })() : ''));
   if (fonteFabbProblema) {
     root.append(el('div', { class:'empty' }, '⚠ Fabbisogno non calcolato: ' + fonteFabbProblema + '.'));
     return;
