@@ -9624,7 +9624,13 @@ function riquadroCollaudo(ridisegna) {
   if (!Array.isArray(state.movimenti)) { box.append(el('div', { class: 'sub' }, 'Movimenti non letti: premi ⟳ Aggiorna.')); return box; }
   // I prodotti finiti DENTRO dal 27 nov: il lotto li carica e la spedizione li scarica
   // (migrazione-prodotto-in-giacenza.sql). Prima erano esclusi perche' non li contavamo.
-  const righe = collaudoGiacenze(state.movimenti, dal, { codiceDiAlnus,
+  // MAC FUORI DAL COLLAUDO (11 dic, Nico: "Si', tutte e due"): i MAC non fanno valore
+  // magazzino e in Alnus l'EA1 non fa giacenza; la loro giacenza e' stata azzerata con
+  // rettifiche l'11/12. Il confronto con Alnus su di loro non dice niente: si saltano.
+  if (!alnusTipi) { caricaTipiMateriali().then(ridisegna); }
+  const macEsclusi = new Set();
+  if (alnusTipi) alnusTipi.forEach((t, c) => { if (String(t || '').toUpperCase() === 'MAC') macEsclusi.add(String(c).trim().toUpperCase()); });
+  const righe = collaudoGiacenze(state.movimenti, dal, { codiceDiAlnus, escludi: macEsclusi,
     dopo: apertura && apertura.creato_il ? Date.parse(apertura.creato_il) : null });
   const diversi = righe.filter(r => Math.abs(r.differenza) >= 0.0005);
   // Sistemati: stessa differenza di quando si e' premuta la ✕. Una segnatura il cui
