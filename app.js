@@ -4868,7 +4868,7 @@ function pannelloMagazzinoProdotto(a, opts) {
 // anagrafica `materiali` (i codici di Alnus: PRD, ACQ, C/L, MAC…), piu' i nostri
 // prodotti (`articoli`) che Alnus non ha, piu' i codici che hanno solo movimenti
 // (i TS- di Tema). Colonne scelte da Nico: base (codice, descrizione, tipo, UM,
-// fornitore abituale) e giacenza (Libero · WIP · Totale, gli stessi numeri di
+// ultimo fornitore, dal 15 dic) e giacenza (Libero · WIP · Totale, gli stessi numeri di
 // Materiali: `treGiacenzeFn`). Clic sulla riga = scheda del codice; per un nostro
 // prodotto la scheda ha in piu' «⚙ Scheda prodotto» (distinta, lavorazioni, fasi,
 // prezzi), solo admin come prima: spostare una scheda non e' aprirla a tutti.
@@ -4880,7 +4880,7 @@ let artSortKey = 'codice', artSortDir = 1;
 async function caricaAnagraficaArticoli() {
   try {
     const { data, error } = await fetchTutte(() => sb.from('materiali')
-      .select('codice,descrizione,um,tipo_parte,fornitore,attivo').order('codice'));
+      .select('codice,descrizione,um,tipo_parte,attivo').order('codice'));
     if (error) throw error;
     const m = new Map();
     (data || []).forEach(r => { const k = chiaveCodice(r.codice); if (k && !m.has(k)) m.set(k, r); });
@@ -4892,7 +4892,7 @@ function righeArticoli() {
   const per = new Map();
   (artAnag instanceof Map ? artAnag : new Map()).forEach((r, k) => per.set(k, {
     codice: String(r.codice).trim(), descrizione: r.descrizione || '', tipo: r.tipo_parte || '',
-    um: r.um || '', fornitore: r.fornitore || '', attivo: r.attivo !== false, prodotto: null }));
+    um: r.um || '', fornitore: '', attivo: r.attivo !== false, prodotto: null }));
   (state.articoli || []).filter(eProdottoPRD).forEach(a => {
     const k = chiaveCodice(a.codice); if (!k) return;
     const x = per.get(k);
@@ -4908,6 +4908,8 @@ function righeArticoli() {
       fornitore: '', attivo: true, prodotto: null, soloMov: true });
     else if (x.soloMov) { if (m.descrizione) x.descrizione = m.descrizione; if (m.um) x.um = m.um; }
   });
+  // ULTIMO FORNITORE (15 dic, al posto dell'abituale): dall'ultimo OF d'acquisto.
+  per.forEach(x => { const uf = ultimoFornitoreInfo(x.codice); x.fornitore = uf ? uf.nome : ''; x.ufTit = uf ? ultimoFornitoreTitolo(uf) : ''; });
   return [...per.values()];
 }
 function renderArticoli(root) {
@@ -4966,9 +4968,9 @@ function renderArticoli(root) {
         etTipo(r) ? badgeTipoArticolo(etTipo(r)) : '',
         r.attivo ? '' : el('span', { class:'badge bgry' }, 'disatt.')) },
     { k:'um', t:'UM', ord: r => r.um, cella: r => el('span', { class:'sub', style:'font-size:11px;' }, r.um || '') },
-    { k:'fornitore', t:'Fornitore abituale', ord: r => String(r.fornitore).toUpperCase(),
+    { k:'fornitore', t:'Ultimo fornitore', ord: r => String(r.fornitore).toUpperCase(),
       cella: r => el('span', { class:'sub', style:'display:block;font-size:11px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;',
-        title: r.fornitore }, r.fornitore || '') },
+        title: r.ufTit || '' }, r.fornitore || '') },
     { k:'libero', t:'Libero', tr:true, num:true, giuInizio:true, ord: r => tre(r).libero,
       tit:'Quello che lo scaffale ha per tutti', cella: r => numCella(tre(r).libero) },
     { k:'wip', t:'WIP', tr:true, num:true, giuInizio:true, ord: r => tre(r).wip,
@@ -5119,10 +5121,6 @@ async function apriNuovoArticolo() {
   const dl = el('datalist', { id:'art-um-elenco' }, ...ums.map(u => el('option', { value: u })));
   const inUm = el('input', { type:'text', list:'art-um-elenco', style:'max-width:120px;', placeholder:'es. NR' });
   const selTipo = selectTipoArticolo('');
-  const fornitori = (state.aziende || []).filter(a => a.attivo !== false && a.is_fornitore)
-    .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'it'));
-  const selForn = el('select', { style:'min-width:300px;' }, el('option', { value:'' }, '— nessuno —'),
-    ...fornitori.map(a => el('option', { value: a.nome }, a.nome)));
   const avvisoCod = el('div', { class:'sub', style:'font-size:11px;margin-top:3px;' });
   const giaEsiste = () => {
     const k = chiaveCodice(inCod.value);
@@ -5138,7 +5136,6 @@ async function apriNuovoArticolo() {
     riga('Descrizione *', inDesc),
     riga('UM *', inUm),
     riga('Tipo *', selTipo),
-    riga('Fornitore abituale', selForn),
     el('div', { class:'sub', style:'font-size:11px;margin-top:6px;' },
       'Il codice nasce solo nel gestionale: in Alnus va creato a parte finché Alnus resta il riferimento.'));
   const msg = el('span', { class:'sub', style:'margin-right:auto;font-size:12px;color:var(--red);' });
@@ -5153,11 +5150,10 @@ async function apriNuovoArticolo() {
     ok.disabled = true; ok.textContent = 'Salvataggio…'; msg.textContent = '';
     try {
       const { data, error } = await sb.from('materiali').insert({ codice, descrizione: inDesc.value.trim(),
-        um: inUm.value.trim().toUpperCase(), tipo_parte: selTipo.value, fornitore: selForn.value || null, attivo: true }).select().single();
+        um: inUm.value.trim().toUpperCase(), tipo_parte: selTipo.value, attivo: true }).select().single();
       if (error) throw new Error(/duplicate|unique/i.test(error.message || '') ? codice + ' è già in anagrafica'
         : /row-level|permission/i.test(error.message || '') ? 'non autorizzato: serve un admin' : error.message);
       ricordaArticoloAnagrafica(data);
-      if (selForn.value && typeof matAbituali !== 'undefined' && matAbituali) matAbituali.set(codice, selForn.value);
       let prodotto = null;
       // PRD = nostro prodotto (7 dic): niente spunta, la riga e' gia' il prodotto; si apre
       // la sua scheda (distinta, lavorazioni…) da compilare.
@@ -7845,6 +7841,7 @@ async function salvaOrdineFornitore(of, campi) {
   state.ordiniFornitore = state.ordiniFornitore || [];
   const i = state.ordiniFornitore.findIndex(z => z.id === nuovo.id);
   if (i >= 0) state.ordiniFornitore[i] = nuovo; else state.ordiniFornitore.push(nuovo);
+  _ultimiFornitori.map = null;
   return nuovo;
 }
 // Il bottone «Crea» delle due finestre: salva e apre l'ordine intero (2 dic: la stampa
@@ -8004,15 +8001,15 @@ async function annullaOrdineFornitore(of, poi) {
 // Stessa tabella degli ordini ai terzisti (`ordini_fornitore`, tipo
 // 'acquisto'), stessa numerazione OFS n/anno, stessa carta. Scelte di Nico:
 // scheda Produzione → «Ordini fornitore» con TUTTI gli OF; righe PROPOSTE dai
-// codici «da ordinare» di Materiali che hanno quel fornitore come abituale
+// codici «da ordinare» di Materiali che hanno quel fornitore come ultimo (15 dic: era l'abituale)
 // (poi si tolgono, correggono, aggiungono a mano); prezzo = ULTIMO PAGATO a
 // quel fornitore per quel codice, preso dagli OF d'acquisto gia' emessi (la
 // prima volta si scrive: il listino nasce ordinando).
 // ⚠ Fac simile: l'OF qui NON cambia lo stato dei mancanti. «In arrivo» resta
 // quello che dice Alnus finche' gli OF veri nascono la'.
 
-// Codici «da ordinare» (rossi di Materiali) raggruppati per fornitore
-// abituale con una scheda in Aziende. Quantita' = quella che il magazzino
+// Codici «da ordinare» (rossi di Materiali) raggruppati per ULTIMO fornitore
+// (`ultimoFornitoreInfo`: l'ultimo OF d'acquisto del codice; 15 dic, era l'abituale). Quantita' = quella che il magazzino
 // dice di comprare (`qta_da_ordinare`), una volta per codice, MENO quanto e'
 // gia' negli OF d'acquisto emessi qui e non ancora arrivato (20 nov,
 // `ordinatoApertoOf`): senza, ogni OF riproporrebbe gli stessi codici finche'
@@ -8039,11 +8036,10 @@ function daOrdinarePerFornitore(escludiId) {
     r.ofAperti = ap ? ap.ordini.filter(x => x.aperto > 0).map(x => x.serie + ' ' + x.numero + '/' + x.anno) : [];
     r.qta = Math.max(0, +(r.daOrdinare - r.inOf).toFixed(6));
     if (!(r.qta > 0)) { coperti.push(r); return; }
-    const nome = matAbitualeDi(r.codice);
-    const az = nome ? aziendaPerNome(nome) : null;
-    if (!az) { senza.push(r); return; }
-    if (!per.has(az.id)) per.set(az.id, []);
-    per.get(az.id).push(r);
+    const uf = ultimoFornitoreInfo(r.codice);
+    if (!uf) { senza.push(r); return; }
+    if (!per.has(uf.id)) per.set(uf.id, []);
+    per.get(uf.id).push(r);
   });
   per.forEach(l => l.sort((a, b) => a.codice.localeCompare(b.codice, 'it', { numeric: true })));
   return { per, senza, coperti };
@@ -8240,7 +8236,6 @@ function numeroDaTesto(s) {
 // emesso si corregge nell'ordine intero (`apriDettaglioOf` → Sblocca).
 async function apriOrdineAcquisto(poi) {
   if (state.ordiniFornitore == null) return toast('Gli ordini fornitore non sono attivi: manca la tabella.', 'err', 9000);
-  if (!matAbituali) await caricaFornitoriAbituali();
   const escludi = null;
   const { per, senza, coperti } = daOrdinarePerFornitore(escludi);
   const v = veloTerzista('Nuovo ordine d’acquisto', 1110);
@@ -8284,7 +8279,7 @@ async function apriOrdineAcquisto(poi) {
     corpoRighe.append(el('div', { style: C + 'padding-bottom:3px;border-bottom:1px solid var(--brd);' },
       et('Codice'), et('Descrizione'), et('UM'), et('Q.tà', 1), et('Consegna'), et('€/unità', 1), et('Totale', 1), el('span')));
     if (!righe.length) corpoRighe.append(el('div', { class:'sub', style:'padding:10px 0;font-size:12px;' },
-      selForn.value ? 'Nessun codice da ordinare con questo fornitore come abituale: aggiungi le righe a mano.' : 'Scegli il fornitore.'));
+      selForn.value ? 'Nessun codice da ordinare che abbia questo fornitore come ultimo: aggiungi le righe a mano.' : 'Scegli il fornitore.'));
     righe.forEach((r, i) => {
       const totRiga = el('span', { class:'mono', style:'text-align:right;font-weight:700;font-size:12px;' });
       const segnaTot = () => { totRiga.textContent = (r.qta > 0 && r.prezzo != null && !isNaN(r.prezzo)) ? cartaEuro(r.qta * r.prezzo) : '—'; aggiornaTot(); };
@@ -8336,11 +8331,11 @@ async function apriOrdineAcquisto(poi) {
   v.corpo.append(
     el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
       'Ricrea qui l’ordine emesso in Alnus, col suo numero. '
-      + 'Scegliendo il fornitore compaiono i codici «da ordinare» di Materiali che hanno lui come fornitore abituale, col prezzo dell’ultimo ordine, '
+      + 'Scegliendo il fornitore compaiono i codici «da ordinare» di Materiali che hanno lui come ultimo fornitore (ultimo OF d’acquisto), col prezzo dell’ultimo ordine, '
       + 'meno quanto è già negli OF emessi qui e non ancora arrivato.'
       + (coperti.length ? ' ' + coperti.length + (coperti.length === 1 ? ' codice da ordinare è' : ' codici da ordinare sono') + ' già tutti in un OF aperto.' : '')
       + (senza.length ? ' ' + senza.length + (senza.length === 1 ? ' codice da ordinare non ha' : ' codici da ordinare non hanno')
-        + ' un fornitore abituale con la scheda in Aziende: si aggiungono a mano.' : '')),
+        + ' un ultimo fornitore (mai in un OF d’acquisto): si aggiungono a mano.' : '')),
     numAlnus.nodo,
     campo('Fornitore', selForn),
     corpoRighe, piu,
@@ -8370,19 +8365,18 @@ async function apriOrdineAcquisto(poi) {
 
 // ── OF MASSIVI (20 nov, Nico: "avendo diversi ordini clienti con richieste di
 // materiali come faccio OF massivi in base alle richieste?") ──────────────
-// Una finestra sola: una BOZZA per ogni fornitore abituale coi suoi codici da
+// Una finestra sola: una BOZZA per ogni ULTIMO fornitore coi suoi codici da
 // ordinare (`daOrdinarePerFornitore`, gia' al netto degli OF aperti), prezzo
 // dall'ultimo ordine, tutto correggibile; si tolgono righe o fornitori interi
 // e si emettono insieme. Ogni OF passa dalla stessa porta degli altri
 // (`salvaOrdineFornitore`): numero dal database, uno alla volta. Niente stampa
 // automatica (il browser bloccherebbe N finestre): alla fine un elenco con 🖨.
-// I codici senza fornitore abituale si elencano: vanno ordinati a mano o
-// gli si da' l'abituale dalla scheda del codice.
+// I codici mai in un OF d'acquisto (senza ultimo fornitore) si elencano: vanno
+// ordinati a mano.
 async function apriOfMassivi(poi) {
   const prova = ofGeneraInProva();
   if (!prova && ofBloccato()) return;
   if (state.ordiniFornitore == null) return toast('Gli ordini fornitore non sono attivi: manca la tabella.', 'err', 9000);
-  if (!matAbituali) await caricaFornitoriAbituali();
   const { per, senza, coperti } = daOrdinarePerFornitore(null);
   const v = veloTerzista(prova ? '🧪 Genera OF da ordinare — PROVA' : 'Genera OF da ordinare', 1150);
   if (prova) v.corpo.append(el('div', { style:'padding:8px 10px;margin-bottom:10px;border:1px dashed var(--or);border-radius:8px;font-size:12px;color:var(--or);' },
@@ -8455,11 +8449,11 @@ async function apriOfMassivi(poi) {
   const ok = el('button', { class:'btnp' }, 'Emetti');
   const campo = (etichetta, input) => el('div', { class:'field' }, el('label', {}, etichetta), input);
   v.corpo.append(el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
-    'Una bozza per ogni fornitore abituale, con i codici «da ordinare» di Materiali (di tutte le righe d’ordine) meno quanto è già negli OF emessi qui e non ancora arrivato. '
+    'Una bozza per ogni ultimo fornitore (quello dell’ultimo OF d’acquisto del codice), con i codici «da ordinare» di Materiali (di tutte le righe d’ordine) meno quanto è già negli OF emessi qui e non ancora arrivato. '
     + 'Correggi quantità e prezzi, togli righe o fornitori interi: si emette un OF FAC SIMILE per ogni fornitore spuntato. '
     + '⚠ Regge solo se gli OF d’acquisto si fanno qui e non anche in Alnus.'
     + (state.movimenti == null ? ' I DDT non si sono potuti leggere: gli OF emessi si tolgono interi, anche la parte forse già arrivata.' : '')));
-  if (!bozze.length) v.corpo.append(el('div', { class:'empty' }, 'Nessun codice da ordinare con un fornitore abituale'
+  if (!bozze.length) v.corpo.append(el('div', { class:'empty' }, 'Nessun codice da ordinare con un ultimo fornitore'
     + (coperti.length ? ' (' + coperti.length + ' già tutti in un OF aperto).' : '.')));
   else v.corpo.append(el('div', { class:'frow' }, campo('Stessa consegna per tutte le righe', inCons)), ...bozze.map(blocco));
   if (senza.length) {
@@ -8468,7 +8462,7 @@ async function apriOfMassivi(poi) {
     const apri = el('button', { type:'button', class:'btnsm', onclick: () => { const vis = lista.style.display === 'none';
       lista.style.display = vis ? '' : 'none'; apri.textContent = (vis ? '▾ ' : '▸ ') + testoSenza; } });
     const testoSenza = senza.length + (senza.length === 1 ? ' codice da ordinare senza' : ' codici da ordinare senza')
-      + ' fornitore abituale con la scheda in Aziende: dagli l’abituale dalla scheda del codice o ordinali a mano';
+      + ' ultimo fornitore (mai in un OF d’acquisto): ordinali a mano';
     apri.textContent = '▸ ' + testoSenza;
     v.corpo.append(el('div', { style:'margin-top:6px;padding:8px 10px;border:1px solid var(--or);border-radius:8px;' }, apri, lista));
   }
@@ -8649,7 +8643,7 @@ function renderOrdiniFornitore(root) {
   root.append(el('div', { class:'toolbar' }, el('h2', {}, 'Ordini fornitore'), ricarica,
     // «⚡ Genera OF da ordinare» sta in Produzione → Fabbisogno dal 4 dic (Nico).
     (eAdminOra() && state.ordiniFornitore != null) ? el('button', { class:'btnp', style:'margin-left:auto;',
-      title:'Ricrea qui un ordine d’acquisto emesso in Alnus, col suo numero: propone i codici da ordinare di cui il fornitore è abituale',
+      title:'Ricrea qui un ordine d’acquisto emesso in Alnus, col suo numero: propone i codici da ordinare di cui il fornitore è l’ultimo',
       onclick: () => apriOrdineAcquisto(ridisegna) }, '＋ Nuovo OF d’acquisto') : ''));
   if (state.ordiniFornitore == null) {
     root.append(el('div', { class:'empty' }, 'Gli ordini fornitore non si sono potuti leggere. Premi ⟳ Aggiorna; '
@@ -13812,25 +13806,6 @@ function aziendaPerNome(nome) {
   return inizio.length === 1 ? inizio[0] : null;
 }
 
-// { ok:false } se la colonna non c'e' (migrazione non eseguita): chi chiama
-// lo dice invece di far finta che il fornitore non ci sia.
-async function fornitoreAbitualeDi(codice) {
-  try {
-    const { data, error } = await sb.from('materiali').select('fornitore')
-      .eq('codice', String(codice || '').trim()).limit(1);
-    if (error) return { ok: false };
-    return { ok: true, fornitore: (data && data[0] && data[0].fornitore) || null, inAnagrafica: !!(data && data.length) };
-  } catch (e) { return { ok: false }; }
-}
-
-async function impostaFornitoreAbituale(codici, nome, soloVuoti) {
-  const { data, error } = await sb.rpc('materiali_imposta_fornitore',
-    { p_codici: codici, p_fornitore: nome, p_solo_vuoti: !!soloVuoti });
-  if (error) throw new Error(error.message);
-  return Number(data) || 0;
-}
-
-
 // Una casella di testo in un secondo velo (come `chiediConferma`: non tocca
 // il modal sotto). Ritorna il testo, o null se si annulla.
 function chiediTesto(opz) {
@@ -13997,7 +13972,7 @@ function apriMail(email) {
 // ⚠⚠ RIFATTA IL 4 DIC (Nico: "sistemiamo la pagina che si apre quando clicco su un
 // articolo"; scelte: Sblocca, testata e impaginazione, dati del fabbisogno, commesse
 // che lo usano, distinte in cui e' usato). Finestra larga:
-//   1. TESTATA come l'ordine intero: codice, descrizione, tipo, UM, fornitore abituale,
+//   1. TESTATA come l'ordine intero: codice, descrizione, tipo, UM,
 //      codici fornitore; «⚙ Scheda prodotto» per un nostro prodotto (admin).
 //   2. RIQUADRI: Libero · WIP · Totale (gli stessi di Articoli, `treGiacenzeFn`) e
 //      Impegno · Manca · Stato (gli stessi di Fabbisogno, `fabbisognoPerCodice`).
@@ -14006,7 +13981,7 @@ function apriMail(email) {
 //      movimenti.
 // SI MODIFICA DOVE SI LEGGE (principio del 2 dic): in lettura di serie; «🔓 Sblocca»
 // trasforma in caselle, al loro posto, il tipo (solo se manca, admin), il fornitore
-// abituale (tutti, codice in anagrafica) e i codici fornitore (admin). Un «💾 Salva»,
+// abituale (tolto il 15 dic) e i codici fornitore (admin). Un «💾 Salva»,
 // «🔒 Blocca» butta le modifiche. Stessa finestra ridisegnata (`veloRiusa`).
 // I codici fornitore li usano il carico a mano dei DDT e l'automazione delle scansioni
 // per tradurre un codice del fornitore nel nostro.
@@ -14156,7 +14131,7 @@ async function apriSchedaCodice(codice, v0, opts) {
   };
 
   // ✉ CONTATTA (9 dic, Nico): tolto dalla riga dei materiali della commessa, sta qui.
-  // Lo stesso menu: scrivere a chi lo manda (fornitore dell'OF, abituale, cliente
+  // Lo stesso menu: scrivere a chi lo manda (fornitore dell'OF, fornitori dei codici fornitore, cliente
   // per il C/L, terzista per la lavorazione), aprire o copiare l'OF, copiare il codice.
   // Aperta da una commessa il menu porta lo stato di quella (OF, chi lo manda); se
   // no quello del Fabbisogno. Lo STATO mostrato nella scheda e' sempre quello del codice.
@@ -14724,24 +14699,31 @@ function matMancaAlnus(m) {
 // numero di Alnus. Le righe del gestionale (`fonte: 'gestionale'`) hanno gia'
 // la nostra domanda come impegno e non passano di qui.
 let matDomandaNostra = null;
-// FORNITORI ABITUALI (9 nov): codice -> fornitore, da `materiali.fornitore`.
-// null = non ancora letti; letti una volta (sono poche centinaia di righe) e
-// riletti dopo un import o quando li cambia il menu.
-let matAbituali = null, matAbitualiInCorso = false, matRidisegna = null;
-function matAbitualeDi(cod) {
-  return (matAbituali && matAbituali.get(String(cod == null ? '' : cod).trim())) || null;
+// ULTIMO FORNITORE DI UN CODICE (15 dic, Nico: il fornitore abituale "li puoi eliminare
+// e sostituire con l'ultimo fornitore"). L'azienda dell'ULTIMO OF d'acquisto (di Alnus o
+// nostro, non annullato) che ha il codice in una riga, qualunque prezzo. Dagli OF gia'
+// caricati: niente lettura a parte. Si ricalcola quando cambiano gli OF.
+// `materiali.fornitore` resta a database ma non lo legge piu' nessuno.
+let matRidisegna = null;
+let _ultimiFornitori = { src: null, n: -1, map: null };
+function mappaUltimiFornitori() {
+  const ofs = state.ordiniFornitore || [];
+  const u = _ultimiFornitori;
+  if (u.map && u.src === state.ordiniFornitore && u.n === ofs.length) return u.map;
+  const map = new Map();
+  ofs.filter(o => o && o.tipo === 'acquisto' && o.stato !== 'annullato' && o.fornitore_id)
+    .sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')) || (b.anno - a.anno) || (b.numero - a.numero))
+    .forEach(o => (o.righe || []).forEach(r => {
+      const k = chiaveCodice(r && r.codice);
+      if (k && !map.has(k)) map.set(k, { id: o.fornitore_id, nome: nomeAziendaDi(o.fornitore_id) || '', numero: numeroOrdineFornitore(o), data: o.data || null });
+    }));
+  _ultimiFornitori = { src: state.ordiniFornitore, n: ofs.length, map };
+  return map;
 }
-async function caricaFornitoriAbituali() {
-  if (matAbitualiInCorso) return;
-  matAbitualiInCorso = true;
-  try {
-    const { data, error } = await fetchTutte(() => sb.from('materiali').select('codice,fornitore')
-      .not('fornitore', 'is', null).order('codice'));
-    matAbituali = new Map();
-    if (!error) (data || []).forEach(r => matAbituali.set(String(r.codice).trim(), r.fornitore));
-  } catch (e) { matAbituali = new Map(); }
-  matAbitualiInCorso = false;
-  if (typeof matRidisegna === 'function') matRidisegna();
+function ultimoFornitoreInfo(cod) { return mappaUltimiFornitori().get(chiaveCodice(cod)) || null; }
+function ultimoFornitoreDi(cod) { const x = ultimoFornitoreInfo(cod); return (x && x.nome) || null; }
+function ultimoFornitoreTitolo(x) {
+  return 'Ultimo fornitore di questo codice: ' + x.nome + ' (' + x.numero + (x.data ? ' del ' + fmtIT(String(x.data).slice(0, 10)) : '') + ')';
 }
 function matMancaDettaglio(m) {
   const alnus = matMancaAlnus(m);
@@ -14880,18 +14862,18 @@ function matColonne(nf, oggi, opDelGest, usiDi, apriChiudi) {
     { k:'ordine', t:'Ordine forn.', ord: m => { const c = primaCons(m); return (c && c.ordine) || ''; },
       cella: (m) => { const c = primaCons(m);
         return el('span', { class:'mono', style:'font-size:11px;' }, (c && c.ordine) || '—'); } },
-    // Il fornitore dell'OF; senza OF, il fornitore ABITUALE del codice (9 nov,
-    // `materiali.fornitore`) in grigio e dichiarato: non e' un ordine fatto.
+    // Il fornitore dell'OF; senza OF, l'ULTIMO fornitore del codice (15 dic, era
+    // l'abituale) in grigio e dichiarato: non e' un ordine fatto.
     { k:'fornitore', t:'Fornitore',
-      ord: m => { const c = primaCons(m); return String((c && c.fornitore) || matAbitualeDi(m.codice) || '').toUpperCase(); },
+      ord: m => { const c = primaCons(m); return String((c && c.fornitore) || ultimoFornitoreDi(m.codice) || '').toUpperCase(); },
       cella: (m) => { const c = primaCons(m);
         const stile = 'display:block;font-size:11px;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
         if (c && c.fornitore) return el('span', { class:'sub', style: stile, title: c.fornitore }, c.fornitore);
-        const ab = matAbitualeDi(m.codice);
-        if (!ab) return el('span', { class:'sub', style: stile }, '—');
-        return el('div', { style:'max-width:150px;', title:'Fornitore abituale di questo codice (nessun OF in corso)' },
-          el('span', { style: stile + 'color:var(--mut);font-style:italic;' }, ab),
-          el('span', { class:'sub', style:'font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);' }, 'abituale')); } },
+        const uf = ultimoFornitoreInfo(m.codice);
+        if (!uf) return el('span', { class:'sub', style: stile }, '—');
+        return el('div', { style:'max-width:150px;', title: ultimoFornitoreTitolo(uf) + ' · nessun OF in corso' },
+          el('span', { style: stile + 'color:var(--mut);font-style:italic;' }, uf.nome),
+          el('span', { class:'sub', style:'font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);' }, 'ultimo')); } },
     // (28 set, Nico) TUTTE le commesse che usano il codice, dalle nostre liste
     // congelate. Prima era solo la commessa che Alnus scrive accanto al codice
     // (`OdL Prossimo Impegno`): la PRIMA che lo consumera', non tutte — e le
@@ -15023,8 +15005,8 @@ function fabbColonne(nf, oggi) {
       cella: (m) => {
         const cons = mancanteConsegne(m);
         if (!cons.length) {
-          const ab = matAbitualeDi(m.codice);
-          return ab ? el('span', { style: sub + 'max-width:190px;font-style:italic;', title:'Fornitore abituale di questo codice (nessun OF in corso)' }, ab + ' (abituale)')
+          const uf = ultimoFornitoreInfo(m.codice);
+          return uf ? el('span', { style: sub + 'max-width:190px;font-style:italic;', title: ultimoFornitoreTitolo(uf) + ' · nessun OF in corso' }, uf.nome + ' (ultimo)')
             : el('span', { style:'color:var(--mut);' }, '—');
         }
         const c = cons[0], tardi = c.data < oggi;
@@ -15073,7 +15055,7 @@ function renderFabbisogno(root) {
     (eAdminOra() && state.ordiniFornitore != null) ? (() => {
       const b = el('button', { class:'btng', style:'margin-left:auto;',
         title: ofGeneraInProva() ? 'PROVA: simula gli OF dai da ordinare, senza scrivere niente nel database'
-          : 'Una bozza per ogni fornitore abituale coi codici da ordinare di tutte le righe d’ordine, da rivedere ed emettere insieme',
+          : 'Una bozza per ogni ultimo fornitore coi codici da ordinare di tutte le righe d’ordine, da rivedere ed emettere insieme',
         onclick: () => apriOfMassivi(() => { if (state.currentTab === 'fabbisogno' && root.isConnected) renderFabbisogno(root); }) },
         ofGeneraInProva() ? '🧪 Genera OF da ordinare (prova)' : '⚡ Genera OF da ordinare');
       return ofGeneraInProva() ? b : tastoOf(b);
@@ -15108,7 +15090,6 @@ function renderFabbisogno(root) {
   if (!colonne.some(c => c.k === matSortKey)) { matSortKey = 'stato'; matSortDir = 1; }
   matSortPrec = matSortPrec.map(s => Object.assign({}, s, { k: FABB_SORT_VECCHIE[s.k] || s.k }))
     .filter((s, i, a) => s.k !== matSortKey && a.findIndex(x => x.k === s.k) === i);
-  if (matAbituali === null) caricaFornitoriAbituali();
 
   // I RIQUADRI-FILTRO (restyling 9 dic) al posto della tendina degli stati e
   // dei due riquadri Consegne / Da ordinare: un numero per stato, il clic
@@ -15142,8 +15123,7 @@ function renderFabbisogno(root) {
     placeholder:'Cerca codice, cod. fornitore, descrizione, fornitore, OF…', value: matCerca, style:'min-width:260px;' });
 
   const tabWrap = el('div');
-  // Quando arrivano (o cambiano) i fornitori abituali si ridisegna la lista,
-  // solo se questa scheda e' ancora a schermo.
+  // Chi vuole ridisegnare la lista dall'esterno, solo se la scheda e' a schermo.
   matRidisegna = () => { if (tabWrap.isConnected) disegnaLista(); };
   const disegnaLista = () => {
     tabWrap.innerHTML = '';
@@ -15168,7 +15148,7 @@ function renderFabbisogno(root) {
       righe = righe.filter(m => {
         const c = mancanteConsegne(m)[0];
         if ([m.codice, m.descrizione, m.um, m.tipo_parte, m.numero_op,
-          c && c.ordine, c && c.fornitore, matAbitualeDi(m.codice)]
+          c && c.ordine, c && c.fornitore, ultimoFornitoreDi(m.codice)]
           .some(v => String(v == null ? '' : v).toUpperCase().includes(q))) return true;
         return (codForn.get(String(m.codice || '').trim()) || []).some(cf =>
           cf.toUpperCase().includes(q) || (qc.length >= 3 && compatto(cf).includes(qc)));
