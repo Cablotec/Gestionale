@@ -14065,11 +14065,10 @@ async function apriSchedaCodice(codice, v0, opts) {
 
   // Cosa si puo' modificare. TIPO (2 dic, Nico): si BATTEZZA UNA VOLTA, solo un codice
   // SENZA tipo lo riceve qui, da admin (seconda serratura: trigger `materiali_tipo_fisso`).
-  // FORNITORE ABITUALE: lo cambia chiunque, serve un codice dell'anagrafica materiali
-  // (`materiali_imposta_fornitore`). CODICI FORNITORE: admin.
+  // CODICI FORNITORE: admin. Il FORNITORE ABITUALE non sta piu' nella scheda (15 dic,
+  // Nico: "lascerei solo i codici fornitori"): «✉ Contatta» va ai fornitori dei codici.
   const tipoPrima = (m && m.tipo_parte) || '';
   const tipoDaDare = admin && abOk && !tipoPrima;
-  const puoAb = abOk && !!m;
   const codiciOk = state.codiciFornitore != null;
   // DESCRIZIONE (4 dic, Nico: "con sblocca solo admin da aggiungere il cambio descrizione"):
   // anagrafica `materiali` e, per un nostro prodotto, anche la scheda prodotto (cosi' si
@@ -14086,7 +14085,7 @@ async function apriSchedaCodice(codice, v0, opts) {
   const inRifN = el('input', { type:'text', value: (rifPrima && rifPrima.nota) || '', placeholder:'da dove viene (listino, fattura…)', style:'font-size:12px;width:100%;' });
   const rifFirma = () => [inRifP.value.trim(), inRifP.value.trim() ? inRifD.value : '', inRifP.value.trim() ? inRifN.value.trim() : ''].join('|');
   const rifFirmaPrima = rifFirma();
-  const modificabile = tipoDaDare || puoAb || (admin && codiciOk) || descrDaCambiare || (admin && !!parti) || rifOk;
+  const modificabile = tipoDaDare || (admin && codiciOk) || descrDaCambiare || (admin && !!parti) || rifOk;
 
   // Uscire da una scheda sbloccata con modifiche: si chiede.
   let modificata = () => false;
@@ -14119,18 +14118,8 @@ async function apriSchedaCodice(codice, v0, opts) {
           (m ? 'Non ha ancora un tipo.' : 'Non è in anagrafica: col tipo ce lo aggiungo.') + ' Si sceglie una volta sola.'))
       : el('span', { class:'sub' }, '— non dato' + (admin && abOk ? ' (si dà da «🔓 Sblocca»)' : ''));
 
-  const abPrima = (m && m.fornitore) || '';
   const fornitori = (state.aziende || []).filter(a => a.attivo !== false && a.is_fornitore)
     .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'it'));
-  const azAb = abPrima ? aziendaPerNome(abPrima) : null;
-  const selAb = el('select', { style:'min-width:240px;max-width:100%;' }, el('option', { value:'' }, '— nessuno —'),
-    ...fornitori.map(a => el('option', { value: a.nome }, a.nome)));
-  if (abPrima && !azAb) selAb.append(el('option', { value: abPrima }, abPrima + ' (da Alnus, senza scheda in Aziende)'));
-  selAb.value = azAb ? azAb.nome : abPrima;
-  const abValoreIniziale = selAb.value;
-  const abCella = !abOk ? el('span', { class:'sub' }, 'non leggibile')
-    : sbloccato && puoAb ? selAb
-    : el('span', { style: abPrima ? '' : 'color:var(--mut);' }, abPrima || (m ? '—' : '— (non in anagrafica)'));
 
   // Codici fornitore: in lettura una riga per codice, sbloccati le caselle (admin).
   let righe = codiciOk ? codiciFornitoreDi(cod).map(x => ({ id: x.id, azienda_id: x.azienda_id, codice_fornitore: x.codice_fornitore, nota: x.nota || '' })) : [];
@@ -14171,7 +14160,7 @@ async function apriSchedaCodice(codice, v0, opts) {
   // per il C/L, terzista per la lavorazione), aprire o copiare l'OF, copiare il codice.
   // Aperta da una commessa il menu porta lo stato di quella (OF, chi lo manda); se
   // no quello del Fabbisogno. Lo STATO mostrato nella scheda e' sempre quello del codice.
-  const btnContatta = el('button', { type:'button', class:'btnsm', title:'Scrivi a chi lo manda: fornitore dell’OF, fornitore abituale, cliente (C/L), terzista' }, '✉ Contatta');
+  const btnContatta = el('button', { type:'button', class:'btnsm', title:'Scrivi a chi lo manda: fornitore dell’OF, fornitori dei codici fornitore, cliente (C/L), terzista' }, '✉ Contatta');
   btnContatta.onclick = (ev) => {
     ev.stopPropagation();
     let stato = opts && opts.statoMat, op = (opts && opts.op) || null;
@@ -14201,8 +14190,7 @@ async function apriSchedaCodice(codice, v0, opts) {
       voce('Stato', sbloccato && admin ? parti.selAttivo
         : prodotto.attivo === false ? el('span', { class:'badge bgry' }, 'disattivato') : el('span', { class:'badge bok' }, 'attivo')),
     ] : []),
-    voce('Fornitore abituale', abCella, parti ? 4 : 2),
-    voce('Codici fornitore', listaCodici, 4));
+    voce('Codici fornitore', listaCodici, parti ? 4 : 2));
   disegnaCodici();
   v.corpo.append(testata);
   v.corpo.append(parti ? parti.radice : pano);
@@ -14412,7 +14400,7 @@ async function apriSchedaCodice(codice, v0, opts) {
   const ok = el('button', { class:'btnp' }, '💾 Salva');
   const firma = (rr) => JSON.stringify(rr.map(r => [r.id || '', r.azienda_id || '', String(r.codice_fornitore || '').trim(), String(r.nota || '').trim()]));
   const firmaPrima = firma(prima);
-  modificata = () => (descrDaCambiare && inDescr.value.trim() !== descr) || (tipoDaDare && selTipoArt.value !== tipoPrima) || (puoAb && selAb.value !== abValoreIniziale) || (admin && codiciOk && firma(righe) !== firmaPrima)
+  modificata = () => (descrDaCambiare && inDescr.value.trim() !== descr) || (tipoDaDare && selTipoArt.value !== tipoPrima) || (admin && codiciOk && firma(righe) !== firmaPrima)
     || (!!parti && parti.modificata()) || (rifOk && rifFirma() !== rifFirmaPrima);
   aggiornaSalvaPoi = () => aggiornaSalva();
   function aggiornaSalva() {
@@ -14421,7 +14409,6 @@ async function apriSchedaCodice(codice, v0, opts) {
     ok.style.background = mod ? 'var(--or)' : '';
   }
   selTipoArt.addEventListener('change', aggiornaSalva);
-  selAb.addEventListener('change', aggiornaSalva);
   inDescr.addEventListener('input', aggiornaSalva);
   [inRifP, inRifD, inRifN].forEach(x => x.addEventListener('input', aggiornaSalva));
   if (!sbloccato) {
@@ -14485,10 +14472,6 @@ async function apriSchedaCodice(codice, v0, opts) {
           await scrivi(sb.from('articoli').update({ descrizione: descrNuova }).eq('codice', codAn), 'descrizione');
         if (codAn) ricordaArticoloAnagrafica({ codice: codAn, descrizione: descrNuova });
         if (prodotto) prodotto.descrizione = descrNuova;
-      }
-      if (puoAb && selAb.value !== abValoreIniziale) {
-        await impostaFornitoreAbituale([cod], selAb.value, false);
-        if (matAbituali) { if (selAb.value) matAbituali.set(cod, selAb.value); else matAbituali.delete(cod); }
       }
       if (admin && codiciOk && firma(righe) !== firmaPrima) {
         const tenute = new Set(valide.filter(r => r.id).map(r => r.id));
@@ -14623,30 +14606,11 @@ function apriMenuMateriale(ancora, info) {
       getOperazioneFornitori(op.id).forEach(id => aggiungi({ aziendaId: id }, nomeAziendaDi(id), 'terzista della riga d’ordine'));
     }
     if (r.fornitore) aggiungi({ nome: r.fornitore }, r.fornitore, 'fornitore ' + (r.of ? 'dell’ordine ' + r.of : 'dell’OF'));
+    // I FORNITORI DEI CODICI FORNITORE della scheda (15 dic, Nico: al posto del
+    // fornitore abituale, tolto dalla scheda).
+    if (state.codiciFornitore) codiciFornitoreDi(codice).forEach(x => x.azienda_id
+      && aggiungi({ aziendaId: x.azienda_id }, nomeAziendaDi(x.azienda_id), 'suo codice ' + x.codice_fornitore));
     dests.forEach(d => contatti(d.dest, d.nome, d.perche.join(' · ')));
-    // Il fornitore ABITUALE si legge al momento: e' un dato del codice, non
-    // della lista, e la lista non lo carica.
-    const vAb = voce('… fornitore abituale', async () => {}, 'lo cerco…');
-    vAb.disabled = true;
-    fornitoreAbitualeDi(codice).then(ab => {
-      if (!menu.isConnected) return;
-      if (!ab.ok) {
-        vAb.replaceChildren('Fornitore abituale', subEl('non attivo: manca la migrazione del fornitore abituale'));
-        return;
-      }
-      if (ab.fornitore) {
-        if (!giaMostrate.has(chiaveDest({ nome: ab.fornitore }))) {
-          contatti({ nome: ab.fornitore }, ab.fornitore, 'fornitore abituale', vAb);
-        }
-        vAb.remove();
-      } else if (!ab.inAnagrafica) {
-        vAb.replaceChildren('Fornitore abituale', subEl('codice non in anagrafica materiali'));
-      } else {
-        // Il fornitore abituale si scrive nella SCHEDA del codice (19 nov, Nico:
-        // "non piu' cliccando sullo stato"): da qui si rimanda li'.
-        vAb.replaceChildren('Fornitore abituale: nessuno', subEl('si imposta qui nella scheda, da «🔓 Sblocca»'));
-      }
-    });
   }
 
   if (!menu.children.length) { const b = voce('Nessun contatto', async () => {}, 'voce generica della distinta: nessuno da contattare'); b.disabled = true; }
