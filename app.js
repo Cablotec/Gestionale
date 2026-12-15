@@ -14009,7 +14009,7 @@ async function apriSchedaCodice(codice, v0, opts) {
   // ── DATI ──
   let m = null, abOk = true;
   try {
-    const { data, error } = await sb.from('materiali').select('codice,descrizione,um,tipo_parte,fornitore').eq('codice', cod).limit(1);
+    const { data, error } = await sb.from('materiali').select('codice,descrizione,um,tipo_parte').eq('codice', cod).limit(1);
     if (error) abOk = false;
     m = (data && data[0]) || null;
   } catch (e) { abOk = false; }
