@@ -17079,7 +17079,7 @@ function schedaProdottoParti(a, opts) {
   // Le tre colonne hanno una misura sola, dichiarata qui: la usano
   // l'intestazione e ogni riga. Scriverle due volte vuol dire vederle
   // scivolare alla prima modifica.
-  const COL_DIST = 'display:grid;grid-template-columns:24px minmax(170px,1fr) minmax(150px,1.3fr) 100px 60px 32px;'
+  const COL_DIST = 'display:grid;grid-template-columns:24px minmax(170px,1fr) minmax(150px,1.3fr) 100px 60px 52px 32px;'
     + 'gap:8px;align-items:center;';
 
   function intestazioneDist() {
@@ -17087,7 +17087,7 @@ function schedaProdottoParti(a, opts) {
       style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' + (alt || '') }, t);
     return el('div', { style: COL_DIST + 'margin-bottom:2px;' },
       el('span', {}), et('Codice materiale'), et('Descrizione'),
-      et('Q.tà per pezzo', 'text-align:right;'), et('UM'), el('span', {}));
+      et('Q.tà per pezzo', 'text-align:right;'), et('UM'), et('Tipo'), el('span', {}));
   }
 
   // UNA SOLA TABELLA, SEMPRE SCRIVIBILE (4 set, richiesta Nico: "trasforma
@@ -17127,12 +17127,39 @@ function schedaProdottoParti(a, opts) {
     const conSotto = distinta.filter(r => r && r.codice && sottoDi(String(r.codice).trim()));
     // Quante righe sono di consumo: e' il numero che spiega perche' la
     // lista della commessa e il fabbisogno non tornano mai uguali.
-    const nConsumo = distinta.filter(r => String(r && r.tipo || '').toUpperCase() === 'MAC').length;
-    if (nConsumo) {
-      distWrap.append(el('div', { class:'sub', style:'font-size:11px;margin-bottom:6px;' },
-        nConsumo + (nConsumo === 1 ? ' riga è di consumo (MAC)' : ' righe sono di consumo (MAC)')
-        + ': restano in lista ma non fanno fabbisogno.'));
-    }
+    // TIPO DI OGNI RIGA (16 dic, Nico su 84715CEMB00000034002: "vorrei poterla
+    // vedere nella distinta"). Le righe salvate quasi mai portano il tipo
+    // (solo l'import da Alnus scriveva `tipo`): la colonna mostra quello
+    // della riga se c'e', altrimenti quello dell'ANAGRAFICA, letto con una
+    // chiamata sola per tutta la distinta. Non si salva nella distinta: il
+    // tipo sta in un posto solo, la scheda del codice.
+    const notaConsumo = el('div', { class:'sub', style:'font-size:11px;margin-bottom:6px;' });
+    const tipiAnag = new Map();
+    const tipoRiga = (r) => String((r && r.tipo) || tipiAnag.get(String((r && r.codice) || '').trim()) || '').trim().toUpperCase();
+    const aggiornaNotaConsumo = () => {
+      const n = distinta.filter(r => tipoRiga(r) === 'MAC').length;
+      notaConsumo.textContent = n ? n + (n === 1 ? ' riga è di consumo (MAC)' : ' righe sono di consumo (MAC)')
+        + ': restano in lista ma non fanno fabbisogno.' : '';
+      notaConsumo.style.display = n ? '' : 'none';
+    };
+    const celleTipo = [];
+    const disegnaTipo = (cella, r) => {
+      const t = tipoRiga(r);
+      const daAnag = !String((r && r.tipo) || '').trim() && t;
+      cella.replaceChildren(!t ? el('span', { class:'sub', style:'font-size:11px;' }, '—')
+        : t === 'MAC' ? el('span', {
+            // Stesso giallo del badge dei sottoassiemi (7 set, Nico: "fallo
+            // giallo come i sottoinsiemi, non si vede bene altrimenti").
+            style:'color:var(--acc);font-weight:700;white-space:nowrap;'
+              + 'border:1px solid var(--acc);border-radius:3px;padding:0 4px;font-size:10px;',
+            title: 'MAC = materiale di consumo (minuteria).\nResta nella lista della riga d’ordine, perché chi lavora lo deve vedere, '
+              + 'ma NON entra nel fabbisogno e non si ordina per riga d’ordine.'
+              + (daAnag ? '\n\nTipo dalla scheda del codice (anagrafica).' : '') }, 'MAC')
+        : el('span', { title: daAnag ? 'Tipo dalla scheda del codice (anagrafica)' : 'Tipo scritto sulla riga della distinta' },
+            badgeTipoArticolo(t)));
+    };
+    distWrap.append(notaConsumo);
+    aggiornaNotaConsumo();
     if (conSotto.length && typeof applicaDistinteProdotti === 'function') {
       // Quanti materiali VERI vengono fuori una volta scesi tutti i rami.
       // E il numero che conta: la lista della commessa sara lunga cosi, non
@@ -17178,13 +17205,18 @@ function schedaProdottoParti(a, opts) {
         style:'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;' });
       const hint = el('div', { class:'sub',
         style:'font-size:11px;min-width:0;display:flex;gap:6px;align-items:center;' }, hintTxt);
+      const cellaTipo = el('div', { style:'min-width:0;' });
+      celleTipo.push({ cella: cellaTipo, riga: r });
+      disegnaTipo(cellaTipo, r);
       const cerca = async () => {
         const c = (inCod.value || '').trim();
         hintTxt.style.color = ''; hintTxt.style.fontWeight = ''; hintTxt.textContent = '';
-        if (!c) return;
+        if (!c) { disegnaTipo(cellaTipo, r); aggiornaNotaConsumo(); return; }
         try {
-          const { data } = await sb.from('materiali').select('descrizione,um').eq('codice', c).limit(1);
+          const { data } = await sb.from('materiali').select('descrizione,um,tipo_parte').eq('codice', c).limit(1);
           const m = (data || [])[0];
+          if (m && m.tipo_parte) tipiAnag.set(c, m.tipo_parte); else tipiAnag.delete(c);
+          disegnaTipo(cellaTipo, r); aggiornaNotaConsumo();
           if (m) {
             hintTxt.textContent = m.descrizione || '';
             if (!r.um && m.um) { r.um = m.um; inUm.value = m.um; }
@@ -17204,7 +17236,7 @@ function schedaProdottoParti(a, opts) {
       inUm.oninput = () => { r.um = inUm.value.trim() || null; };
       lista.append(el('div', { style: COL_DIST },
         el('span', { class:'sub', style:'font-size:11px;' }, '#' + (i + 1)),
-        inCod, hint, inQta, inUm,
+        inCod, hint, inQta, inUm, cellaTipo,
         readonly ? el('span', {}) : el('button', { type:'button', class:'btnsm', style:'padding:4px 6px;',
           onclick: () => {
             distinta.splice(i, 1);
@@ -17217,25 +17249,8 @@ function schedaProdottoParti(a, opts) {
       else if (r.codice) daCercare.push({ codice: r.codice, hint: hintTxt, riga: r, inUm });
       // Se questo codice e a sua volta un prodotto con distinta, la riga lo
       // dice e ci si entra. Il ramo si apre dove sta, non in un'altra vista.
-      // CONSUMO (MAC): si DICE sulla riga. Il campo arriva dall'import e
-      // decide se quel materiale fa fabbisogno o no — una cosa che cambia
-      // il conto di tutta l'azienda non puo' stare scritta solo dentro il
-      // database (7 set, chiesto da Nico: "devo vedere nella distinta il
-      // campo MAC?"). Finche' non si vedeva, l'unico modo di sapere se una
-      // riga era di consumo era rileggere il file Excel.
-      if (String(r.tipo || '').toUpperCase() === 'MAC') {
-        hint.append(el('span', {
-          // Stesso giallo del badge dei sottoassiemi (7 set, chiesto da Nico:
-          // "fallo giallo come i sottoinsiemi, non si vede bene altrimenti").
-          // In grigio spariva, ed e' l'etichetta che dice perche' quella riga
-          // non entra nel fabbisogno: se non si legge, tanto vale non scriverla.
-          style:'color:var(--acc);font-weight:700;white-space:nowrap;'
-            + 'border:1px solid var(--acc);border-radius:3px;padding:0 4px;font-size:10px;',
-          title: 'MAC = materiale di consumo (minuteria).\nResta nella lista della riga d’ordine, perché chi lavora lo deve vedere, '
-            + 'ma NON entra nel fabbisogno e non si ordina per riga d’ordine.\n\n'
-            + 'Arriva dalla colonna `Tip Par` dell\'estrazione Alnus.',
-        }, 'MAC'));
-      }
+      // CONSUMO (MAC): si DICE sulla riga (7 set, Nico: "devo vedere nella
+      // distinta il campo MAC?"). Dal 16 dic sta nella colonna Tipo.
       const sub = r.codice ? sottoDi(String(r.codice).trim()) : null;
       if (sub) {
         hint.append(el('span', {
@@ -17252,6 +17267,18 @@ function schedaProdottoParti(a, opts) {
       }
     });
     distWrap.append(lista);
+
+    // Il tipo dall'anagrafica: UNA chiamata per tutta la distinta.
+    const codiciTipo = [...new Set(distinta.map(r => String((r && r.codice) || '').trim()).filter(Boolean))];
+    if (codiciTipo.length) {
+      sb.from('materiali').select('codice,tipo_parte').in('codice', codiciTipo)
+        .then(({ data, error }) => {
+          if (error) return;                     // senza anagrafica resta il tipo della riga
+          (data || []).forEach(m => { if (m.tipo_parte) tipiAnag.set(String(m.codice).trim(), m.tipo_parte); });
+          celleTipo.forEach(x => disegnaTipo(x.cella, x.riga));
+          aggiornaNotaConsumo();
+        });
+    }
 
     // ⚠ UNA chiamata per tutta la distinta, non una per riga. Le righe
     // salvate portano solo codice, quantita e unita di misura: chiedendo la
