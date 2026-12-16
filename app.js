@@ -10621,11 +10621,14 @@ async function apriDocumento(crea, v0, opts) {
       apriDocumento(dopo, v, { poi: opts.poi });   // di nuovo bloccato, coi dati salvati
     } finally { btnSalva.disabled = false; }
   };
+  // Tasti del piede che esistono solo da sbloccato (a sinistra di quelli fissi): `ui.piede(...)`.
+  const piedeSbl = el('span', { style:'display:flex;gap:8px;' });
   const ui = { voce: (et) => vociVal.get(et), cella: (i, j) => celle[i] && celle[i][j], tbody: tb, td, cambia: () => segna(),
-    ncol: cfg.colonne.length, chiudi: () => v.chiudi() };
+    piede: (...b) => piedeSbl.append(...b), chiudi: () => v.chiudi() };
   const azioni = el('span', { style:'display:flex;gap:8px;' });
   const bloccata = () => {
     disegnaStato(false);
+    piedeSbl.replaceChildren();
     if (pan) pan.abilita(false);
     azioni.replaceChildren(puoSbloccare ? el('button', { class:'btnp', title: cfg.titoloModifica || 'Rende modificabile il documento qui, così com\'è',
       disabled: cfg.testata && !pan ? 'disabled' : null, onclick: sbloccata }, '🔓 Sblocca per modificare') : '');
@@ -10643,7 +10646,7 @@ async function apriDocumento(crea, v0, opts) {
       btnSalva);
   };
   v.piede.append(el('button', { class:'btng', style:'margin-right:auto;', onclick: chiudi }, 'Chiudi'),
-    ...(cfg.extra || []).map(b => el('button', { class:'btng', title: b.title || '', onclick: () => { if (!lascia()) return; v.chiudi(); b.fn(); } }, b.t)),
+    piedeSbl, ...(cfg.extra || []).map(b => el('button', { class:'btng', title: b.title || '', onclick: () => { if (!lascia()) return; v.chiudi(); b.fn(); } }, b.t)),
     btnStampa, azioni);
   bloccata();
   if (!cfg.testata) { if (opts.sblocca && puoSbloccare) sbloccata(); return; }
@@ -10720,16 +10723,15 @@ function docDdtRicevuto(k) {
       [inNum, inData].forEach(x => x.addEventListener('input', ui.cambia));
       const cambiate = () => mm.filter(r => nq.get(r.id) !== Number(r.qta));
       const testata = () => inNum.value.trim() !== m0.documento_numero || inData.value !== dataDi(m0);
-      // A PIU' RIPRESE (16 dic; da sbloccato, Nico): in fondo alle righe, le righe d'OF ancora
-      // da ricevere si aggiungono a questo DDT con la sua data (`apriDdtEntrataDaOrdini` gia'
-      // su fornitore e numero). Con modifiche non salvate si salva prima.
-      ui.tbody.append(el('tr', {}, el('td', { colspan: String(ui.ncol), style:'padding:8px 0 2px;' },
-        el('button', { type:'button', class:'btnsm', title:'Stessa bolla registrata a più riprese: aggiunge righe d’OF o fuori ordine a questo DDT, con la sua data',
-          onclick: () => {
-            if (testata() || cambiate().length) return toast('Salva prima le modifiche (o «🔒 Blocca»), poi aggiungi le righe', 'err', 7000);
-            ui.chiudi();
-            apriDdtEntrataDaOrdini(() => apriDocumento(() => docDdtRicevuto(k)), { azienda: m0.azienda_id, numero: m0.documento_numero });
-          } }, '＋ Aggiungi righe (stessa bolla, a più riprese)'))));
+      // A PIU' RIPRESE (16 dic; da sbloccato, nel piede a sinistra di «Movimenti →», Nico): le
+      // righe d'OF ancora da ricevere si aggiungono a questo DDT con la sua data
+      // (`apriDdtEntrataDaOrdini` gia' su fornitore e numero). Con modifiche non salvate si salva prima.
+      ui.piede(el('button', { type:'button', class:'btng', title:'Stessa bolla registrata a più riprese: aggiunge righe d’OF o fuori ordine a questo DDT, con la sua data',
+        onclick: () => {
+          if (testata() || cambiate().length) return toast('Salva prima le modifiche (o «🔒 Blocca»), poi aggiungi le righe', 'err', 7000);
+          ui.chiudi();
+          apriDdtEntrataDaOrdini(() => apriDocumento(() => docDdtRicevuto(k)), { azienda: m0.azienda_id, numero: m0.documento_numero });
+        } }, '＋ Aggiungi righe'));
       return {
         modificata: () => testata() || cambiate().length > 0,
         errore: () => !inNum.value.trim() ? 'Scrivi il numero del DDT' : !inData.value ? 'Manca la data del DDT'
