@@ -272,7 +272,7 @@ function giacenzaGestionale(o) {
     const pz = Number(l.quantita) || 0;
     c.materiali.forEach(r => {
       const cod = K(r && r.codice); if (!cod) return;
-      const tipo = String(r.tipo || '').trim().toUpperCase();
+      const tipo = typeof tipoMateriale === 'function' ? tipoMateriale(r) : String(r.tipo || '').trim().toUpperCase();
       if (tipo === 'MAC') return;
       if (c.materiali_da_ddt && tipo === 'C/L') return;
       const v = voce(cod, r.codice);

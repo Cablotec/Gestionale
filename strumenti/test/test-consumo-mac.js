@@ -103,5 +103,24 @@ sez('FABBISOGNO: il MAC non entra, ma la lista lo tiene');
   t('il tipo si legge senza badare alle maiuscole', !perCod.has('X-1'));
 }
 
+sez('IL TIPO SOLO DALLA SCHEDA (16 dic): quello della riga non conta piu\'');
+{
+  M.impostaTipiScheda(new Map([['84715CEMB00000034002', 'MAC'], ['ACQ-1', 'ACQ'], ['cl-1', 'C/L']]));
+  t('MAC in scheda, riga senza tipo = MAC', M.tipoMateriale({ codice: '84715CEMB00000034002' }) === 'MAC');
+  t('riga MAC ma scheda ACQ = ACQ', M.tipoMateriale({ codice: 'ACQ-1', tipo: 'MAC' }) === 'ACQ');
+  t('codice senza maiuscole uguali', M.tipoMateriale({ codice: ' Cl-1 ' }) === 'C/L');
+  t('codice fuori scheda = nessun tipo, anche se la riga lo dice', M.tipoMateriale({ codice: 'NUOVO', tipo: 'MAC' }) === '');
+  const perCod = M.fabbisognoDaListe([{ id: 'op1', scadenza: '2026-01-01', materiali: [
+    { codice: '84715CEMB00000034002', qta: 7 }, { codice: 'ACQ-1', qta: 2, tipo: 'MAC' }] }]);
+  t('fabbisogno: il MAC della scheda esce', !perCod.has('84715CEMB00000034002'));
+  t('fabbisogno: il MAC scritto sulla riga di un ACQ resta', perCod.has('ACQ-1'));
+  const figli = new Map([['PROD', [{ figlio: '84715CEMB00000034002', qta: 1 }, { figlio: 'ACQ-1', qta: 2, tipo: 'MAC' }]]]);
+  const e = M.esplodiDistinta('PROD', 3, figli);
+  t('distinta: il MAC della scheda va nel consumo', e.consumo.get('84715CEMB00000034002') === 3 && !e.materiali.has('84715CEMB00000034002'));
+  t('distinta: l\'arco MAC su un ACQ e\' materiale', e.materiali.get('ACQ-1') === 6);
+  M.impostaTipiScheda(null);
+  t('senza tabella vale ancora la riga', M.tipoMateriale({ codice: 'X', tipo: 'mac' }) === 'MAC');
+}
+
 console.log('\n' + ok + ' ok, ' + ko + ' ko');
 process.exit(ko ? 1 : 0);

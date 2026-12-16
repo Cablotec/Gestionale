@@ -5093,7 +5093,10 @@ function usiArticolo(codice) {
 function ricordaArticoloAnagrafica(riga) {
   const k = chiaveCodice(riga.codice);
   if (artAnag instanceof Map) artAnag.set(k, Object.assign({}, artAnag.get(k) || {}, riga));
-  if (alnusTipi instanceof Map && riga.tipo_parte) alnusTipi.set(String(riga.codice).trim(), riga.tipo_parte);
+  if (alnusTipi instanceof Map && riga.tipo_parte) {
+    alnusTipi.set(String(riga.codice).trim(), riga.tipo_parte);
+    if (typeof impostaTipiScheda === 'function') impostaTipiScheda(alnusTipi);
+  }
   if (codiciAnagrafica instanceof Set) codiciAnagrafica.add(k);
 }
 // Scrive il tipo di un codice: aggiorna la riga dell'anagrafica o, se il codice non c'e'
@@ -5684,7 +5687,7 @@ async function apriPortaInDistinta(o, art, poi) {
   const lista = el('div', { style:'display:flex;flex-direction:column;gap:4px;margin:8px 0 12px;' });
   const anteprima = el('div', { style:'margin-top:6px;' });
   const salva = el('button', { class:'btnp', disabled: true }, 'Scrivi nella distinta');
-  const etichettaRiga = (r) => r ? nfIT(r.qta) + (r.um ? ' ' + r.um : '') + (r.tipo === 'MAC' ? ' · MAC' : '') : '—';
+  const etichettaRiga = (r) => r ? nfIT(r.qta) + (r.um ? ' ' + r.um : '') + (tipoMateriale(r) === 'MAC' ? ' · MAC' : '') : '—';
   const disegna = () => {
     const sel = vive.filter(x => scelte.has(x.i)).map(x => x.w);
     const esito = distintaConVarianti(art.distinta, sel);
@@ -5846,9 +5849,9 @@ function pannelloMaterialiFase(o, art, opts) {
           el('span', { class:'mono', style:'font-size:11px;font-weight:700;' + (x.tolto ? 'text-decoration:line-through;color:var(--mut);' : '') }, x.codice),
           x.r && x.r.al_posto_di ? el('span', { class:'sub', style:'font-size:10px;color:var(--or);' }, 'al posto di ' + x.r.al_posto_di) : '');
       }
-      const selTipo = el('select', { style:'padding:3px 4px;font-size:11px;', disabled: !(x.aggiunta || x.nuovo !== null) },
-        ...['', 'ACQ', 'C/L', 'MAC'].map(t => el('option', { value: t, selected: (x.tipo || '') === t }, t || '—')));
-      selTipo.onchange = () => { x.tipo = selTipo.value || null; aggiorna(); };
+      // Il tipo non si sceglie qui (16 dic): e' quello della scheda del codice.
+      const selTipo = el('span', { class:'sub', style:'font-size:11px;', title:'Tipo dalla scheda del codice (anagrafica)' },
+        tipoMateriale(x.aggiunta ? x.codice : (x.nuovo !== null ? x.nuovo : x.codice)) || '—');
       const azioni = el('div', { style:'display:flex;gap:4px;justify-content:flex-end;' });
       if (!x.aggiunta && x.nuovo === null && !x.tolto) azioni.append(el('button', { type:'button', class:'btnsm', title:'Sostituisci con un altro codice (tiene quantità e terzisti)',
         onclick: () => { x.nuovo = ''; disegna(); } }, '⇄'));
@@ -6537,7 +6540,7 @@ function righePerCodiceTerzista(x) {
   const per = new Map();
   (x.righe || []).forEach(r => {
     const c = String(r.codice || '').trim();
-    if (!per.has(c)) per.set(c, { codice: c, descrizione: r.descrizione, um: r.um, tipo: r.tipo,
+    if (!per.has(c)) per.set(c, { codice: c, descrizione: r.descrizione, um: r.um, tipo: tipoMateriale(r),
       qta: 0, mancante: 0, parti: [], note: [] });
     const g = per.get(c);
     if (r.nota && !g.note.includes(r.nota)) g.note.push(r.nota);
@@ -6677,7 +6680,7 @@ function serveTerzista(x, qta_pz, gia, ter) {
 function contaTerzista(x, r, ter) {
   if (clNostro(r)) return true;
   const cod = String((r && r.codice) || '');
-  return !!ter && String((r && r.tipo) || '').trim().toUpperCase() !== 'MAC'
+  return !!ter && tipoMateriale(r) !== 'MAC'
     && !(typeof eLavorazione === 'function' && eLavorazione(cod));
 }
 // DISPONIBILE per una nuova richiesta: la sede meno quanto e' gia' promesso
@@ -6695,15 +6698,10 @@ function provaAcqSuAlnus(x) {
   const nome = String((cli && cli.nome) || '').toUpperCase();
   return !!nome && CLIENTI_ACQ_SU_ALNUS.some(n => nome.includes(n.toUpperCase()));
 }
-// Il tipo di un codice: dalla riga, poi dal fabbisogno calcolato, poi dall'anagrafica.
+// Il tipo di un codice: SOLO dalla scheda del codice (16 dic, `tipoMateriale` in
+// domain/materiali.js). Prima: riga, poi fabbisogno, poi anagrafica.
 function tipoMaterialeTerzista(r) {
-  const t = String((r && r.tipo) || '').trim().toUpperCase();
-  if (t) return t;
-  const cod = chiaveCodice(r && r.codice);
-  const m = (state.mancanti || []).find(z => chiaveCodice(z.codice) === cod && z.tipo_parte);
-  if (m) return String(m.tipo_parte).trim().toUpperCase();
-  const a = alnusTipi && alnusTipi.get(String((r && r.codice) || '').trim());
-  return a ? String(a).trim().toUpperCase() : '';
+  return tipoMateriale(r);
 }
 function contaAlnusTerzista(x, r) {
   return !contaTerzista(x, r) && provaAcqSuAlnus(x) && tipoMaterialeTerzista(r) === 'ACQ';
@@ -7139,7 +7137,7 @@ function stampaRichiestaTerzista(x) {
         + (p.mancante > 0 ? ' <span class="mc">(manca ' + esc(nfIT(p.mancante)) + ')</span>' : '')).join('<br>') : '';
     return '<tr' + (q ? '' : ' class="solo"') + '><td class="c">' + (q ? '☐' : '') + '</td><td>' + (i + 1) + '</td><td class="m">' + esc(r.codice)
       + '</td><td>' + esc(r.descrizione)
-      + '</td><td>' + esc(r.tipo) + '</td><td>' + esc(r.um)
+      + '</td><td>' + esc(tipoMateriale(r)) + '</td><td>' + esc(r.um)
       + '</td><td class="n">' + (q ? esc(nfIT(r.qta)) : '—') + '</td>'
       + (conManc ? '<td class="n mc">' + (mq ? esc(nfIT(r.mancante)) : '') + '</td>' : '')
       + (multi ? '<td class="p">' + parti + '</td>' : '')
@@ -8975,6 +8973,9 @@ async function caricaTipiMateriali() {
     const { data, error } = await fetchTutte(() => sb.from('materiali').select('codice,tipo_parte').not('tipo_parte', 'is', null).order('codice'));
     alnusTipi = new Map();
     if (!error) (data || []).forEach(r => alnusTipi.set(String(r.codice).trim(), r.tipo_parte));
+    // Da qui ogni regola legge il tipo SOLO dalla scheda (16 dic, `tipoMateriale`).
+    // Lettura fallita = niente tabella: meglio il tipo della riga che «nessun tipo».
+    if (!error && typeof impostaTipiScheda === 'function') impostaTipiScheda(alnusTipi);
   } catch (e) { alnusTipi = new Map(); }
 }
 const locISO = (s) => { const d = new Date(s); return isNaN(d) ? null : d.toISOString(); };
@@ -9416,7 +9417,8 @@ function righeFabbisognoGestionale() {
   base.viveConLista.forEach(c => (c.materiali || []).forEach(r => {
     const cod = String((r && r.codice) || '').trim();
     if (!cod) return;
-    if (r.tipo && !tipi.has(cod)) tipi.set(cod, r.tipo);
+    const tp = tipoMateriale(r);
+    if (tp && !tipi.has(cod)) tipi.set(cod, tp);
     if (r.descrizione && !descr.has(cod)) descr.set(cod, r.descrizione);
     if (r.um && !um.has(cod)) um.set(cod, r.um);
   }));
@@ -12808,7 +12810,7 @@ function apriConfermaInvioTerzista(x, poi) {
           el('div', { class:'sub', style:'font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;',
             title: r.descrizione || '' }, r.descrizione || '—'),
           r.nota ? el('div', { style:'font-size:10px;color:var(--or);white-space:normal;' }, '▸ ' + r.nota) : ''),
-        el('span', { class:'sub', style:'font-size:10px;' }, r.tipo || '—'),
+        el('span', { class:'sub', style:'font-size:10px;' }, tipoMateriale(r) || '—'),
         el('span', { class:'mono', style:'font-size:11px;text-align:right;' }, nfIT(r.qta)),
         c ? el('span', { class:'mono', style:'font-size:11px;text-align:right;' }, nfIT(sede.get(cod) || 0))
           : el('span', { class:'sub', style:'font-size:10px;text-align:right;' }, 'non contato'),
@@ -13768,7 +13770,7 @@ function sezioneCicloProduttivo(o, art, poi, opts) {
             el('span', { class:'mono', style:'font-size:11px;text-align:right;font-weight:700;color:' + (fatto ? 'var(--grn)' : 'var(--or)') + ';' },
               fatto ? '✓ ' + (rep ? 'portato' : 'dato') : nfIT(v.resta)),
             el('span', { class:'sub', style:'font-size:11px;' }, v.riga.um || ''),
-            el('span', { class:'sub', style:'font-size:11px;' }, v.riga.tipo || '—'), el('span'));
+            el('span', { class:'sub', style:'font-size:11px;' }, tipoMateriale(v.riga) || '—'), el('span'));
           daDare.slice().sort(ord).forEach(v => lista.append(riga(v, false)));
           if (!daDare.length) lista.append(el('div', { class:'sub', style:'font-size:11px;padding:6px 0;color:var(--grn);' },
             '✓ Tutti i materiali sono ' + (rep ? 'stati portati in reparto.' : 'stati consegnati al terzista.')));
@@ -13888,7 +13890,7 @@ function haClNostri(o) {
 // su ogni commessa con una lista che non sia solo MAC o _K, non solo sui C/L di Tema:
 // dopo un lotto si rileggono i movimenti.
 function scaricaAlLotto(o) {
-  return !!o && Array.isArray(o.materiali) && o.materiali.some(r => r && String(r.tipo || '').toUpperCase() !== 'MAC'
+  return !!o && Array.isArray(o.materiali) && o.materiali.some(r => r && tipoMateriale(r) !== 'MAC'
     && !(typeof eLavorazione === 'function' && eLavorazione(r.codice)));
 }
 // La commessa vista dal conto dei DDT (`arriviDaDdt` e simili in domain): le
@@ -14522,7 +14524,7 @@ async function apriSchedaCodice(codice, v0, opts) {
       let r;
       try {
         const righeCod = (o.materiali || []).filter(x => chiaveCodice(x.codice) === cod);
-        r = materialeStatoRiga((righeCod[0] && righeCod[0].codice) || cod, String((righeCod[0] && righeCod[0].tipo) || '').toUpperCase(),
+        r = materialeStatoRiga((righeCod[0] && righeCod[0].codice) || cod, tipoMateriale((righeCod[0] && righeCod[0].codice) || cod),
           materialiStatoCommessa(o, state.mancanti, baseMat));
       } catch (e) { return el('span', { class:'sub', style:'font-size:11px;' }, '—'); }
       const pz = (n) => nf(n);
@@ -17258,13 +17260,12 @@ function schedaProdottoParti(a, opts) {
     // lista della commessa e il fabbisogno non tornano mai uguali.
     // TIPO DI OGNI RIGA (16 dic, Nico su 84715CEMB00000034002: "vorrei poterla
     // vedere nella distinta"). Le righe salvate quasi mai portano il tipo
-    // (solo l'import da Alnus scriveva `tipo`): la colonna mostra quello
-    // della riga se c'e', altrimenti quello dell'ANAGRAFICA, letto con una
-    // chiamata sola per tutta la distinta. Non si salva nella distinta: il
-    // tipo sta in un posto solo, la scheda del codice.
+    // (solo l'import da Alnus scriveva `tipo`). Dal 16 dic (Nico: "devono
+    // puntare tutti li'") la colonna mostra SOLO il tipo dell'ANAGRAFICA, letto
+    // con una chiamata sola per tutta la distinta: quello della riga non conta.
     const notaConsumo = el('div', { class:'sub', style:'font-size:11px;margin-bottom:6px;' });
     const tipiAnag = new Map();
-    const tipoRiga = (r) => String((r && r.tipo) || tipiAnag.get(String((r && r.codice) || '').trim()) || '').trim().toUpperCase();
+    const tipoRiga = (r) => String(tipiAnag.get(String((r && r.codice) || '').trim()) || '').trim().toUpperCase();
     const aggiornaNotaConsumo = () => {
       const n = distinta.filter(r => tipoRiga(r) === 'MAC').length;
       notaConsumo.textContent = n ? n + (n === 1 ? ' riga è di consumo (MAC)' : ' righe sono di consumo (MAC)')
@@ -17274,7 +17275,6 @@ function schedaProdottoParti(a, opts) {
     const celleTipo = [];
     const disegnaTipo = (cella, r) => {
       const t = tipoRiga(r);
-      const daAnag = !String((r && r.tipo) || '').trim() && t;
       cella.replaceChildren(!t ? el('span', { class:'sub', style:'font-size:11px;' }, '—')
         : t === 'MAC' ? el('span', {
             // Stesso giallo del badge dei sottoassiemi (7 set, Nico: "fallo
@@ -17283,9 +17283,8 @@ function schedaProdottoParti(a, opts) {
               + 'border:1px solid var(--acc);border-radius:3px;padding:0 4px;font-size:10px;',
             title: 'MAC = materiale di consumo (minuteria).\nResta nella lista della riga d’ordine, perché chi lavora lo deve vedere, '
               + 'ma NON entra nel fabbisogno e non si ordina per riga d’ordine.'
-              + (daAnag ? '\n\nTipo dalla scheda del codice (anagrafica).' : '') }, 'MAC')
-        : el('span', { title: daAnag ? 'Tipo dalla scheda del codice (anagrafica)' : 'Tipo scritto sulla riga della distinta' },
-            badgeTipoArticolo(t)));
+              + '\n\nTipo dalla scheda del codice (anagrafica).' }, 'MAC')
+        : el('span', { title: 'Tipo dalla scheda del codice (anagrafica)' }, badgeTipoArticolo(t)));
     };
     distWrap.append(notaConsumo);
     aggiornaNotaConsumo();
@@ -22925,7 +22924,7 @@ function openOperazioneModal(o, opts) {
     const celleStato = new Map();
     // Il tipo sta sulla RIGA salvata, non sul codice: qui sotto si gira per
     // codice, quindi serve poterlo ritrovare.
-    const tipoDi = new Map(righe.map(r => [r.codice, String(r.tipo || '').toUpperCase()]));
+    const tipoDi = new Map(righe.map(r => [r.codice, tipoMateriale(r)]));
     let primaRigaLista = null;
     righe.forEach((r, iRiga) => {
       // Stato + icona ✉ (25 nov, Nico): il menu per chiedere al fornitore c'e'
@@ -26747,6 +26746,8 @@ async function kioskLoadAll() {
   // + attività extra per il terzo flusso "Attività extra"
   // + assenze del giorno e tipi_assenza per mostrare ferie/permessi nelle card
   const oggi = toLocalISO(new Date());
+  // Il tipo dei materiali (MAC, C/L) si legge solo dalla scheda del codice (16 dic).
+  const tipiP = alnusTipi ? null : caricaTipiMateriali().catch(() => {});
   const [mezzi, util, clienti, articoli, tipiLav, operazioni, sessioni, assenze, tipiAss, attExtra, prenFuture, prenOp] = await Promise.all([
     sb.from('mezzi').select('*').eq('attivo', true).order('nome'),
     sb.from('utenti').select('*').eq('attivo', true).order('nome'),
@@ -26801,6 +26802,7 @@ async function kioskLoadAll() {
   // e loadPrenotazioneOperatori durante il check-out mezzi.
   state.prenotazioni = prenFuture.data || [];
   state.prenOp = prenOp.data || [];
+  await tipiP;
 
   // ── Addetti e fasi: SOLO delle commesse che il kiosk ha in elenco ──
   // Prima si scaricavano tutte (321 + 165 KB), comprese quelle di commesse
@@ -28711,7 +28713,7 @@ const KIOSK_MAT_PESO = { in_ritardo:0, da_ordinare:1, attesa_cliente:2, in_arriv
 function kioskRiepilogoMateriali(op, righeMancanti, base) {
   const ctx = materialiStatoCommessa(op, righeMancanti, base);
   const voci = (op.materiali || []).map(r => {
-    const st = materialeStatoRiga(r.codice, r.tipo, ctx);
+    const st = materialeStatoRiga(r.codice, tipoMateriale(r), ctx);
     return { riga: r, st };
   });
   voci.sort((a, b) =>

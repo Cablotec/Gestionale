@@ -1745,7 +1745,8 @@ function costoMaterialiCommessa(op, tipoDi) {
   const dataRif = (op && (op.data_ordine || op.created_at)) || null;
   const perCodice = new Map();
   ((op && op.materiali) || []).forEach(r => {
-    const tipo = String((typeof tipoDi === 'function' ? tipoDi(r) : r && r.tipo) || '').trim().toUpperCase();
+    const tipo = String((typeof tipoDi === 'function' ? tipoDi(r)
+      : typeof tipoMateriale === 'function' ? tipoMateriale(r) : r && r.tipo) || '').trim().toUpperCase();
     if (!TIPI_COSTO_MATERIALE.includes(tipo)) return;
     const cod = String(r.codice || '').trim();
     if (!cod) return;

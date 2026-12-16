@@ -54,6 +54,27 @@ function eLavorazione(codice) {
   return /_K[A-Z]?$/i.test(String(codice == null ? '' : codice).trim());
 }
 
+// ⚠⚠⚠ IL TIPO DI UN CODICE STA SOLO NELLA SCHEDA (16 dic, Nico: "devono puntare
+// tutti li'"). ACQ / C/L / MAC / PRD si leggono dall'anagrafica (`articoli.tipo_parte`),
+// MAI dalla riga di una distinta o di una lista: il CEMBRE 84715CEMB00000034002, MAC
+// in anagrafica, nella lista dell'OP 2026/OP/02624 aveva il tipo vuoto e risultava
+// «mancano 7». Due posti che dicono il tipo finiscono per dirne due diversi.
+// L'app passa la tabella con `impostaTipiScheda` appena letta l'anagrafica; finche'
+// non l'ha passata (prove in node, pagina appena aperta) vale ancora il tipo della riga.
+// Ogni regola che chiede «e' MAC? e' C/L?» su una riga passa da `tipoMateriale(r)`.
+let _tipiScheda = null;
+function impostaTipiScheda(mappa) {
+  if (!mappa) { _tipiScheda = null; return; }
+  const m = new Map();
+  mappa.forEach((t, c) => { if (t) m.set(String(c).trim().toUpperCase(), String(t).trim().toUpperCase()); });
+  _tipiScheda = m;
+}
+function tipoMateriale(r) {
+  const cod = typeof r === 'string' ? r : (r && r.codice);
+  if (_tipiScheda) return _tipiScheda.get(String(cod == null ? '' : cod).trim().toUpperCase()) || '';
+  return String((r && typeof r === 'object' && r.tipo) || '').trim().toUpperCase();
+}
+
 // Esplode `codice` per `qta` pezzi, scendendo tutta la distinta.
 // `figliDi`: Map codice -> [{ figlio, qta }].
 // Ritorna { materiali: Map codice->qta, cicli: Set, tagliati: n }.
@@ -96,6 +117,8 @@ function esplodiDistinta(codice, qta, figliDi, acc) {
     // parte, cosi' non sparisce in silenzio e la commessa se lo ritrova.
     // Non si scende nemmeno: la minuteria non ha sottodistinta, e se un
     // domani l'avesse resterebbe comunque minuteria.
+    // Il tipo della foglia dalla SCHEDA del codice (16 dic), non dall'arco.
+    tipo = tipoMateriale({ codice: cod, tipo }) || null;
     if (tipo === 'MAC') { daPadre(cod, padre); out.consumo.set(cod, (out.consumo.get(cod) || 0) + q); return; }
     const figli = figliDi.get(cod);
     if (!figli || !figli.length) {
@@ -244,7 +267,7 @@ function fabbisognoDaListe(commesse) {
       // Il CONSUMO esce QUI, accanto al segnaposto e per la stessa ragione:
       // resta nella lista della commessa perche' chi lavora lo vede, ma la
       // minuteria non e' una domanda da girare al magazzino (7 set).
-      if (String((m && m.tipo) || '').trim().toUpperCase() === 'MAC') return;
+      if (tipoMateriale(m) === 'MAC') return;
       if (!perCodice.has(cod)) perCodice.set(cod, []);
       perCodice.get(cod).push({ commessa: c, qta: q });
     });
@@ -365,7 +388,7 @@ function ripartisciOrdinato(esito, consegne, primaAltri) {
 // `movimenti`: [{ codice, qta, documento_numero, documento_data, tipo }].
 // Ritorna Map codice -> { serve, arrivato, manca, documenti:[{numero,data}] }
 // per i soli codici C/L di `op`.
-function eCL(r) { return String((r && r.tipo) || '').trim().toUpperCase() === 'C/L'; }
+function eCL(r) { return tipoMateriale(r) === 'C/L'; }
 
 // ── FASI ESTERNE DEL PRODOTTO (5 nov 2026) ───────────────────────────
 // Quello che di un prodotto va a un terzista, per FORNITORE, con la SUA
@@ -538,7 +561,7 @@ function codiciFuoriRepartoAlLotto(materiali, pezzi, movimenti, operazioneId, op
   }));
   const per = new Map();
   (materiali || []).forEach(r => {
-    if (!r || String(r.tipo || '').toUpperCase() === 'MAC' || eLavorazione(r.codice)) return;
+    if (!r || tipoMateriale(r) === 'MAC' || eLavorazione(r.codice)) return;
     if (scarica && !scarica(r)) return;
     const c = String(r.codice || '').trim().toUpperCase();
     if (!c) return;
@@ -1289,7 +1312,7 @@ function differenzeOfAlnus(nostro, alnus) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { applicaVarianti, variantiDaConfronto, quotaInFase, modificaInFase, DISTINTA_PROFONDITA_MAX, MATERIALI_SEGNAPOSTO, eSegnaposto, carichiCodiceSconosciuto, chiaviCodiceFornitore, trovaCodiceNostro, voceCodiceFornitore, candidatiRicevimento,
-    esplodiDistinta, fabbisognoPerCodice, ripartisciGiacenza,
+    esplodiDistinta, fabbisognoPerCodice, ripartisciGiacenza, tipoMateriale, impostaTipiScheda,
     applicaDistinteProdotti, disponibilePerNoi, eLavorazione,
     fabbisognoDaListe, materialiCommessa, arriviDaDdt, righeGiacenzaGestionale, mancaSuDomanda,
     ripartisciOrdinato, pressoTerzisti, saldoInSede, inConto, quoteFasiEsterne, ripartoFasiEsterne, assegnaPerServizio, terzistiDellaCommessa,
