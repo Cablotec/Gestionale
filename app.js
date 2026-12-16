@@ -10696,7 +10696,11 @@ function docDdtRicevuto(k) {
     colonne: [{ t:'Pos' }, { t:'Codice', mono:1 }, { t:'Descrizione' }, { t:'Ordine', mono:1 }, { t:'Q.tà', dx:1 }, { t:'UM' }, { t:'Nota' }],
     righe: mm.map(m => ({ celle: [m.documento_pos, m.codice, m.descrizione, m.ordine_rif, nfIT(m.qta), m.um,
       [m.fuori_giacenza ? 'solo registro' : '', m.note].filter(Boolean).join(' · ')] })),
-    extra: [{ t:'Movimenti →', title:'Le righe di questo DDT in Movimenti', fn: () => apriMovimentiDocumento(k) }],
+    extra: [{ t:'Movimenti →', title:'Le righe di questo DDT in Movimenti', fn: () => apriMovimentiDocumento(k) }]
+      // A più riprese (16 dic): le righe d'OF ancora da ricevere si aggiungono a questo DDT.
+      .concat(m0.documento_tipo === 'DDT' && m0.azienda_id && eAdminOra() ? [{ t:'＋ Aggiungi righe',
+        title:'Stessa bolla registrata a più riprese: aggiunge righe a questo DDT, con la sua data',
+        fn: () => apriDdtEntrataDaOrdini(() => apriDocumento(() => docDdtRicevuto(k)), { azienda: m0.azienda_id, numero: m0.documento_numero }) }] : []),
     titoloModifica: 'Rende modificabili numero, data e quantità',
     sblocca: m0.documento_tipo === 'DDT' && m0.azienda_id ? (ui) => {
       const inNum = segnaObbligatorio(casellaDoc({ class:'mono', value: m0.documento_numero || '', style:'font-size:12px;padding:3px 6px;width:100%;box-sizing:border-box;' }));
@@ -11521,7 +11525,8 @@ async function apriDdtEntrataManuale(poi, ric) {
 // Scrive con `conferma_ricevimento` (o `mov_carica_ddt` se quello SQL manca): un carico per
 // riga, col suo OF in `ordine_rif`, cosi' il residuo dell'ordine scende da solo.
 let ddtOrdCerca = '';
-async function apriDdtEntrataDaOrdini(poi) {
+// `pre` = { azienda, numero }: apre gia' su quel DDT (da «＋ Aggiungi righe» del DDT ricevuto).
+async function apriDdtEntrataDaOrdini(poi, pre) {
   if (codiciAnagrafica === undefined) await caricaCodiciAnagrafica();
   if (state.ordiniFornitore == null && typeof caricaOrdiniFornitore === 'function') await caricaOrdiniFornitore();
   const v = veloTerzista('DDT in entrata', 1180);
@@ -11529,7 +11534,7 @@ async function apriDdtEntrataDaOrdini(poi) {
   const aziende = (state.aziende || []).filter(a => a.attivo !== false)
     .sort((a, b) => (conOf.has(b.id) - conOf.has(a.id)) || String(a.nome).localeCompare(String(b.nome), 'it'));
   const selMitt = campoCercaAzienda(aziende, { placeholder:'Scrivi il fornitore…', nota: a => conOf.has(a.id) ? 'OF aperti' : '',
-    onchange: () => { arrivi = new Map(); extra = []; rientri = new Map(); disegna(); } });
+    onchange: () => { arrivi = new Map(); extra = []; rientri = new Map(); disegna(); aggiornaGia(); } });
   // RIENTRI DALLE COMMESSE (1 dic, Nico: "perche' non l'hai integrato a DDT entrata, visto
   // che di fatto sono entrate"). Se il mittente e' un terzista delle nostre commesse, sotto
   // le righe compaiono le sue commesse vive: i pezzi del semilavorato rientrati con questo
@@ -11568,9 +11573,48 @@ async function apriDdtEntrataDaOrdini(poi) {
     if (ddtGiaSu(c.o.id)) return 'DDT ' + inNum.value.trim() + ' già registrato su questa riga d’ordine';
     return null;
   };
-  setTimeout(() => selMitt.focus(), 50);
+  if (!(pre && pre.azienda)) setTimeout(() => selMitt.focus(), 50);
   const inNum = segnaObbligatorio(el('input', { type:'text', class:'mono', placeholder:'numero sul DDT' }));
   const inData = el('input', { type:'date', value: toLocalISO(new Date()) });
+  // DDT A PIU' RIPRESE (16 dic, Nico: "capita spesso caricare lo stesso DDT in più battute").
+  // Un numero gia' caricato per quel mittente non e' un errore: le righe scritte qui si
+  // AGGIUNGONO a quelle del DDT (`mov_aggiungi_righe_ddt`, strumenti/migrazione-ddt-seconda-
+  // battuta.sql), con la sua data. Le righe d'OF gia' caricate non compaiono piu' fra le
+  // aperte: restano solo quelle ancora da ricevere.
+  const avvisoGia = el('div', { style:'display:none;font-size:12px;line-height:1.5;margin:0 0 8px;padding:8px 10px;border-radius:6px;'
+    + 'border:1px solid var(--or);background:color-mix(in srgb, var(--or) 10%, transparent);' });
+  let gia = null;           // { numero, data, righe: [movimenti] } se il DDT c'e' gia'
+  const dataLibera = inData.value;
+  function ddtGiaCaricato() {
+    const n = inNum.value.trim().toUpperCase(), az = selMitt.value;
+    if (!n || !az) return null;
+    const nomeAz = String(nomeAziendaDi(az) || '').toUpperCase();
+    const mm = (state.movimenti || []).filter(m => m.tipo === 'carico' && m.documento_tipo === 'DDT'
+      && String(m.documento_numero || '').trim().toUpperCase() === n
+      && (m.azienda_id === az || (!!nomeAz && String(m.mittente || '').toUpperCase() === nomeAz)));
+    if (!mm.length) return null;
+    return { numero: mm[0].documento_numero, data: String(mm[0].documento_data || mm[0].data || '').slice(0, 10), righe: mm };
+  }
+  function aggiornaGia() {
+    const prima = gia;
+    gia = ddtGiaCaricato();
+    if (gia) {
+      const ord = [...new Set(gia.righe.map(m => m.ordine_rif).filter(Boolean))];
+      avvisoGia.replaceChildren(el('b', {}, 'Il DDT ' + gia.numero + ' è già caricato'),
+        ' (' + gia.righe.length + (gia.righe.length === 1 ? ' riga' : ' righe') + ', del ' + fmtIT(gia.data)
+        + (ord.length ? ', ' + ord.join(', ') : '') + '). Le righe che scrivi qui ',
+        el('b', {}, 'si aggiungono'), ' a quelle: è la stessa bolla registrata a più riprese. La data resta quella del DDT.');
+      avvisoGia.style.display = '';
+      inData.value = gia.data || inData.value; inData.disabled = true;
+      ok.textContent = '＋ Aggiungi al DDT';
+    } else {
+      avvisoGia.style.display = 'none';
+      if (prima) inData.value = dataLibera;
+      inData.disabled = false;
+      ok.textContent = '↓ Carica il DDT';
+    }
+  }
+  inNum.addEventListener('input', aggiornaGia);
   const nfq = (n) => Number(n || 0).toLocaleString('it-IT', { maximumFractionDigits: 3 });
   let arrivi = new Map();   // k riga d'ordine -> quantita' arrivata
   let extra = [];           // righe fuori ordine { codice, descrizione, um, qta }
@@ -11715,6 +11759,7 @@ async function apriDdtEntrataDaOrdini(poi) {
       'Scegli il fornitore: compaiono le righe dei suoi OF ancora da ricevere. Scrivi quanto è arrivato secondo il DDT (o «= tutto» sulla riga). '
       + 'Le righe lasciate a zero non si caricano e restano in attesa.'),
     el('div', { class:'frow' }, campo('Fornitore', selMitt), campo('Numero DDT *', inNum), campo('Data DDT', inData)),
+    avvisoGia,
     el('div', { style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap;' }, cerca, tutto, svuota),
     corpo);
   const msg = el('span', { class:'sub', style:'margin-right:auto;font-size:12px;' });
@@ -11751,12 +11796,29 @@ async function apriDdtEntrataDaOrdini(poi) {
         return av.length ? '\n\n⚠ ' + av.join('\n\n⚠ ') + '\n' + CODA_AVVISO_SEMILAVORATO : '';
       })()
       + '\n\nRegistrare?')) return;
+    gia = ddtGiaCaricato();
+    if (gia && rUsati.length) { msg.textContent = 'Il DDT ' + gia.numero + ' è già caricato: i rientri delle righe d’ordine non si aggiungono a una seconda ripresa. '
+      + 'Registra il rientro dal Ciclo produttivo della riga d’ordine.'; msg.style.color = 'var(--red)'; return; }
+    if (gia) {
+      // Una riga gia' nel DDT con lo stesso codice e lo stesso ordine: si chiede (puo' essere
+      // giusto, due righe uguali sulla bolla), non si blocca.
+      const doppie = valide.filter(r => gia.righe.some(m => String(m.codice || '').toUpperCase() === String(r.codice).toUpperCase()
+        && String(m.ordine_rif || '') === String(r.ordine_rif || '')));
+      if (!confirm('Il DDT ' + gia.numero + ' di ' + nomeAziendaDi(selMitt.value) + ' ha già ' + gia.righe.length + (gia.righe.length === 1 ? ' riga' : ' righe') + '.\n'
+        + 'Aggiungo ' + valide.length + (valide.length === 1 ? ' riga' : ' righe') + ' (data ' + fmtIT(gia.data) + ').'
+        + (doppie.length ? '\n\n⚠ Già nel DDT con lo stesso ordine: ' + doppie.slice(0, 6).map(r => r.codice + (r.ordine_rif ? ' (' + r.ordine_rif + ')' : '')).join(', ')
+          + (doppie.length > 6 ? ' e altre ' + (doppie.length - 6) : '') + '. Controlla che non sia la stessa riga caricata due volte.' : '')
+        + '\n\nAggiungere?')) return;
+    }
     ok.disabled = true; ok.textContent = 'Caricamento…';
     if (!alnusTipi) { try { await caricaTipiMateriali(); } catch (e) {} }
     const p_righe = valide.map(r => Object.assign({}, r, { pos: '', file: '', fuori_giacenza: !caricoDdtInGiacenza(r.codice, selMitt.value) }));
     const manca = (e) => e && /(could not find|does not exist|schema cache)/i.test(e.message || '');
     let data, error, nRie = 0;
-    if (rUsati.length) {
+    if (gia) {
+      ({ data, error } = await sb.rpc('mov_aggiungi_righe_ddt', { p_azienda: selMitt.value, p_numero: gia.numero, p_righe }));
+      if (error && manca(error)) error = { message: 'Manca la funzione mov_aggiungi_righe_ddt nel database (SQL migrazione-ddt-seconda-battuta.sql): non è stato scritto niente.' };
+    } else if (rUsati.length) {
       ({ data, error } = await sb.rpc('ddt_entrata_con_rientri', { p_azienda: selMitt.value, p_numero: inNum.value.trim(), p_data: inData.value,
         p_righe, p_rientri: rUsati.map(c => ({ operazione_id: c.o.id, pezzi: rientri.get(c.o.id).pezzi })) }));
       if (error && manca(error)) error = { message: 'Manca la funzione ddt_entrata_con_rientri nel database (SQL da eseguire): non è stato scritto niente.' };
@@ -11766,9 +11828,9 @@ async function apriDdtEntrataDaOrdini(poi) {
         p_data: inData.value, p_righe, p_abbinamenti: [] }));
       if (error && manca(error)) ({ data, error } = await sb.rpc('mov_carica_ddt', { p_azienda: selMitt.value, p_numero: inNum.value.trim(), p_data: inData.value, p_righe }));
     }
-    if (error) { ok.disabled = false; ok.textContent = '↓ Carica il DDT'; msg.textContent = error.message; msg.style.color = 'var(--red)'; return; }
+    if (error) { ok.disabled = false; ok.textContent = gia ? '＋ Aggiungi al DDT' : '↓ Carica il DDT'; msg.textContent = error.message; msg.style.color = 'var(--red)'; return; }
     v.chiudi();
-    toast('DDT ' + inNum.value.trim() + ' registrato: ' + (valide.length ? (data || valide.length) + (valide.length === 1 ? ' riga' : ' righe')
+    toast('DDT ' + inNum.value.trim() + (gia ? ' completato: aggiunte ' : ' registrato: ') + (valide.length ? (data || valide.length) + (valide.length === 1 ? ' riga' : ' righe')
       + (daOf.length ? ' · ' + daOf.length + ' da OF' : '') + (fuori.length ? ' · ' + fuori.length + ' fuori ordine' : '') : '')
       + (nRie ? (valide.length ? ' · ' : '') + nRie + (nRie === 1 ? ' rientro' : ' rientri') : ''), 'ok', 8000);
     if (nRie && typeof caricaInviiTerzista === 'function') await caricaInviiTerzista();
@@ -11776,6 +11838,11 @@ async function apriDdtEntrataDaOrdini(poi) {
     if (typeof poi === 'function') poi();
   };
   v.piede.append(msg, riepilogo, el('span', { style:'width:12px;' }), el('button', { class:'btng', onclick: v.chiudi }, 'Annulla'), ok);
+  if (pre && pre.azienda) {
+    selMitt.value = pre.azienda; inNum.value = pre.numero || '';
+    disegna(); setTimeout(() => cerca.focus(), 60);
+  }
+  aggiornaGia();
 }
 // Il riquadro in cima a Movimenti: i DDT letti dalle scansioni che aspettano la conferma.
 function riquadroRicevimenti(ridisegna) {
