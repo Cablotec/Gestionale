@@ -8392,6 +8392,17 @@ async function apriOfMassivi(poi) {
         return { codice: x.codice, descrizione: x.descrizione, um: x.um, qta: x.qta, consegna: null,
           prezzo: ul ? ul.prezzo : null, ultimo: ul, nota: notaDaOrdinare(x), scelta: true }; }) }))
     .sort((a, b) => b.righe.length - a.righe.length || String(a.az.nome).localeCompare(String(b.az.nome), 'it'));
+  // 🧪 TERZISTI, SOLO IN PROVA (16 dic, Nico: "aggiungili in prova"). Una bozza per
+  // terzista con le righe d'ordine aperte non ancora in un suo ordine: la stessa regola
+  // di «＋ Crea OF» (`commesseOrdinabiliTerzista`, prezzo da `rigaOrdineTerzista`).
+  // Fuori dalla prova niente terzisti: se emetterli davvero si decide al cambio.
+  const bozzeT = !prova ? [] : [...new Set((state.opFornitori || []).map(r => r.azienda_id).filter(id => id && !eReparto(id)))]
+    .map(id => ({ az: (state.aziende || []).find(a => a.id === id) || { id, nome: nomeAziendaDi(id) }, scelta: true,
+      righe: commesseOrdinabiliTerzista(id).map(c => Object.assign(rigaOrdineTerzista(c, id), { consegna: null, scelta: true })) }))
+    .filter(b => b.righe.length)
+    .sort((a, b) => b.righe.length - a.righe.length || String(a.az.nome).localeCompare(String(b.az.nome), 'it'));
+  const validoT = (r) => r.scelta && r.pezzi > 0;
+  const prezzoOkT = (r) => r.prezzo_pz != null && !isNaN(r.prezzo_pz);
   const totGenEl = el('span', { style:'font-weight:700;' });
   const aggiornaTotali = () => {
     let nOf = 0, nRighe = 0, euro = 0;
@@ -8400,6 +8411,13 @@ async function apriOfMassivi(poi) {
       const e = val.filter(prezzoOk).reduce((s, r) => s + r.qta * r.prezzo, 0);
       const sp = val.length - val.filter(prezzoOk).length;
       if (b.totEl) b.totEl.textContent = val.length + (val.length === 1 ? ' riga' : ' righe') + ' · ' + cartaEuro(e) + (sp ? ' · ' + sp + ' senza prezzo' : '');
+      if (b.scelta && val.length) { nOf++; nRighe += val.length; euro += e; }
+    });
+    bozzeT.forEach(b => {
+      const val = b.righe.filter(validoT);
+      const e = val.filter(prezzoOkT).reduce((s, r) => s + r.pezzi * r.prezzo_pz, 0);
+      const sp = val.length - val.filter(prezzoOkT).length;
+      if (b.totEl) b.totEl.textContent = val.length + (val.length === 1 ? ' riga d’ordine' : ' righe d’ordine') + ' · ' + cartaEuro(e) + (sp ? ' · ' + sp + ' senza prezzo' : '');
       if (b.scelta && val.length) { nOf++; nRighe += val.length; euro += e; }
     });
     totGenEl.textContent = nOf + (nOf === 1 ? ' ordine' : ' ordini') + ' · ' + nRighe + (nRighe === 1 ? ' riga' : ' righe') + ' · totale ' + cartaEuro(euro);
@@ -8443,6 +8461,50 @@ async function apriOfMassivi(poi) {
       el('label', { style:'display:flex;gap:8px;align-items:center;font-weight:700;cursor:pointer;' }, cbF, b.az.nome, b.totEl),
       corpo);
   };
+  // Il blocco di un terzista: le colonne di «＋ Crea OF» (riga d'ordine, prodotto, pz, consegna, €/pz, totale).
+  const CT = 'display:grid;grid-template-columns:22px 150px minmax(170px,1fr) 70px 128px 92px 92px;gap:6px;align-items:center;';
+  const bloccoTerzista = (b) => {
+    const corpo = el('div', { style:'padding:4px 0 0 0;' });
+    b.totEl = el('span', { class:'sub', style:'font-size:12px;margin-left:auto;' });
+    const cbF = el('input', { type:'checkbox' });
+    cbF.checked = b.scelta;
+    cbF.onchange = () => { b.scelta = cbF.checked; corpo.style.display = b.scelta ? '' : 'none'; aggiornaTotali(); };
+    corpo.append(el('div', { style: CT + 'padding-bottom:3px;border-bottom:1px solid var(--brd);' },
+      el('span'), et('Riga d’ordine'), et('Prodotto'), et('Pz', 1), et('Consegna'), et('€/pz', 1), et('Totale', 1)));
+    b.righe.forEach(r => {
+      const ricalcola = () => { r.totale = (prezzoOkT(r) && r.pezzi > 0) ? Math.round(r.pezzi * r.prezzo_pz * 100) / 100 : null; };
+      const totR = el('span', { class:'mono', style:'text-align:right;font-weight:700;font-size:12px;' });
+      const segna = () => { ricalcola(); totR.textContent = r.totale == null ? '—' : cartaEuro(r.totale); aggiornaTotali(); };
+      const cb = el('input', { type:'checkbox' });
+      cb.checked = r.scelta;
+      const riga = el('div', { style: CT + 'padding:3px 0;border-bottom:1px solid var(--brd);font-size:12px;' });
+      cb.onchange = () => { r.scelta = cb.checked; riga.style.opacity = r.scelta ? '' : '.45'; aggiornaTotali(); };
+      const inPz = el('input', { type:'text', inputmode:'decimal', value: r.pezzi ? nfIT(r.pezzi) : '', class:'mono', style:'font-size:12px;text-align:right;' });
+      inPz.oninput = () => { const n = numeroDaTesto(inPz.value); r.pezzi = n == null || isNaN(n) ? 0 : n;
+        inPz.style.color = n != null && isNaN(n) ? 'var(--red)' : ''; segna(); };
+      const inD = el('input', { type:'date', style:'font-size:12px;' });
+      inD.onchange = () => { r.consegna = inD.value || null; };
+      dateRighe.push({ r, inp: inD });
+      const inP = el('input', { type:'text', inputmode:'decimal', class:'mono', style:'font-size:12px;text-align:right;', placeholder:'da definire',
+        value: prezzoOkT(r) ? String(r.prezzo_pz).replace('.', ',') : '' });
+      inP.oninput = () => { const n = numeroDaTesto(inP.value); r.prezzo_pz = n; r.fonte = 'manuale';
+        inP.style.color = n != null && isNaN(n) ? 'var(--red)' : ''; segna(); };
+      const note = [r.scadenza ? 'scade ' + fmtIT(String(r.scadenza).slice(0, 10)) : '',
+        r.fonte === 'commessa' ? 'prezzo da «€ ordine»' : r.fonte === 'prodotto' ? 'prezzo da scheda prodotto' : 'prezzo da definire'].filter(Boolean).join(' · ');
+      riga.append(cb,
+        el('span', {}, el('span', { class:'mono', style:'font-weight:700;' }, r.etichetta), el('div', { class:'sub', style:'font-size:10.5px;' }, note)),
+        el('span', { style:'min-width:0;' }, el('span', { class:'mono' }, r.articolo || '—'),
+          el('div', { class:'sub', style:'font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', title: r.descrizione }, r.descrizione || '')),
+        inPz, inD, inP, totR);
+      corpo.append(riga);
+      segna();
+    });
+    return el('div', { class:'card', style:'padding:10px 12px;margin-bottom:10px;' },
+      el('label', { style:'display:flex;gap:8px;align-items:center;font-weight:700;cursor:pointer;' }, cbF, b.az.nome,
+        el('span', { class:'badge bvio', style:'font-size:10px;' }, 'terzista'), b.totEl),
+      corpo);
+  };
+  const titoloSez = (t) => el('div', { style:'font-weight:700;font-size:13px;margin:12px 0 6px;letter-spacing:.04em;text-transform:uppercase;' }, t);
   const inCons = el('input', { type:'date' });
   inCons.onchange = () => { if (!inCons.value) return; dateRighe.forEach(d => { d.r.consegna = inCons.value; d.inp.value = inCons.value; }); };
   const msg = el('span', { class:'sub', style:'margin-right:auto;font-size:12px;' });
@@ -8453,9 +8515,11 @@ async function apriOfMassivi(poi) {
     + 'Correggi quantità e prezzi, togli righe o fornitori interi: si emette un OF FAC SIMILE per ogni fornitore spuntato. '
     + '⚠ Regge solo se gli OF d’acquisto si fanno qui e non anche in Alnus.'
     + (state.movimenti == null ? ' I DDT non si sono potuti leggere: gli OF emessi si tolgono interi, anche la parte forse già arrivata.' : '')));
+  if (bozze.length || bozzeT.length) v.corpo.append(el('div', { class:'frow' }, campo('Stessa consegna per tutte le righe', inCons)));
+  if (prova) v.corpo.append(titoloSez('Acquisto'));
   if (!bozze.length) v.corpo.append(el('div', { class:'empty' }, 'Nessun codice da ordinare con un ultimo fornitore'
     + (coperti.length ? ' (' + coperti.length + ' già tutti in un OF aperto).' : '.')));
-  else v.corpo.append(el('div', { class:'frow' }, campo('Stessa consegna per tutte le righe', inCons)), ...bozze.map(blocco));
+  else v.corpo.append(...bozze.map(blocco));
   if (senza.length) {
     const lista = el('div', { style:'display:none;margin-top:6px;' }, ...senza.map(r => el('div', { style:'font-size:12px;padding:2px 0;' },
       el('span', { class:'mono', style:'font-weight:700;' }, r.codice), ' ', r.descrizione || '', el('span', { class:'sub' }, ' · ' + notaDaOrdinare(r)))));
@@ -8468,11 +8532,19 @@ async function apriOfMassivi(poi) {
   }
   if (coperti.length && bozze.length) v.corpo.append(el('div', { class:'sub', style:'font-size:12px;margin-top:8px;' },
     coperti.length + (coperti.length === 1 ? ' codice da ordinare è' : ' codici da ordinare sono') + ' già tutti in un OF aperto: non proposti.'));
+  if (prova) {
+    v.corpo.append(titoloSez('Terzisti'), el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:8px;' },
+      'Una bozza per terzista con le righe d’ordine aperte non ancora in un suo ordine (come «＋ Crea OF»). Prezzo dal «€ ordine» della riga d’ordine o dalla scheda prodotto.'));
+    if (!bozzeT.length) v.corpo.append(el('div', { class:'empty' }, 'Nessuna riga d’ordine aperta senza ordine al terzista.'));
+    else v.corpo.append(...bozzeT.map(bloccoTerzista));
+  }
   v.corpo.append(el('div', { style:'display:flex;justify-content:flex-end;margin-top:10px;font-size:13px;' }, totGenEl));
   ok.onclick = async () => {
     const da = bozze.filter(b => b.scelta && b.righe.some(valido));
-    const err = !da.length ? 'Spunta almeno un fornitore con una riga'
+    const daT = bozzeT.filter(b => b.scelta && b.righe.some(validoT));
+    const err = !da.length && !daT.length ? 'Spunta almeno un fornitore con una riga'
       : da.some(b => b.righe.some(r => r.scelta && r.prezzo != null && (isNaN(r.prezzo) || r.prezzo < 0))) ? 'C’è un prezzo che non è un numero'
+      : daT.some(b => b.righe.some(r => r.scelta && r.prezzo_pz != null && (isNaN(r.prezzo_pz) || r.prezzo_pz < 0))) ? 'C’è un prezzo che non è un numero'
       : null;
     if (err) { msg.textContent = err; msg.style.color = 'var(--red)'; return; }
     ok.disabled = true;
@@ -8490,6 +8562,15 @@ async function apriOfMassivi(poi) {
         fatti.push(await salvaOrdineFornitore(null, { tipo: 'acquisto', fornitore: b.az.id, consegna: primaConsegnaRighe(righe), note: null, righe }));
       } catch (e) { falliti.push({ nome: b.az.nome, errore: e.message || String(e) }); }
     }
+    // Terzisti: solo in prova (bozzeT e' vuota fuori), ordini finti come quelli d'acquisto.
+    daT.forEach(b => {
+      const righe = b.righe.filter(validoT).map(r => ({ operazione_id: r.operazione_id, etichetta: r.etichetta, articolo: r.articolo,
+        descrizione: r.descrizione, pezzi: r.pezzi, prezzo_pz: prezzoOkT(r) ? r.prezzo_pz : null,
+        totale: prezzoOkT(r) ? Math.round(r.pezzi * r.prezzo_pz * 100) / 100 : null, fonte: r.fonte,
+        rif_cliente: r.rif_cliente, scadenza: r.scadenza, consegna: r.consegna || null }));
+      fatti.push({ id: null, tipo: 'terzista', serie: 'PROVA', numero: fatti.length + 1, anno: new Date().getFullYear(),
+        fornitore_id: b.az.id, data: toLocalISO(new Date()), consegna: primaConsegnaRighe(righe), note: 'PROVA — ordine non emesso', righe, stato: 'emesso', origine: 'gestionale' });
+    });
     // Il risultato al posto delle bozze: un 🖨 per ordine, gli errori in rosso.
     v.corpo.innerHTML = ''; v.piede.innerHTML = '';
     v.corpo.append(el('div', { style:'font-size:13px;margin-bottom:10px;' }, prova
