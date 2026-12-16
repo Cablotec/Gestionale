@@ -10621,7 +10621,8 @@ async function apriDocumento(crea, v0, opts) {
       apriDocumento(dopo, v, { poi: opts.poi });   // di nuovo bloccato, coi dati salvati
     } finally { btnSalva.disabled = false; }
   };
-  const ui = { voce: (et) => vociVal.get(et), cella: (i, j) => celle[i] && celle[i][j], tbody: tb, td, cambia: () => segna() };
+  const ui = { voce: (et) => vociVal.get(et), cella: (i, j) => celle[i] && celle[i][j], tbody: tb, td, cambia: () => segna(),
+    ncol: cfg.colonne.length, chiudi: () => v.chiudi() };
   const azioni = el('span', { style:'display:flex;gap:8px;' });
   const bloccata = () => {
     disegnaStato(false);
@@ -10696,12 +10697,8 @@ function docDdtRicevuto(k) {
     colonne: [{ t:'Pos' }, { t:'Codice', mono:1 }, { t:'Descrizione' }, { t:'Ordine', mono:1 }, { t:'Q.tà', dx:1 }, { t:'UM' }, { t:'Nota' }],
     righe: mm.map(m => ({ celle: [m.documento_pos, m.codice, m.descrizione, m.ordine_rif, nfIT(m.qta), m.um,
       [m.fuori_giacenza ? 'solo registro' : '', m.note].filter(Boolean).join(' · ')] })),
-    extra: [{ t:'Movimenti →', title:'Le righe di questo DDT in Movimenti', fn: () => apriMovimentiDocumento(k) }]
-      // A più riprese (16 dic): le righe d'OF ancora da ricevere si aggiungono a questo DDT.
-      .concat(m0.documento_tipo === 'DDT' && m0.azienda_id && eAdminOra() ? [{ t:'＋ Aggiungi righe',
-        title:'Stessa bolla registrata a più riprese: aggiunge righe a questo DDT, con la sua data',
-        fn: () => apriDdtEntrataDaOrdini(() => apriDocumento(() => docDdtRicevuto(k)), { azienda: m0.azienda_id, numero: m0.documento_numero }) }] : []),
-    titoloModifica: 'Rende modificabili numero, data e quantità',
+    extra: [{ t:'Movimenti →', title:'Le righe di questo DDT in Movimenti', fn: () => apriMovimentiDocumento(k) }],
+    titoloModifica: 'Rende modificabili numero, data e quantità, e aggiunge righe',
     sblocca: m0.documento_tipo === 'DDT' && m0.azienda_id ? (ui) => {
       const inNum = segnaObbligatorio(casellaDoc({ class:'mono', value: m0.documento_numero || '', style:'font-size:12px;padding:3px 6px;width:100%;box-sizing:border-box;' }));
       const inData = casellaDoc({ type:'date', value: dataDi(m0) });
@@ -10723,6 +10720,16 @@ function docDdtRicevuto(k) {
       [inNum, inData].forEach(x => x.addEventListener('input', ui.cambia));
       const cambiate = () => mm.filter(r => nq.get(r.id) !== Number(r.qta));
       const testata = () => inNum.value.trim() !== m0.documento_numero || inData.value !== dataDi(m0);
+      // A PIU' RIPRESE (16 dic; da sbloccato, Nico): in fondo alle righe, le righe d'OF ancora
+      // da ricevere si aggiungono a questo DDT con la sua data (`apriDdtEntrataDaOrdini` gia'
+      // su fornitore e numero). Con modifiche non salvate si salva prima.
+      ui.tbody.append(el('tr', {}, el('td', { colspan: String(ui.ncol), style:'padding:8px 0 2px;' },
+        el('button', { type:'button', class:'btnsm', title:'Stessa bolla registrata a più riprese: aggiunge righe d’OF o fuori ordine a questo DDT, con la sua data',
+          onclick: () => {
+            if (testata() || cambiate().length) return toast('Salva prima le modifiche (o «🔒 Blocca»), poi aggiungi le righe', 'err', 7000);
+            ui.chiudi();
+            apriDdtEntrataDaOrdini(() => apriDocumento(() => docDdtRicevuto(k)), { azienda: m0.azienda_id, numero: m0.documento_numero });
+          } }, '＋ Aggiungi righe (stessa bolla, a più riprese)'))));
       return {
         modificata: () => testata() || cambiate().length > 0,
         errore: () => !inNum.value.trim() ? 'Scrivi il numero del DDT' : !inData.value ? 'Manca la data del DDT'
