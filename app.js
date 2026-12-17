@@ -8067,6 +8067,50 @@ function daOrdinarePerFornitore(escludiId) {
   per.forEach(l => l.sort((a, b) => a.codice.localeCompare(b.codice, 'it', { numeric: true })));
   return { per, senza, coperti };
 }
+// RIGHE DA ORDINARE PER RIGA D'ORDINE CLIENTE (17 dic, Nico: "dividere righe da ordinare
+// relativamente alle richieste degli ordini clienti in cui mancano"). Il codice da ordinare
+// `r` (di `daOrdinarePerFornitore`) si divide fra le righe d'ordine aperte che lo hanno in
+// lista, con quanto ciascuna deve ancora far comprare: lo STESSO `materialeStatoRiga` della
+// lista materiali (`statoDi(o)` = il suo contesto, calcolato una volta per riga d'ordine).
+// Ordine di servizio (`ordineDiServizio`: priorita', poi scadenza): gli OF gia' emessi qui
+// (`r.inOf`) coprono prima le piu' urgenti; se le parti superano `r.qta` si tolgono dalle
+// ultime; se non ci arrivano, il resto e' una parte senza riga d'ordine (`o: null`).
+// Ritorna [{ o, qta }].
+function dividiDaOrdinarePerOrdine(r, statoDi) {
+  const cod = chiaveCodice(r.codice);
+  const usi = (state.operazioni || []).filter(o => o.stato !== 'spedita' && o.stato !== 'annullata'
+    && Array.isArray(o.materiali) && o.materiali.some(m => chiaveCodice(m.codice) === cod))
+    .sort((a, b) => ordineDiServizio(a, b));
+  const parti = [];
+  usi.forEach(o => {
+    const ctx = statoDi(o);
+    if (!ctx) return;
+    let st;
+    try {
+      const m = o.materiali.find(x => chiaveCodice(x.codice) === cod);
+      st = materialeStatoRiga(m.codice, tipoMateriale(m.codice), ctx);
+    } catch (e) { return; }
+    const q = st.daOrdinare != null ? Number(st.daOrdinare) : (st.stato === 'da_ordinare' ? Number(st.manca) : 0);
+    if (q > 0) parti.push({ o, qta: q });
+  });
+  let coprire = Number(r.inOf) || 0;
+  parti.forEach(p => { const t = Math.min(p.qta, coprire); p.qta = +(p.qta - t).toFixed(6); coprire -= t; });
+  let resto = Number(r.qta) || 0;
+  const fuori = [];
+  parti.forEach(p => { if (!(p.qta > 0)) return; const t = Math.min(p.qta, resto); resto = +(resto - t).toFixed(6);
+    if (t > 0) fuori.push({ o: p.o, qta: +t.toFixed(6) }); });
+  if (resto > 0) fuori.push({ o: null, qta: resto });
+  return fuori;
+}
+// Consegna proposta per l'OF: 6 settimane prima della consegna della riga d'ordine
+// (17 dic, Nico); mai prima di oggi. Senza scadenza: nessuna data.
+function consegnaProposta(o, oggiIso) {
+  const s = o && o.scadenza ? String(o.scadenza).slice(0, 10) : '';
+  if (!s) return { data: null, passata: false };
+  const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() - 42);
+  const iso = toLocalISO(d);
+  return iso < oggiIso ? { data: oggiIso, passata: true, voluta: iso } : { data: iso, passata: false };
+}
 // La nota sotto una riga proposta: «da ordinare 100 · già in OFS 3/2026: 40».
 function notaDaOrdinare(r) {
   return 'da ordinare ' + nfIT(r.daOrdinare) + (r.inOf > 0 ? ' · già in ' + r.ofAperti.join(', ') + ': ' + nfIT(r.inOf) : '');
@@ -8409,11 +8453,48 @@ async function apriOfMassivi(poi) {
   const valido = (r) => r.scelta && r.qta > 0;
   const prezzoOk = (r) => r.prezzo != null && !isNaN(r.prezzo);
   // bozze: { az, scelta, righe:[{ codice, descrizione, um, qta, consegna, prezzo, ultimo, nota, scelta }], totEl }
+  // Una riga per codice e consegna (17 dic): il codice si divide fra le righe d'ordine in
+  // cui manca (`dividiDaOrdinarePerOrdine`), consegna 6 settimane prima della loro
+  // (`consegnaProposta`); stesso codice e stessa consegna = una riga sola, con tutte le
+  // righe d'ordine che la chiedono (`ordini`).
+  const oggiOf = toLocalISO(new Date());
+  let baseMatOf = null;
+  try { baseMatOf = materialiBase(state.mancanti); } catch (e) { baseMatOf = null; }
+  const ctxOp = new Map();
+  const statoDi = (o) => { if (!baseMatOf) return null;
+    if (!ctxOp.has(o.id)) { let c = null; try { c = materialiStatoCommessa(o, state.mancanti, baseMatOf); } catch (e) { c = null; } ctxOp.set(o.id, c); }
+    return ctxOp.get(o.id); };
+  const righeFornitore = (id, l) => {
+    const out = [];
+    l.forEach(x => {
+      const ul = ultimoPrezzoAcquisto(id, x.codice, null);
+      const perData = new Map();
+      dividiDaOrdinarePerOrdine(x, statoDi).forEach(p => {
+        const cp = consegnaProposta(p.o, oggiOf);
+        const k = cp.data || '';
+        if (!perData.has(k)) perData.set(k, { codice: x.codice, descrizione: x.descrizione, um: x.um, qta: 0, consegna: cp.data,
+          prezzo: ul ? ul.prezzo : null, ultimo: ul, notaCod: notaDaOrdinare(x), ordini: [], passata: false, scelta: true });
+        const rr = perData.get(k);
+        rr.qta = +(rr.qta + p.qta).toFixed(6);
+        rr.ordini.push(p);
+        if (cp.passata) rr.passata = true;
+      });
+      [...perData.values()].sort((a, b) => String(a.consegna || '9999').localeCompare(String(b.consegna || '9999'))).forEach(rr => {
+        rr.clienti = new Set(rr.ordini.map(p => p.o && p.o.cliente_id).filter(Boolean));
+        rr.etichette = rr.ordini.map(p => p.o ? etiOpTerzista(p.o) : '').filter(Boolean).join(' ');
+        rr.nota = [rr.ordini.map(p => p.o ? etiOpTerzista(p.o) + ' ' + (nomeAziendaDi(p.o.cliente_id) || '') + ': ' + nfIT(p.qta)
+            + (p.o.scadenza ? ' (consegna ' + fmtIT(String(p.o.scadenza).slice(0, 10)) + ')' : '')
+            : 'senza riga d’ordine: ' + nfIT(p.qta)).join(', '),
+          rr.passata ? '⚠ 6 settimane prima è già passato: proposta oggi' : '',
+          rr.ordini.length < 2 && perData.size < 2 ? rr.notaCod : ''].filter(Boolean).join(' · ');
+        out.push(rr);
+      });
+    });
+    return out;
+  };
   const bozze = [...per.entries()]
     .map(([id, l]) => ({ az: (state.aziende || []).find(a => a.id === id) || { id, nome: nomeAziendaDi(id) }, scelta: true,
-      righe: l.map(x => { const ul = ultimoPrezzoAcquisto(id, x.codice, null);
-        return { codice: x.codice, descrizione: x.descrizione, um: x.um, qta: x.qta, consegna: null,
-          prezzo: ul ? ul.prezzo : null, ultimo: ul, nota: notaDaOrdinare(x), scelta: true }; }) }))
+      righe: righeFornitore(id, l) }))
     .sort((a, b) => b.righe.length - a.righe.length || String(a.az.nome).localeCompare(String(b.az.nome), 'it'));
   // 🧪 TERZISTI, SOLO IN PROVA (16 dic, Nico: "aggiungili in prova"). Una bozza per
   // terzista con le righe d'ordine aperte non ancora in un suo ordine: la stessa regola
@@ -8444,7 +8525,7 @@ async function apriOfMassivi(poi) {
     o.materiali.forEach(m => { const k = chiaveCodice(m.codice); if (!k) return;
       if (!clientiCodice.has(k)) clientiCodice.set(k, new Set()); clientiCodice.get(k).add(o.cliente_id); });
   });
-  bozze.forEach(b => b.righe.forEach(r => { r.clienti = clientiCodice.get(chiaveCodice(r.codice)) || new Set(); }));
+  bozze.forEach(b => b.righe.forEach(r => { if (!r.clienti) r.clienti = clientiCodice.get(chiaveCodice(r.codice)) || new Set(); }));
   bozzeT.forEach(b => b.righe.forEach(r => { const o = (state.operazioni || []).find(x => x.id === r.operazione_id);
     r.clienti = new Set(o && o.cliente_id ? [o.cliente_id] : []); }));
   const nomiClienti = (r) => [...r.clienti].map(id => nomeAziendaDi(id) || '').join(' ');
@@ -8465,7 +8546,7 @@ async function apriOfMassivi(poi) {
     }
     if (filtro.cerca) {
       const q = filtro.cerca.toLowerCase(), qc = compatto(filtro.cerca);
-      const testo = [b.az.nome, r.codice, r.descrizione, r.etichetta, r.articolo, r.rif_cliente, nomiClienti(r)].filter(Boolean).join(' ');
+      const testo = [b.az.nome, r.codice, r.descrizione, r.etichetta, r.etichette, r.articolo, r.rif_cliente, nomiClienti(r)].filter(Boolean).join(' ');
       if (!testo.toLowerCase().includes(q) && !(qc && compatto(testo).includes(qc))) return false;
     }
     return true;
@@ -8530,7 +8611,7 @@ async function apriOfMassivi(poi) {
       const inQ = el('input', { type:'text', inputmode:'decimal', value: r.qta ? nfIT(r.qta) : '', class:'mono', style:'font-size:12px;text-align:right;' });
       inQ.oninput = () => { const n = numeroDaTesto(inQ.value); r.qta = n == null || isNaN(n) ? 0 : n;
         inQ.style.color = n != null && isNaN(n) ? 'var(--red)' : ''; segna(); };
-      const inD = el('input', { type:'date', style:'font-size:12px;' });
+      const inD = el('input', { type:'date', style:'font-size:12px;', value: r.consegna || '' });
       inD.onchange = () => { r.consegna = inD.value || null; aggiornaKpi(); };
       dateRighe.push({ r, inp: inD });
       const inP = el('input', { type:'text', inputmode:'decimal', class:'mono', style:'font-size:12px;text-align:right;', placeholder:'da scrivere',
@@ -8682,7 +8763,7 @@ async function apriOfMassivi(poi) {
   const msg = el('span', { class:'sub', style:'margin-right:auto;font-size:12px;' });
   const ok = el('button', { class:'btnp' }, 'Emetti');
   v.corpo.append(el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
-    'Una bozza per ogni ultimo fornitore (quello dell’ultimo OF d’acquisto del codice), con i codici «da ordinare» di Materiali (di tutte le righe d’ordine) meno quanto è già negli OF emessi qui e non ancora arrivato. '
+    'Una bozza per ogni ultimo fornitore (quello dell’ultimo OF d’acquisto del codice), con i codici «da ordinare» di Materiali (di tutte le righe d’ordine) meno quanto è già negli OF emessi qui e non ancora arrivato, diviso fra le righe d’ordine in cui manca: consegna proposta 6 settimane prima della loro (mai prima di oggi); stesso codice e stessa consegna = una riga sola. '
     + 'Clic sul fornitore per aprire le righe: correggi quantità e prezzi, togli righe o fornitori interi. I filtri nascondono soltanto: si emette tutto quello che è spuntato. '
     + '⚠ Regge solo se gli OF d’acquisto si fanno qui e non anche in Alnus.'
     + (state.movimenti == null ? ' I DDT non si sono potuti leggere: gli OF emessi si tolgono interi, anche la parte forse già arrivata.' : '')));
