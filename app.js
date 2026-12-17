@@ -8453,10 +8453,10 @@ async function apriOfMassivi(poi) {
   const valido = (r) => r.scelta && r.qta > 0;
   const prezzoOk = (r) => r.prezzo != null && !isNaN(r.prezzo);
   // bozze: { az, scelta, righe:[{ codice, descrizione, um, qta, consegna, prezzo, ultimo, nota, scelta }], totEl }
-  // Una riga per codice e consegna (17 dic): il codice si divide fra le righe d'ordine in
-  // cui manca (`dividiDaOrdinarePerOrdine`), consegna 6 settimane prima della loro
-  // (`consegnaProposta`); stesso codice e stessa consegna = una riga sola, con tutte le
-  // righe d'ordine che la chiedono (`ordini`).
+  // Una riga per riga d'ordine (17 dic): il codice si divide fra le righe d'ordine in cui
+  // manca (`dividiDaOrdinarePerOrdine`), consegna 6 settimane prima della loro
+  // (`consegnaProposta`). A SCHERMO restano divise (Nico: "l'unione delle righe le voglio
+  // vedere solo nella stampa"): stesso codice + consegna + prezzo si uniscono nell'OF.
   const oggiOf = toLocalISO(new Date());
   let baseMatOf = null;
   try { baseMatOf = materialiBase(state.mancanti); } catch (e) { baseMatOf = null; }
@@ -8468,27 +8468,12 @@ async function apriOfMassivi(poi) {
     const out = [];
     l.forEach(x => {
       const ul = ultimoPrezzoAcquisto(id, x.codice, null);
-      const perData = new Map();
-      dividiDaOrdinarePerOrdine(x, statoDi).forEach(p => {
-        const cp = consegnaProposta(p.o, oggiOf);
-        const k = cp.data || '';
-        if (!perData.has(k)) perData.set(k, { codice: x.codice, descrizione: x.descrizione, um: x.um, qta: 0, consegna: cp.data,
-          prezzo: ul ? ul.prezzo : null, ultimo: ul, notaCod: notaDaOrdinare(x), ordini: [], passata: false, scelta: true });
-        const rr = perData.get(k);
-        rr.qta = +(rr.qta + p.qta).toFixed(6);
-        rr.ordini.push(p);
-        if (cp.passata) rr.passata = true;
-      });
-      [...perData.values()].sort((a, b) => String(a.consegna || '9999').localeCompare(String(b.consegna || '9999'))).forEach(rr => {
-        rr.clienti = new Set(rr.ordini.map(p => p.o && p.o.cliente_id).filter(Boolean));
-        rr.etichette = rr.ordini.map(p => p.o ? etiOpTerzista(p.o) : '').filter(Boolean).join(' ');
-        rr.nota = [rr.ordini.map(p => p.o ? etiOpTerzista(p.o) + ' ' + (nomeAziendaDi(p.o.cliente_id) || '') + ': ' + nfIT(p.qta)
-            + (p.o.scadenza ? ' (consegna ' + fmtIT(String(p.o.scadenza).slice(0, 10)) + ')' : '')
-            : 'senza riga d’ordine: ' + nfIT(p.qta)).join(', '),
-          rr.passata ? '⚠ 6 settimane prima è già passato: proposta oggi' : '',
-          rr.ordini.length < 2 && perData.size < 2 ? rr.notaCod : ''].filter(Boolean).join(' · ');
-        out.push(rr);
-      });
+      dividiDaOrdinarePerOrdine(x, statoDi)
+        .map(p => ({ p, cp: consegnaProposta(p.o, oggiOf) }))
+        .sort((a, b) => String(a.cp.data || '9999').localeCompare(String(b.cp.data || '9999')))
+        .forEach(({ p, cp }) => out.push({ codice: x.codice, descrizione: x.descrizione, um: x.um, qta: p.qta, consegna: cp.data,
+          prezzo: ul ? ul.prezzo : null, ultimo: ul, notaCod: notaDaOrdinare(x), ordini: [p], passata: cp.passata, scelta: true,
+          clienti: new Set(p.o && p.o.cliente_id ? [p.o.cliente_id] : []), etichette: p.o ? etiOpTerzista(p.o) : '' }));
     });
     return out;
   };
@@ -8599,7 +8584,7 @@ async function apriOfMassivi(poi) {
   // ritieni meglio"). Per ogni codice una TESTATA (codice, descrizione, UM, ultimo prezzo e
   // UN €/unità per tutte le sue righe) e sotto una riga per consegna: spunta · consegna ·
   // q.tà · per quali righe d'ordine (raggruppate per cliente) · totale.
-  const CA = 'display:grid;grid-template-columns:22px 128px 96px minmax(0,1fr) 96px;gap:8px;align-items:center;';
+  const CA = 'display:grid;grid-template-columns:22px 128px 96px minmax(0,1fr) 96px 26px;gap:8px;align-items:center;';
   const perRigheOrdine = (r) => {
     const perCli = new Map(); let senzaRiga = 0;
     (r.ordini || []).forEach(p => { if (!p.o) { senzaRiga += p.qta; return; }
@@ -8613,31 +8598,77 @@ async function apriOfMassivi(poi) {
     if (senzaRiga > 0) pezzi.push('senza riga d’ordine (' + nfIT(senzaRiga) + ')');
     return pezzi.join(' — ');
   };
-  // STESSA DATA = UNA RIGA ANCHE DOPO (17 dic, Nico: "su stesso codice mettere la stessa
-  // data ma non mi unisce le righe"): cambiata una consegna (a mano o con «Stessa
-  // consegna»), le righe spuntate dello stesso codice con la stessa data diventano una:
-  // quantità sommate, righe d'ordine insieme. Le non spuntate restano a parte.
-  const unisciUguali = (b, g) => {
-    let unite = 0;
-    for (let i = 0; i < g.righe.length; i++) for (let j = i + 1; j < g.righe.length; j++) {
-      const a = g.righe[i], c = g.righe[j];
-      if (!a.consegna || a.consegna !== c.consegna || !a.scelta || !c.scelta) continue;
-      a.qta = +((Number(a.qta) || 0) + (Number(c.qta) || 0)).toFixed(6);
-      a.ordini = [...(a.ordini || []), ...(c.ordini || [])];
-      a.clienti = new Set([...(a.clienti || []), ...(c.clienti || [])]);
-      a.etichette = [a.etichette, c.etichette].filter(Boolean).join(' ');
-      a.passata = a.passata && c.passata;
-      c.nodi.forEach(x => x.remove());
-      g.righe.splice(j, 1); b.righe.splice(b.righe.indexOf(c), 1);
-      const k = dateRighe.findIndex(d => d.r === c); if (k >= 0) dateRighe.splice(k, 1);
-      a.ridisegna(); j--; unite++;
-    }
-    if (unite) { toast('Unite ' + (unite + 1) + ' righe di ' + g.codice + ' con la stessa consegna'); disegnaFiltro(); }
+  // DIVIDERE UNA RIGA SU PIU' DATE (17 dic, Nico: "vorrei le possibilità di splittarle in
+  // più date"). «＋» su una riga ne aggiunge sotto una figlia (stesse righe d'ordine,
+  // q.tà 0, consegna da scrivere): quello che scrivi nelle figlie si toglie dalla madre,
+  // il totale resta quello. ✕ sulla figlia la toglie e ridà la q.tà alla madre.
+  const ricalcolaMadre = (m) => {
+    const dateFiglie = (m.figlie || []).reduce((t, c) => t + (Number(c.qta) || 0), 0);
+    m.qta = Math.max(0, +(m.tot - dateFiglie).toFixed(6));
+    m.ridisegna();
+    m.inQ.style.color = dateFiglie > m.tot ? 'var(--red)' : '';
+    m.inQ.title = dateFiglie > m.tot ? 'Le altre date superano il totale di ' + nfIT(m.tot) : '';
+  };
+  const creaRigaAcq = (b, g, r, dopo) => {
+    const totR = el('span', { class:'mono', style:'text-align:right;font-weight:700;font-size:12px;' });
+    r.segna = () => { totR.textContent = (r.qta > 0 && prezzoOk(r)) ? cartaEuro(r.qta * r.prezzo) : '—'; aggiornaTotali(); };
+    r.cb = el('input', { type:'checkbox' });
+    r.cb.checked = r.scelta;
+    const riga = el('div', { style: CA + 'padding:2px 0;font-size:12px;', 'data-disp':'grid' });
+    r.segnaScelta = () => { riga.style.opacity = r.scelta ? '' : '.45'; };
+    r.cb.onchange = () => { r.scelta = r.cb.checked; r.segnaScelta(); aggiornaTotali(); };
+    const inQ = r.inQ = el('input', { type:'text', inputmode:'decimal', value: r.qta ? nfIT(r.qta) : '', class:'mono',
+      style:'font-size:12px;text-align:right;width:100%;min-width:0;box-sizing:border-box;' });
+    inQ.oninput = () => { const n = numeroDaTesto(inQ.value); r.qta = n == null || isNaN(n) ? 0 : n;
+      inQ.style.color = n != null && isNaN(n) ? 'var(--red)' : '';
+      if (r.madre) ricalcolaMadre(r.madre);
+      else if (r.figlie && r.figlie.length) r.tot = r.qta + r.figlie.reduce((t, c) => t + (Number(c.qta) || 0), 0);
+      r.segna(); };
+    const inD = el('input', { type:'date', style:'font-size:12px;width:100%;min-width:0;box-sizing:border-box;', value: r.consegna || '' });
+    inD.onchange = () => { r.consegna = inD.value || null; r.passata = false; r.ridisegna(); aggiornaKpi(); };
+    dateRighe.push({ r, inp: inD });
+    const perEl = el('span', { class:'sub', style:'font-size:11px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' });
+    r.ridisegna = (soloQta) => {
+      if (!soloQta) {
+        const nDate = r.figlie && r.figlie.length ? r.figlie.length + 1 : 0;
+        const per = r.madre ? '↳ altra consegna di ' + (r.etichette ? r.etichette.split(' ').map(x => x.split('/').slice(-2).join('/')).join(', ') : 'quella sopra')
+          : perRigheOrdine(r) + (nDate ? ' · divisa su ' + nDate + ' date (' + nfIT(r.tot) + ' in tutto)' : '');
+        perEl.title = r.madre ? perRigheOrdine(r.madre) : per;
+        perEl.replaceChildren(r.passata ? el('span', { style:'color:var(--or);' }, '⚠ oggi: 6 settimane prima è già passato · ') : '', per || '—');
+      }
+      if (document.activeElement !== inQ) inQ.value = r.qta ? nfIT(r.qta) : (r.madre ? '' : '0');
+      r.segna();
+    };
+    const azione = r.madre
+      ? el('button', { type:'button', class:'btnsm', style:'padding:2px 6px;', title:'Togli questa consegna: la q.tà torna alla riga sopra',
+          onclick: () => { const m = r.madre; m.figlie = m.figlie.filter(c => c !== r);
+            riga.remove(); g.righe.splice(g.righe.indexOf(r), 1); b.righe.splice(b.righe.indexOf(r), 1);
+            const k = dateRighe.findIndex(d => d.r === r); if (k >= 0) dateRighe.splice(k, 1);
+            ricalcolaMadre(m); disegnaFiltro(); } }, '✕')
+      : el('button', { type:'button', class:'btnsm', style:'padding:2px 6px;', title:'Dividi su un’altra data: aggiunge una riga sotto, la q.tà che scrivi lì si toglie da questa',
+          onclick: () => {
+            if (!r.figlie) r.figlie = [];
+            if (!r.figlie.length) r.tot = Number(r.qta) || 0;
+            const c = { codice: r.codice, descrizione: r.descrizione, um: r.um, qta: 0, consegna: null, prezzo: r.prezzo, ultimo: r.ultimo,
+              notaCod: r.notaCod, ordini: r.ordini, clienti: r.clienti, etichette: r.etichette, passata: false, scelta: true, madre: r, vis: true };
+            const ultima = r.figlie.length ? r.figlie[r.figlie.length - 1] : r;
+            r.figlie.push(c);
+            g.righe.splice(g.righe.indexOf(ultima) + 1, 0, c);
+            b.righe.splice(b.righe.indexOf(ultima) + 1, 0, c);
+            creaRigaAcq(b, g, c, ultima.nodi[0]);
+            r.ridisegna();
+            disegnaFiltro();
+            c.nodi[0].querySelector('input[type=date]').focus();
+          } }, '＋');
+    riga.append(r.cb, inD, inQ, perEl, totR, azione);
+    r.nodi = [riga];
+    if (dopo) dopo.after(riga); else b.corpo.append(riga);
+    r.ridisegna();
   };
   const blocco = (b) => {
     b.corpo = el('div', { style:'padding:6px 0 0 0;display:none;' });
     b.corpo.append(el('div', { style: CA + 'padding-bottom:3px;border-bottom:1px solid var(--brd);' },
-      el('span'), et('Consegna'), et('Q.tà', 1), et('Per le righe d’ordine'), et('Totale', 1)));
+      el('span'), et('Consegna'), et('Q.tà', 1), et('Per le righe d’ordine'), et('Totale', 1), el('span')));
     b.gruppi = [];
     b.righe.forEach(r => {
       let g = b.gruppi[b.gruppi.length - 1];
@@ -8659,34 +8690,7 @@ async function apriOfMassivi(poi) {
         el('span', { class:'sub', style:'font-size:11px;white-space:nowrap;' }, (r0.um || '') + (inOf ? ' · ' + inOf : '') + ' · ' + ultimo),
         el('span', { class:'sub', style:'font-size:11px;' }, '€/' + (r0.um || 'unità')), inP);
       b.corpo.append(g.testa);
-      g.righe.forEach(r => {
-        const totR = el('span', { class:'mono', style:'text-align:right;font-weight:700;font-size:12px;' });
-        r.segna = () => { totR.textContent = (r.qta > 0 && prezzoOk(r)) ? cartaEuro(r.qta * r.prezzo) : '—'; aggiornaTotali(); };
-        r.cb = el('input', { type:'checkbox' });
-        r.cb.checked = r.scelta;
-        const riga = el('div', { style: CA + 'padding:2px 0;font-size:12px;', 'data-disp':'grid' });
-        r.segnaScelta = () => { riga.style.opacity = r.scelta ? '' : '.45'; };
-        r.cb.onchange = () => { r.scelta = r.cb.checked; r.segnaScelta(); aggiornaTotali(); };
-        const inQ = el('input', { type:'text', inputmode:'decimal', value: r.qta ? nfIT(r.qta) : '', class:'mono',
-          style:'font-size:12px;text-align:right;width:100%;min-width:0;box-sizing:border-box;' });
-        inQ.oninput = () => { const n = numeroDaTesto(inQ.value); r.qta = n == null || isNaN(n) ? 0 : n;
-          inQ.style.color = n != null && isNaN(n) ? 'var(--red)' : ''; r.segna(); };
-        const inD = el('input', { type:'date', style:'font-size:12px;width:100%;min-width:0;box-sizing:border-box;', value: r.consegna || '' });
-        inD.onchange = () => { r.consegna = inD.value || null; r.passata = false; r.ridisegna(); unisciUguali(b, g); aggiornaKpi(); };
-        dateRighe.push({ r, inp: inD, b, g });
-        const perEl = el('span', { class:'sub', style:'font-size:11px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' });
-        r.ridisegna = () => {
-          const per = perRigheOrdine(r);
-          perEl.title = per;
-          perEl.replaceChildren(r.passata ? el('span', { style:'color:var(--or);' }, '⚠ oggi: 6 settimane prima è già passato · ') : '', per || '—');
-          inQ.value = r.qta ? nfIT(r.qta) : '';
-          r.segna();
-        };
-        riga.append(r.cb, inD, inQ, perEl, totR);
-        r.nodi = [riga];
-        b.corpo.append(riga);
-        r.ridisegna();
-      });
+      g.righe.slice().forEach(r => creaRigaAcq(b, g, r, null));
       inP.oninput = () => { const n = numeroDaTesto(inP.value); inP.style.color = n != null && isNaN(n) ? 'var(--red)' : '';
         g.righe.forEach(r => { r.prezzo = n; r.segna(); }); aggiornaKpi(); };
     });
@@ -8777,10 +8781,8 @@ async function apriOfMassivi(poi) {
   selCli.onchange = () => { filtro.cli = selCli.value; cambiaFiltro(); };
   const inCons = el('input', { type:'date', title:'Stessa consegna per tutte le righe spuntate e visibili' });
   inCons.onchange = () => { if (!inCons.value) return;
-    const gruppi = new Set();
-    dateRighe.slice().forEach(d => { if (d.r.scelta && d.r.vis) { d.r.consegna = inCons.value; d.inp.value = inCons.value; d.r.passata = false;
-      if (d.r.ridisegna) d.r.ridisegna(); if (d.g) gruppi.add(d); } });
-    [...gruppi].forEach(d => { if (d.b.gruppi.includes(d.g)) unisciUguali(d.b, d.g); });
+    dateRighe.forEach(d => { if (d.r.scelta && d.r.vis) { d.r.consegna = inCons.value; d.inp.value = inCons.value; d.r.passata = false;
+      if (d.r.ridisegna) d.r.ridisegna(); } });
     aggiornaKpi(); };
   const btnBarra = (t, fn, tit) => el('button', { type:'button', class:'btnsm', title: tit || '', onclick: fn }, t);
   const barra = el('div', { style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;' },
@@ -8859,7 +8861,7 @@ async function apriOfMassivi(poi) {
   const msg = el('span', { class:'sub', style:'margin-right:auto;font-size:12px;' });
   const ok = el('button', { class:'btnp' }, 'Emetti');
   v.corpo.append(el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
-    'Una bozza per ogni ultimo fornitore (quello dell’ultimo OF d’acquisto del codice), con i codici «da ordinare» di Materiali (di tutte le righe d’ordine) meno quanto è già negli OF emessi qui e non ancora arrivato, diviso fra le righe d’ordine in cui manca: consegna proposta 6 settimane prima della loro (mai prima di oggi); stesso codice e stessa consegna = una riga sola. '
+    'Una bozza per ogni ultimo fornitore (quello dell’ultimo OF d’acquisto del codice), con i codici «da ordinare» di Materiali (di tutte le righe d’ordine) meno quanto è già negli OF emessi qui e non ancora arrivato, diviso fra le righe d’ordine in cui manca: consegna proposta 6 settimane prima della loro (mai prima di oggi); «＋» divide una riga su più date. Nell’OF stampato stesso codice e stessa consegna = una riga sola. '
     + 'Clic sul fornitore per aprire le righe: correggi quantità e prezzi, togli righe o fornitori interi. I filtri nascondono soltanto: si emette tutto quello che è spuntato. '
     + '⚠ Regge solo se gli OF d’acquisto si fanno qui e non anche in Alnus.'
     + (state.movimenti == null ? ' I DDT non si sono potuti leggere: gli OF emessi si tolgono interi, anche la parte forse già arrivata.' : '')));
@@ -8901,8 +8903,15 @@ async function apriOfMassivi(poi) {
     const fatti = [], falliti = [];
     for (const b of da) {
       msg.style.color = ''; msg.textContent = 'Emissione ' + (fatti.length + falliti.length + 1) + ' di ' + da.length + ': ' + b.az.nome + '…';
-      const righe = b.righe.filter(valido).map(r => ({ codice: r.codice, descrizione: r.descrizione || '', um: r.um || '', qta: r.qta,
-        consegna: r.consegna || null, prezzo: r.prezzo == null ? null : r.prezzo, totale: r.prezzo == null ? null : Math.round(r.qta * r.prezzo * 100) / 100 }));
+      // Nell'OF (e quindi in stampa) stesso codice + consegna + prezzo = una riga (17 dic).
+      const unite = new Map();
+      b.righe.filter(valido).forEach(r => {
+        const k = [chiaveCodice(r.codice), r.consegna || '', r.prezzo == null ? '' : r.prezzo].join('|');
+        if (unite.has(k)) unite.get(k).qta = +(unite.get(k).qta + r.qta).toFixed(6);
+        else unite.set(k, { codice: r.codice, descrizione: r.descrizione || '', um: r.um || '', qta: r.qta, consegna: r.consegna || null, prezzo: r.prezzo == null ? null : r.prezzo });
+      });
+      const righe = [...unite.values()].sort((x, y) => String(x.codice).localeCompare(String(y.codice), 'it', { numeric: true })
+          || String(x.consegna || '9999').localeCompare(String(y.consegna || '9999'))).map(x => Object.assign(x, { totale: x.prezzo == null ? null : Math.round(x.qta * x.prezzo * 100) / 100 }));
       if (prova) {   // niente database: un ordine finto solo per vederlo e stamparlo
         fatti.push({ id: null, tipo: 'acquisto', serie: 'PROVA', numero: fatti.length + 1, anno: new Date().getFullYear(),
           fornitore_id: b.az.id, data: toLocalISO(new Date()), consegna: primaConsegnaRighe(righe), note: 'PROVA — ordine non emesso', righe, stato: 'emesso', origine: 'gestionale' });
