@@ -5439,6 +5439,13 @@ function codiciFornitoreDi(codice) {
   const c = chiaveCodice(codice);
   return (state.codiciFornitore || []).filter(x => chiaveCodice(x.codice) === c);
 }
+// Il codice con cui UN fornitore chiama un nostro codice ('' se non c'e'): va sulle righe
+// degli OF d'acquisto (17 dic, Nico: "negli OF acquisto manca il campo codice fornitore").
+function codiceFornitoreDi(fornitoreId, codice) {
+  if (!fornitoreId) return '';
+  const x = codiciFornitoreDi(codice).find(z => z.azienda_id === fornitoreId);
+  return x ? String(x.codice_fornitore || '').trim() : '';
+}
 // Il nostro codice dato il codice di un fornitore (DDT, OF): null se non e' scritto in nessuna scheda.
 // Dal 23 nov con `trovaCodiceNostro` (domain/materiali.js): «3VA99880BL33» scritto sul DDT
 // trova «SIE 3VA99880BL33» salvato da Alnus, e un'ambiguita' non risponde.
@@ -8422,7 +8429,7 @@ async function apriOrdineAcquisto(poi) {
       : valide.some(r => r.prezzo != null && (isNaN(r.prezzo) || r.prezzo < 0)) ? 'C’è un prezzo che non è un numero'
       : null;
     if (err) { msg.textContent = err; msg.style.color = 'var(--red)'; if (num.errore) numAlnus.fuoco(); return; }
-    const payload = valide.map(r => ({ codice: r.codice, descrizione: r.descrizione || '', um: r.um || '', qta: r.qta,
+    const payload = valide.map(r => ({ codice: r.codice, codice_fornitore: codiceFornitoreDi(fid, r.codice) || null, descrizione: r.descrizione || '', um: r.um || '', qta: r.qta,
       consegna: r.consegna || null, prezzo: r.prezzo == null ? null : r.prezzo, totale: r.prezzo == null ? null : Math.round(r.qta * r.prezzo * 100) / 100 }));
     confermaOrdineFornitore(Object.assign({ tipo: 'acquisto', fornitore: fid, consegna: primaConsegnaRighe(payload),
       note: inNote.value.trim() || null, righe: payload }, num), ok, v.chiudi, poi);
@@ -8687,6 +8694,7 @@ async function apriOfMassivi(poi) {
       g.testa = el('div', { style:'display:flex;gap:10px;align-items:center;padding:8px 0 3px;border-top:1px solid var(--brd);font-size:12px;' },
         el('span', { class:'mono', style:'font-weight:700;white-space:nowrap;' }, r0.codice),
         el('span', { style:'min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', title: r0.descrizione || '' }, r0.descrizione || '—'),
+        codiceFornitoreDi(b.az.id, r0.codice) ? el('span', { class:'mono', style:'font-size:11px;white-space:nowrap;', title:'Codice del fornitore (scheda articolo)' }, 'suo cod. ' + codiceFornitoreDi(b.az.id, r0.codice)) : '',
         el('span', { class:'sub', style:'font-size:11px;white-space:nowrap;' }, (r0.um || '') + (inOf ? ' · ' + inOf : '') + ' · ' + ultimo),
         el('span', { class:'sub', style:'font-size:11px;' }, '€/' + (r0.um || 'unità')), inP);
       b.corpo.append(g.testa);
@@ -8908,7 +8916,7 @@ async function apriOfMassivi(poi) {
       b.righe.filter(valido).forEach(r => {
         const k = [chiaveCodice(r.codice), r.consegna || '', r.prezzo == null ? '' : r.prezzo].join('|');
         if (unite.has(k)) unite.get(k).qta = +(unite.get(k).qta + r.qta).toFixed(6);
-        else unite.set(k, { codice: r.codice, descrizione: r.descrizione || '', um: r.um || '', qta: r.qta, consegna: r.consegna || null, prezzo: r.prezzo == null ? null : r.prezzo });
+        else unite.set(k, { codice: r.codice, codice_fornitore: codiceFornitoreDi(b.az.id, r.codice) || null, descrizione: r.descrizione || '', um: r.um || '', qta: r.qta, consegna: r.consegna || null, prezzo: r.prezzo == null ? null : r.prezzo });
       });
       const righe = [...unite.values()].sort((x, y) => String(x.codice).localeCompare(String(y.codice), 'it', { numeric: true })
           || String(x.consegna || '9999').localeCompare(String(y.consegna || '9999'))).map(x => Object.assign(x, { totale: x.prezzo == null ? null : Math.round(x.qta * x.prezzo * 100) / 100 }));
@@ -10573,7 +10581,7 @@ async function apriDettaglioOf(of, poi, opts, v0) {
         td(cons ? fmtIT(cons) + (scaduta ? ' ⚠' : '') : '', 0, 'white-space:nowrap;' + (scaduta ? 'color:var(--or);font-weight:700;' : '')),
         td(r.prezzo != null ? cartaEuro(r.prezzo, 5) : '', 1),
         td(r.totale != null ? cartaEuro(r.totale) : '', 1),
-        td(r.codice_fornitore, 0, 'font-size:11px;')].filter(Boolean);
+        td(r.codice_fornitore || codiceFornitoreDi(of.fornitore_id, r.codice), 0, 'font-size:11px;')].filter(Boolean);
       celle[i] = tds; tb.append(el('tr', { style: evasa ? 'opacity:.6;' : '' }, ...tds));
     });
   }
@@ -10829,7 +10837,7 @@ function stampaOrdineFornitore(of, finestra) {
   const daDef = righe.some(r => r.totale == null);
   const dataRiga = (r) => { const d = consegnaRigaOf(of, r); return d ? fmtIT(d) : 'da concordare'; };
   const corpo = acq
-    ? righe.map(r => '<tr><td class="c">' + esc(r.codice) + '</td><td>' + esc(r.descrizione) + '</td>'
+    ? righe.map(r => '<tr><td class="c">' + esc(r.codice) + '</td><td class="c">' + esc(r.codice_fornitore || codiceFornitoreDi(of.fornitore_id, r.codice)) + '</td><td>' + esc(r.descrizione) + '</td>'
       + '<td class="q">' + esc(nfIT(r.qta)) + '</td><td class="u">' + esc(r.um) + '</td>'
       + '<td class="d">' + esc(dataRiga(r)) + '</td>'
       + '<td class="e">' + (r.prezzo == null ? 'da definire' : esc(euro(r.prezzo, 5))) + '</td>'
@@ -10883,7 +10891,7 @@ function stampaOrdineFornitore(of, finestra) {
       ? [['Consegna richiesta', consegna], ['Righe', String(righe.length)], ['Operatore', operatore]]
       : [['Consegna richiesta', consegna], ['Lavorazione', 'Conto terzi'], ['Righe d’ordine', String(righe.length)], ['Operatore', operatore]],
     colonne: acq
-      ? [{ t: 'Codice', w: '19%' }, { t: 'Descrizione' }, { t: 'Q.tà', w: '8%', cls: 'q' }, { t: 'U.M.', w: '6%' },
+      ? [{ t: 'Codice', w: '17%' }, { t: 'Vs. codice', w: '14%' }, { t: 'Descrizione' }, { t: 'Q.tà', w: '8%', cls: 'q' }, { t: 'U.M.', w: '6%' },
         { t: 'Consegna', w: '11%' }, { t: '€/unità', w: '11%', cls: 'q' }, { t: 'Totale', w: '12%', cls: 'q' }]
       : [{ t: 'Prodotto' }, { t: 'Riga d’ordine', w: '22%' }, { t: 'Pezzi', w: '8%', cls: 'q' },
         { t: 'Consegna', w: '11%' }, { t: '€/pz', w: '11%', cls: 'q' }, { t: 'Totale', w: '13%', cls: 'q' }],
