@@ -6818,6 +6818,57 @@ function mancantiTerzistaInSede(o) {
   return out;
 }
 
+// KIT PRONTI DA PREPARARE (17 dic, Nico: *"si potrebbe avere un avviso quando c'è
+// materiale pronto da essere preparato su riga d'ordine?"*; scelto «kit completi»,
+// mostrato nelle righe d'ordine). Per ogni riga d'ordine aperta/sospesa e ogni suo
+// TERZISTA (reparto escluso) che ha gia' l'OF (OF prima del materiale): quanti pezzi
+// si possono preparare COMPLETI con il libero in sede (sede − liste da preparare).
+// Il libero si divide fra le righe d'ordine in ordine di servizio (priorita', poi
+// scadenza): due righe non promettono gli stessi pezzi. Contano i codici che
+// `contaTerzista` mette in giacenza (non MAC, non `_K`) e, per i clienti della prova
+// Alnus, gli ACQ sulla giacenza di Alnus; i codici gia' dati non contano. Nessuno lo
+// scrive: si ricalcola. Ritorna Map opId → [{ terzista, kit, pezzi }] (pezzi = quanti
+// ne restano da preparare, kit ≥ 1).
+function kitProntiTerzisti() {
+  const out = new Map();
+  if (!richiesteTerzistaPossibili() || !Array.isArray(state.ordiniFornitore)) return out;
+  const { libero, liberoA } = liberoTerzista();
+  const pool = new Map(), poolA = new Map();
+  const disp = (m, f, cod) => { if (!m.has(cod)) m.set(cod, f(cod)); return m.get(cod); };
+  const conFase = new Set((state.opFornitori || []).filter(r => !eReparto(r.azienda_id)).map(r => r.operazione_id));
+  const vive = (state.operazioni || []).filter(o => (o.stato === 'aperta' || o.stato === 'sospesa')
+    && conFase.has(o.id) && Array.isArray(o.materiali) && o.materiali.length && !eRivendita(o))
+    .sort((a, b) => ordineDiServizio(a, b));
+  vive.forEach(o => {
+    fasiCommessa(o).forEach((voci, ter) => {
+      if (eReparto(ter) || mancaOfTerzista(o.id, ter)) return;
+      let pezzi = 0, kit = Infinity;
+      const limiti = [];
+      voci.forEach(({ riga, qta_pz }) => {
+        const q = Number(qta_pz) || 0;
+        if (!(q > 0)) return;
+        const cod = String(riga.codice || '').trim();
+        const serve = serveTerzista(o, q, giaRichiestoTerzista(o.id, ter, cod), ter);
+        if (!(serve > 1e-6)) return;
+        pezzi = Math.max(pezzi, Math.ceil(serve / q - 1e-6));
+        let m = null, f = null;
+        if (contaTerzista(o, riga, ter)) { m = pool; f = libero; }
+        else if (contaAlnusTerzista(o, riga) && liberoA(cod) != null) { m = poolA; f = liberoA; }
+        if (!m) return;   // MAC, _K: non fermano la lista
+        kit = Math.min(kit, Math.floor(disp(m, f, cod) / q + 1e-6));
+        limiti.push({ m, cod, q, serve });
+      });
+      if (!pezzi || !limiti.length) return;
+      kit = Math.min(kit, pezzi);
+      if (!(kit >= 1)) return;
+      limiti.forEach(({ m, cod, q, serve }) => m.set(cod, Math.max(0, +(m.get(cod) - Math.min(serve, kit * q)).toFixed(4))));
+      if (!out.has(o.id)) out.set(o.id, []);
+      out.get(o.id).push({ terzista: ter, kit, pezzi });
+    });
+  });
+  return out;
+}
+
 // Un velo sopra la scheda aperta, con intestazione, corpo e piede.
 function veloTerzista(titolo, larghezza) {
   const bg = el('div', { class:'modal-bg' });
@@ -21400,6 +21451,10 @@ function renderPianificazione(root) {
   // ⚠ Da `materialiBase` e non ricostruite qui: erano TRE copie dello stesso
   // filtro, e il 28 set il residuo da produrre andava messo in tutte.
   const { viveConLista, manPerCodice } = materialiBase(state.mancanti);
+  // Kit pronti da preparare per i terzisti (17 dic): una volta per tutta la lista,
+  // il libero in sede si divide fra le righe d'ordine in ordine di servizio.
+  let kitPronti = new Map();
+  try { kitPronti = kitProntiTerzisti(); } catch (e) { console.warn('kit pronti', e); }
 
   list.forEach(o => {
     const cli = state.aziende.find(c => c.id === o.cliente_id);
@@ -21870,6 +21925,26 @@ function renderPianificazione(root) {
         }, '⚠' + etichetta));
       }
     }
+    // 📦 KIT PRONTI (17 dic): c'e' l'OF al terzista e in sede il materiale completo per
+    // almeno un pezzo. Verde; clic = la richiesta gia' sul terzista (solo admin la crea).
+    (kitPronti.get(o.id) || []).forEach(k => {
+      const nome = nomeAziendaDi(k.terzista);
+      prepCell.append(el('span', {
+        style: 'margin-left:6px;font-size:11px;font-family:JetBrains Mono,monospace;font-weight:700;'
+          + 'cursor:pointer;color:var(--grn);white-space:nowrap;',
+        title: 'Materiale pronto da preparare per ' + nome + ': in sede c’è tutto per '
+          + k.kit + ' pz su ' + k.pezzi + ' ancora da preparare'
+          + (k.kit < k.pezzi ? ' (per gli altri manca qualcosa)' : '') + '.\n'
+          + 'L’ordine al terzista c’è già. Il materiale libero è diviso fra le righe d’ordine '
+          + 'in ordine di priorità e scadenza.\n\n'
+          + (isAdmin ? 'Clicca per preparare la richiesta per ' + nome + '.' : 'Clicca per aprire la riga d’ordine.'),
+        onclick: (e) => {
+          e.stopPropagation();
+          if (isAdmin) apriRichiestaTerzista(o, () => renderTab('pianificazione'), { terzista: k.terzista });
+          else openOperazioneModal(o, { scheda:'mat' });
+        },
+      }, '📦' + (k.kit < k.pezzi ? k.kit + '/' + k.pezzi : k.kit)));
+    });
     tr.append(prepCell);
 
     // Stato — menu a tendina (cambio immediato) per gli admin, badge in sola lettura per gli utenti
