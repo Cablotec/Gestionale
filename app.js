@@ -5774,7 +5774,28 @@ async function apriPortaInDistinta(o, art, poi) {
 // `pezziVista` = i pezzi con cui la vista calcola «Da mandare» (senza quelli prodotti prima
 // della lista); le quantita' salvate restano per pezzo × pezzi della commessa.
 // Ritorna { nodo, modificata } o null (pezzi a zero).
-const COLONNE_MATERIALI_FASE = 'display:grid;grid-template-columns:minmax(140px,1fr) minmax(140px,1.5fr) 80px 80px 90px 44px 64px 84px;gap:8px;';
+// COLONNE UGUALI IN TUTTE LE TABELLE DEI MATERIALI DELL'ORDINE (17 dic, Nico:
+// "rendere uguali il piu' possibile le colonne dei materiali nelle varie schede").
+// Codice · Descrizione · Per pz · quantita' (80 px ciascuna) · UM · Tipo · ultima
+// (azioni nelle fasi, Stato nella lista completa). `colonneMateriali(nQta, ultima)`.
+function colonneMateriali(nQta, ultima) {
+  return 'display:grid;grid-template-columns:minmax(140px,1fr) minmax(140px,1.5fr) 80px'
+    + ' 80px'.repeat(nQta) + ' 44px 64px ' + ultima + ';gap:8px;';
+}
+const COLONNE_MATERIALI_FASE = colonneMateriali(2, '84px');
+// Il tipo a schermo, uguale in distinta, lista completa e fasi: MAC nel riquadro
+// giallo, PRD verde, gli altri in chiaro. Sempre dalla scheda del codice.
+function cellaTipoMateriale(tipo) {
+  const t = String(tipo || '').trim().toUpperCase();
+  const tit = 'Tipo dalla scheda del codice (anagrafica)';
+  if (!t) return el('span', { class:'sub', style:'font-size:11px;', title: tit }, '—');
+  if (t === 'MAC') return el('span', {
+    style:'justify-self:start;color:var(--acc);font-weight:700;white-space:nowrap;'
+      + 'border:1px solid var(--acc);border-radius:3px;padding:0 4px;font-size:10px;',
+    title: 'MAC = materiale di consumo (minuteria).\nResta nella lista della riga d’ordine, perché chi lavora lo deve vedere, '
+      + 'ma NON entra nel fabbisogno e non si ordina per riga d’ordine.\n\n' + tit }, 'MAC');
+  return el('span', { style:'justify-self:start;', title: tit }, badgeTipoArticolo(t));
+}
 function pannelloMaterialiFase(o, art, opts) {
   const fase = opts.fase;
   const P = Number(o.quantita) || 0;
@@ -5855,8 +5876,7 @@ function pannelloMaterialiFase(o, art, opts) {
           x.r && x.r.al_posto_di ? el('span', { class:'sub', style:'font-size:10px;color:var(--or);' }, 'al posto di ' + x.r.al_posto_di) : '');
       }
       // Il tipo non si sceglie qui (16 dic): e' quello della scheda del codice.
-      const selTipo = el('span', { class:'sub', style:'font-size:11px;', title:'Tipo dalla scheda del codice (anagrafica)' },
-        tipoMateriale(x.aggiunta ? x.codice : (x.nuovo !== null ? x.nuovo : x.codice)) || '—');
+      const selTipo = cellaTipoMateriale(tipoMateriale(x.aggiunta ? x.codice : (x.nuovo !== null ? x.nuovo : x.codice)));
       const azioni = el('div', { style:'display:flex;gap:4px;justify-content:flex-end;' });
       if (!x.aggiunta && x.nuovo === null && !x.tolto) azioni.append(el('button', { type:'button', class:'btnsm', title:'Sostituisci con un altro codice (tiene quantità e terzisti)',
         onclick: () => { x.nuovo = ''; disegna(); } }, '⇄'));
@@ -13775,7 +13795,7 @@ function sezioneCicloProduttivo(o, art, poi, opts) {
             el('span', { class:'mono', style:'font-size:11px;text-align:right;font-weight:700;color:' + (fatto ? 'var(--grn)' : 'var(--or)') + ';' },
               fatto ? '✓ ' + (rep ? 'portato' : 'dato') : nfIT(v.resta)),
             el('span', { class:'sub', style:'font-size:11px;' }, v.riga.um || ''),
-            el('span', { class:'sub', style:'font-size:11px;' }, tipoMateriale(v.riga) || '—'), el('span'));
+            cellaTipoMateriale(tipoMateriale(v.riga)), el('span'));
           daDare.slice().sort(ord).forEach(v => lista.append(riga(v, false)));
           if (!daDare.length) lista.append(el('div', { class:'sub', style:'font-size:11px;padding:6px 0;color:var(--grn);' },
             '✓ Tutti i materiali sono ' + (rep ? 'stati portati in reparto.' : 'stati consegnati al terzista.')));
@@ -17280,16 +17300,8 @@ function schedaProdottoParti(a, opts) {
     const celleTipo = [];
     const disegnaTipo = (cella, r) => {
       const t = tipoRiga(r);
-      cella.replaceChildren(!t ? el('span', { class:'sub', style:'font-size:11px;' }, '—')
-        : t === 'MAC' ? el('span', {
-            // Stesso giallo del badge dei sottoassiemi (7 set, Nico: "fallo
-            // giallo come i sottoinsiemi, non si vede bene altrimenti").
-            style:'color:var(--acc);font-weight:700;white-space:nowrap;'
-              + 'border:1px solid var(--acc);border-radius:3px;padding:0 4px;font-size:10px;',
-            title: 'MAC = materiale di consumo (minuteria).\nResta nella lista della riga d’ordine, perché chi lavora lo deve vedere, '
-              + 'ma NON entra nel fabbisogno e non si ordina per riga d’ordine.'
-              + '\n\nTipo dalla scheda del codice (anagrafica).' }, 'MAC')
-        : el('span', { title: 'Tipo dalla scheda del codice (anagrafica)' }, badgeTipoArticolo(t)));
+      // MAC giallo come il badge dei sottoassiemi (7 set, Nico): `cellaTipoMateriale`.
+      cella.replaceChildren(cellaTipoMateriale(t));
     };
     distWrap.append(notaConsumo);
     aggiornaNotaConsumo();
@@ -22872,14 +22884,13 @@ function openOperazioneModal(o, opts) {
     // dal 24 nov decide il codice (clNostro). La colonna materiali_da_ddt resta a
     // database e non la legge nessuno.
 
-    const COL = 'display:grid;grid-template-columns:minmax(150px,1.1fr) minmax(140px,1.4fr) '
-      // ⚠ L'ultima colonna sta in `fr` e non in `auto`. Ogni riga e' una
+    // ⚠ L'ultima colonna (Stato) sta in `fr` e non in `auto`. Ogni riga e' una
       // griglia a se: con `auto` la riga che aveva lo stato lungo ("mancano 5 ·
       // in ritardo dal ... · OF ...") si allargava l'ultima colonna e
       // stringeva le prime, e le colonne non stavano in colonna — si vedeva
       // sulle righe di lavorazione, che hanno lo stato piu' lungo di tutti.
       // Con `fr` ogni riga risolve alla stessa larghezza e la tabella e' dritta.
-      + '70px 90px 44px minmax(160px,1.2fr);gap:10px;align-items:baseline;';
+    // Colonne come le fasi (`colonneMateriali`, 17 dic).
     const et = (t, alt) => el('span', { class:'sub',
       style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;' + (alt || '') }, t);
     // DATI E RESTANO (23 nov, Nico su 00385/0050): quanto e' gia' stato dato a
@@ -22908,13 +22919,11 @@ function openOperazioneModal(o, opts) {
       if (!datoChi.has(k)) datoChi.set(k, new Set());
       datoChi.get(k).add(eReparto(x.terzista_id) ? 'reparto' : nomeAziendaDi(x.terzista_id));
     }));
-    // GIACENZA A COLPO D'OCCHIO (23 nov, Nico): la giacenza del codice in sede,
-    // dai movimenti reali se allineati, altrimenti da Alnus (Specchio o
-    // Fabbisogno). Sempre visibile; null = non la sappiamo.
-    const giacDi = giacenzaScaffaleFn();
+    // La colonna Giacenza (23 nov) e' TOLTA il 17 dic (Nico: "tanto la vedo
+    // cliccando sulla riga"): al suo posto il Tipo, dopo l'UM come nelle fasi.
     // ✉ TOLTA DALLA RIGA (9 dic, Nico): il contatto al fornitore sta nella scheda del
     // codice (clic sulla riga), col «✉ Contatta» in testata.
-    const COLR = COL.replace('70px 90px 44px', conResto ? '70px 80px 70px 70px 80px 44px' : '70px 90px 80px 44px');
+    const COLR = colonneMateriali(conResto ? 3 : 1, 'minmax(160px,1.2fr)') + 'align-items:baseline;';
     listaBox.append(el('div', { style: COLR + 'padding-bottom:4px;border-bottom:1px solid var(--brd);' },
       et('Codice'), et('Descrizione'), et('Per pz', 'text-align:right;'),
       et('Necessari', 'text-align:right;'),
@@ -22922,9 +22931,7 @@ function openOperazioneModal(o, opts) {
           title:'Già dato ai terzisti o portato in reparto per questa riga d’ordine' }, 'Dati'),
         el('span', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;text-align:right;',
           title:'Quanto la riga d’ordine chiede ancora allo scaffale: necessari − dati, mai più di quanto chiedono i pezzi ancora da fare' }, 'Restano')] : []),
-      el('span', { class:'sub', style:'font-size:10px;text-transform:uppercase;letter-spacing:.08em;text-align:right;',
-        title:'Giacenza del codice in sede (' + giacDi.fonte + '), per tutte le righe d’ordine: lo stato dice quanta ne tocca a questa' }, 'Giacenza'),
-      et('UM'), et('Stato')));
+      et('UM'), et('Tipo'), et('Stato')));
 
     const celleStato = new Map();
     // Il tipo sta sulla RIGA salvata, non sul codice: qui sotto si gira per
@@ -22980,10 +22987,8 @@ function openOperazioneModal(o, opts) {
         ...(conResto ? [
           el('span', { class:'mono', style:'font-size:11px;text-align:right;color:' + (dR > 0 ? 'var(--or)' : 'var(--mut)') + ';' }, dR > 0 ? nf(dR) : '—'),
           el('span', { class:'mono', style:'font-size:11px;text-align:right;font-weight:700;' + (rR > 0 ? '' : 'color:var(--mut);') }, rR > 0 ? nf(rR) : '0')] : []),
-        (() => { const g = giacDi.di(r.codice);
-          return el('span', { class:'mono', style:'font-size:11px;text-align:right;color:' + (g == null ? 'var(--mut)' : g <= 0 ? 'var(--red)' : 'var(--txt)') + ';' },
-            g == null ? '—' : nf(g), g == null ? '' : notaRiservato(r.codice, r.um)); })(),
         el('span', { class:'sub', style:'font-size:11px;' }, r.um || ''),
+        cellaTipoMateriale(tipoMateriale(r)),
         stato);
     });
 
