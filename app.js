@@ -10834,13 +10834,40 @@ function stampaOrdineFornitore(of, finestra) {
       + '<td class="d">' + esc(dataRiga(r)) + '</td>'
       + '<td class="e">' + (r.prezzo == null ? 'da definire' : esc(euro(r.prezzo, 5))) + '</td>'
       + '<td class="e"><b>' + esc(euro(r.totale)) + '</b></td></tr>').join('')
-    : righe.map(r => '<tr><td class="c">' + esc(r.etichetta)
-      + (r.rif_cliente ? '<span class="s">Rif. cliente ' + esc(r.rif_cliente) + '</span>' : '') + '</td>'
-      + '<td><b>' + esc(r.articolo) + '</b><span class="s">' + esc(r.descrizione) + '</span></td>'
-      + '<td class="q">' + esc(nfIT(r.pezzi)) + '</td>'
-      + '<td class="d">' + esc(dataRiga(r)) + '</td>'
-      + '<td class="e">' + (r.prezzo_pz == null ? 'da definire' : esc(euro(r.prezzo_pz, 5))) + '</td>'
-      + '<td class="e"><b>' + esc(euro(r.totale)) + '</b></td></tr>').join('');
+    : corpoTerzista();
+  // CONTO LAVORAZIONE RAGGRUPPATO (17 dic, Nico: "raggruppa per prodotto e data in stampa,
+  // riga d'ordine lo sposterei a destra, fra Prodotto che diventa la prima colonna e i
+  // pezzi"). Solo la carta: nell'ordine ogni riga d'ordine resta una riga (rientri). Per
+  // prodotto + consegna: con una riga d'ordine sola una riga; con piu' righe una testata
+  // (prodotto, N righe d'ordine, pezzi e totale del gruppo) e sotto una riga per riga
+  // d'ordine, cosi' il terzista vede il totale E la divisione.
+  function corpoTerzista() {
+    const prezzo = (r) => r.prezzo_pz == null ? 'da definire' : esc(euro(r.prezzo_pz, 5));
+    const rigaOrd = (r) => esc(r.etichetta) + (r.rif_cliente ? '<span class="s">Rif. cliente ' + esc(r.rif_cliente) + '</span>' : '');
+    const prodotto = (r) => '<b>' + esc(r.articolo) + '</b><span class="s">' + esc(r.descrizione) + '</span>';
+    const gruppi = [];
+    righe.slice().sort((x, y) => String(x.articolo || '').localeCompare(String(y.articolo || ''), 'it', { numeric: true })
+      || String(consegnaRigaOf(of, x) || '9999').localeCompare(String(consegnaRigaOf(of, y) || '9999')))
+      .forEach(r => { const k = String(r.articolo || '') + '|' + (consegnaRigaOf(of, r) || '');
+        const g = gruppi[gruppi.length - 1];
+        if (g && g.k === k) g.righe.push(r); else gruppi.push({ k, righe: [r] }); });
+    return gruppi.map(g => {
+      const r0 = g.righe[0];
+      if (g.righe.length === 1) return '<tr><td>' + prodotto(r0) + '</td><td class="c">' + rigaOrd(r0) + '</td>'
+        + '<td class="q">' + esc(nfIT(r0.pezzi)) + '</td><td class="d">' + esc(dataRiga(r0)) + '</td>'
+        + '<td class="e">' + prezzo(r0) + '</td><td class="e"><b>' + esc(euro(r0.totale)) + '</b></td></tr>';
+      const pz = g.righe.reduce((t, r) => t + (Number(r.pezzi) || 0), 0);
+      const tot = g.righe.reduce((t, r) => t + (Number(r.totale) || 0), 0);
+      const senza = g.righe.some(r => r.totale == null);
+      const sotto = 'style="border-top:none;padding-top:1px;padding-bottom:1px;color:#555;"';
+      return '<tr><td>' + prodotto(r0) + '</td><td class="c"><span class="s">' + g.righe.length + ' righe d’ordine</span></td>'
+        + '<td class="q"><b>' + esc(nfIT(pz)) + '</b></td><td class="d">' + esc(dataRiga(r0)) + '</td>'
+        + '<td class="e"></td><td class="e"><b>' + esc(euro(tot)) + '</b>' + (senza ? '<span class="s">senza le righe da definire</span>' : '') + '</td></tr>'
+        + g.righe.map(r => '<tr><td ' + sotto + '></td><td class="c" ' + sotto + '>' + rigaOrd(r) + '</td>'
+          + '<td class="q" ' + sotto + '>' + esc(nfIT(r.pezzi)) + '</td><td class="d" ' + sotto + '></td>'
+          + '<td class="e" ' + sotto + '>' + prezzo(r) + '</td><td class="e" ' + sotto + '>' + esc(euro(r.totale)) + '</td></tr>').join('');
+    }).join('');
+  }
   const operatore = state.profile && state.profile.nome ? state.profile.nome : '';
   const consegna = consegneOfInBreve(of);
   return stampaCartaCablotec({
@@ -10856,7 +10883,7 @@ function stampaOrdineFornitore(of, finestra) {
     colonne: acq
       ? [{ t: 'Codice', w: '19%' }, { t: 'Descrizione' }, { t: 'Q.tà', w: '8%', cls: 'q' }, { t: 'U.M.', w: '6%' },
         { t: 'Consegna', w: '11%' }, { t: '€/unità', w: '11%', cls: 'q' }, { t: 'Totale', w: '12%', cls: 'q' }]
-      : [{ t: 'Riga d’ordine', w: '23%' }, { t: 'Prodotto' }, { t: 'Pezzi', w: '8%', cls: 'q' },
+      : [{ t: 'Prodotto' }, { t: 'Riga d’ordine', w: '22%' }, { t: 'Pezzi', w: '8%', cls: 'q' },
         { t: 'Consegna', w: '11%' }, { t: '€/pz', w: '11%', cls: 'q' }, { t: 'Totale', w: '13%', cls: 'q' }],
     righe: corpo,
     piede: '<div class="tot"><span class="lab">Totale ordine' + (daDef ? ' (righe senza prezzo escluse)' : '') + '</span><b>' + esc(euro(totale)) + '</b></div>'
