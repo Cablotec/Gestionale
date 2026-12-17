@@ -4908,8 +4908,8 @@ function righeArticoli() {
       fornitore: '', attivo: true, prodotto: null, soloMov: true });
     else if (x.soloMov) { if (m.descrizione) x.descrizione = m.descrizione; if (m.um) x.um = m.um; }
   });
-  // ULTIMO FORNITORE (15 dic, al posto dell'abituale): dall'ultimo OF d'acquisto.
-  per.forEach(x => { const uf = ultimoFornitoreInfo(x.codice); x.fornitore = uf ? uf.nome : ''; x.ufTit = uf ? ultimoFornitoreTitolo(uf) : ''; });
+  // FORNITORE PROPOSTO (17 dic, era l'ultimo fornitore): `fornitoreProposto`, come Genera OF.
+  per.forEach(x => { const uf = fornitoreProposto(x.codice); x.fornitore = uf ? uf.nome : ''; x.ufFonte = fornitorePropostoFonte(uf); x.ufTit = fornitorePropostoTitolo(uf); });
   return [...per.values()];
 }
 function renderArticoli(root) {
@@ -4968,9 +4968,11 @@ function renderArticoli(root) {
         etTipo(r) ? badgeTipoArticolo(etTipo(r)) : '',
         r.attivo ? '' : el('span', { class:'badge bgry' }, 'disatt.')) },
     { k:'um', t:'UM', ord: r => r.um, cella: r => el('span', { class:'sub', style:'font-size:11px;' }, r.um || '') },
-    { k:'fornitore', t:'Ultimo fornitore', ord: r => String(r.fornitore).toUpperCase(),
-      cella: r => el('span', { class:'sub', style:'display:block;font-size:11px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;',
-        title: r.ufTit || '' }, r.fornitore || '') },
+    { k:'fornitore', t:'Fornitore', ord: r => String(r.fornitore).toUpperCase(),
+      tit:'Fornitore proposto: quello dell’ultimo OF d’acquisto; mai ordinato, quello dei Codici fornitore',
+      cella: r => el('div', { style:'max-width:200px;', title: r.ufTit || '' },
+        el('span', { class:'sub', style:'display:block;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, r.fornitore || ''),
+        r.ufFonte ? el('span', { class:'sub', style:'display:block;font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);' }, r.ufFonte) : '') },
     { k:'libero', t:'Libero', tr:true, num:true, giuInizio:true, ord: r => tre(r).libero,
       tit:'Quello che lo scaffale ha per tutti', cella: r => numCella(tre(r).libero) },
     { k:'wip', t:'WIP', tr:true, num:true, giuInizio:true, ord: r => tre(r).wip,
@@ -8066,21 +8068,13 @@ function daOrdinarePerFornitore(escludiId) {
     r.ofAperti = ap ? ap.ordini.filter(x => x.aperto > 0).map(x => x.serie + ' ' + x.numero + '/' + x.anno) : [];
     r.qta = Math.max(0, +(r.daOrdinare - r.inOf).toFixed(6));
     if (!(r.qta > 0)) { coperti.push(r); return; }
-    const uf = ultimoFornitoreInfo(r.codice) || fornitoreDaCodiciFornitore(r.codice);
+    const uf = fornitoreProposto(r.codice);
     if (!uf) { senza.push(r); return; }
     if (!per.has(uf.id)) per.set(uf.id, []);
     per.get(uf.id).push(r);
   });
   per.forEach(l => l.sort((a, b) => a.codice.localeCompare(b.codice, 'it', { numeric: true })));
   return { per, senza, coperti };
-}
-// Codice mai in un OF d'acquisto: il fornitore dei suoi CODICI FORNITORE (scheda articolo)
-// (17 dic, Nico su SP-TF4086893_CAP: "ho messo il codice fornitore"). Piu' fornitori:
-// l'ultimo aggiunto. { id } o null.
-function fornitoreDaCodiciFornitore(codice) {
-  const l = codiciFornitoreDi(codice).filter(x => x.azienda_id)
-    .sort((a, b) => String(b.creato_il || '').localeCompare(String(a.creato_il || '')));
-  return l.length ? { id: l[0].azienda_id, nome: nomeAziendaDi(l[0].azienda_id) || '' } : null;
 }
 // RIGHE DA ORDINARE PER RIGA D'ORDINE CLIENTE (17 dic, Nico: "dividere righe da ordinare
 // relativamente alle richieste degli ordini clienti in cui mancano"). Il codice da ordinare
@@ -8413,7 +8407,7 @@ async function apriOrdineAcquisto(poi) {
   v.corpo.append(
     el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
       'Ricrea qui l’ordine emesso in Alnus, col suo numero. '
-      + 'Scegliendo il fornitore compaiono i codici «da ordinare» di Materiali che hanno lui come ultimo fornitore (ultimo OF d’acquisto), col prezzo dell’ultimo ordine, '
+      + 'Scegliendo il fornitore compaiono i codici «da ordinare» di Materiali che hanno lui come fornitore (ultimo OF d’acquisto; mai ordinato: i Codici fornitore), col prezzo dell’ultimo ordine, '
       + 'meno quanto è già negli OF emessi qui e non ancora arrivato.'
       + (coperti.length ? ' ' + coperti.length + (coperti.length === 1 ? ' codice da ordinare è' : ' codici da ordinare sono') + ' già tutti in un OF aperto.' : '')
       + (senza.length ? ' ' + senza.length + (senza.length === 1 ? ' codice da ordinare non ha' : ' codici da ordinare non hanno')
@@ -8700,28 +8694,85 @@ async function apriOfMassivi(poi) {
       if (!g || g.codice !== r.codice) { g = { codice: r.codice, righe: [] }; b.gruppi.push(g); }
       g.righe.push(r);
     });
-    b.gruppi.forEach(g => {
-      const r0 = g.righe[0];
-      const inP = el('input', { type:'text', inputmode:'decimal', class:'mono', placeholder:'da scrivere',
-        style:'font-size:12px;text-align:right;width:96px;box-sizing:border-box;',
-        title:'€/unità per tutte le righe di questo codice',
-        value: prezzoOk(r0) ? String(r0.prezzo).replace('.', ',') : '' });
-      const ultimo = r0.ultimo ? 'ultimo ' + cartaEuro(r0.ultimo.prezzo, 5) + ' · ' + r0.ultimo.numero + ' del ' + fmtIT(String(r0.ultimo.data).slice(0, 10))
-        : 'prezzo mai pagato';
-      const inOf = r0.notaCod && /già in/.test(r0.notaCod) ? r0.notaCod.replace(/^da ordinare [^·]*· /, '') : '';
-      g.testa = el('div', { style:'display:flex;gap:10px;align-items:center;padding:8px 0 3px;border-top:1px solid var(--brd);font-size:12px;' },
-        el('span', { class:'mono', style:'font-weight:700;white-space:nowrap;' }, r0.codice),
-        el('span', { style:'min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', title: r0.descrizione || '' }, r0.descrizione || '—'),
-        codiceFornitoreDi(b.az.id, r0.codice) ? el('span', { class:'mono', style:'font-size:11px;white-space:nowrap;', title:'Codice del fornitore (scheda articolo)' }, 'suo cod. ' + codiceFornitoreDi(b.az.id, r0.codice)) : '',
-        el('span', { class:'sub', style:'font-size:11px;white-space:nowrap;' }, (r0.um || '') + (inOf ? ' · ' + inOf : '') + ' · ' + ultimo),
-        el('span', { class:'sub', style:'font-size:11px;' }, '€/' + (r0.um || 'unità')), inP);
-      b.corpo.append(g.testa);
-      g.righe.slice().forEach(r => creaRigaAcq(b, g, r, null));
-      inP.oninput = () => { const n = numeroDaTesto(inP.value); inP.style.color = n != null && isNaN(n) ? 'var(--red)' : '';
-        g.righe.forEach(r => { r.prezzo = n; r.segna(); }); aggiornaKpi(); };
-    });
+    b.gruppi.forEach(g => creaGruppo(b, g));
     b.card = el('div', { class:'card', style:'padding:8px 12px;margin-bottom:8px;' }, testataBozza(b, false), b.corpo);
     return b.card;
+  };
+  // La testata di un codice e le sue righe, in fondo alla bozza `b`.
+  const creaGruppo = (b, g) => {
+    const r0 = g.righe[0];
+    // CAMBIA FORNITORE (17 dic, Nico): il codice intero (anche le consegne divise) passa
+    // alla bozza di un altro fornitore, col suo ultimo prezzo.
+    const selF = selFornitoreCodice(r0.codice, b.az.id);
+    selF.onchange = () => spostaGruppo(b, g, selF.value);
+    const inP = el('input', { type:'text', inputmode:'decimal', class:'mono', placeholder:'da scrivere',
+      style:'font-size:12px;text-align:right;width:96px;box-sizing:border-box;',
+      title:'€/unità per tutte le righe di questo codice',
+      value: prezzoOk(r0) ? String(r0.prezzo).replace('.', ',') : '' });
+    const ultimo = r0.ultimo ? 'ultimo ' + cartaEuro(r0.ultimo.prezzo, 5) + ' · ' + r0.ultimo.numero + ' del ' + fmtIT(String(r0.ultimo.data).slice(0, 10))
+      : 'prezzo mai pagato';
+    const inOf = r0.notaCod && /già in/.test(r0.notaCod) ? r0.notaCod.replace(/^da ordinare [^·]*· /, '') : '';
+    g.testa = el('div', { style:'display:flex;gap:10px;align-items:center;padding:8px 0 3px;border-top:1px solid var(--brd);font-size:12px;' },
+      el('span', { class:'mono', style:'font-weight:700;white-space:nowrap;' }, r0.codice),
+      el('span', { style:'min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', title: r0.descrizione || '' }, r0.descrizione || '—'),
+      selF,
+      codiceFornitoreDi(b.az.id, r0.codice) ? el('span', { class:'mono', style:'font-size:11px;white-space:nowrap;', title:'Codice del fornitore (scheda articolo)' }, 'suo cod. ' + codiceFornitoreDi(b.az.id, r0.codice)) : '',
+      el('span', { class:'sub', style:'font-size:11px;white-space:nowrap;' }, (r0.um || '') + (inOf ? ' · ' + inOf : '') + ' · ' + ultimo),
+      el('span', { class:'sub', style:'font-size:11px;' }, '€/' + (r0.um || 'unità')), inP);
+    b.corpo.append(g.testa);
+    g.righe.slice().forEach(r => creaRigaAcq(b, g, r, null));
+    inP.oninput = () => { const n = numeroDaTesto(inP.value); inP.style.color = n != null && isNaN(n) ? 'var(--red)' : '';
+      g.righe.forEach(r => { r.prezzo = n; r.segna(); }); aggiornaKpi(); };
+  };
+  // La tendina del fornitore di un codice: prima i proposti (ultimo OF, Codici fornitore),
+  // poi tutti gli altri fornitori attivi. `attuale` = la bozza dove sta ('' = nessuna).
+  const selFornitoreCodice = (codice, attuale) => {
+    const sel = el('select', { style:'font-size:11px;max-width:190px;', title:'Fornitore di questo codice: cambialo e il codice passa alla sua bozza, col suo ultimo prezzo',
+      onclick: (e) => e.stopPropagation() });
+    const prop = new Map();
+    const uf = ultimoFornitoreInfo(codice);
+    if (uf) prop.set(uf.id, (uf.nome || nomeAziendaDi(uf.id) || '—') + ' · ultimo ' + uf.numero);
+    (mappaCodiciFornitore().get(chiaveCodice(codice)) || []).forEach(x => { if (!prop.has(x.azienda_id))
+      prop.set(x.azienda_id, (nomeAziendaDi(x.azienda_id) || '—') + (x.codice_fornitore ? ' · suo cod. ' + x.codice_fornitore : ' · cod. fornitore')); });
+    if (attuale && !prop.has(attuale)) prop.set(attuale, nomeAziendaDi(attuale) || '—');
+    if (!attuale) sel.append(el('option', { value:'' }, '— scegli il fornitore —'));
+    if (prop.size) sel.append(el('optgroup', { label:'Proposti' }, ...[...prop.entries()].map(([id, t]) => el('option', { value: id }, t))));
+    const altri = (state.aziende || []).filter(a => a.attivo !== false && a.is_fornitore && !prop.has(a.id))
+      .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'it'));
+    if (altri.length) sel.append(el('optgroup', { label:'Altri fornitori' }, ...altri.map(a => el('option', { value: a.id }, a.nome))));
+    sel.value = attuale || '';
+    return sel;
+  };
+  // Mette il gruppo `g` (righe gia' fatte) nella bozza del fornitore `id`, creandola se manca.
+  const fineBozze = el('div');
+  let vuotoAcq = null;
+  const mettiInBozza = (id, g) => {
+    let a = bozze.find(x => x.az.id === id);
+    if (!a) {
+      a = { az: (state.aziende || []).find(z => z.id === id) || { id, nome: nomeAziendaDi(id) }, scelta: false, righe: [] };
+      bozze.push(a);
+      fineBozze.before(blocco(a));
+      if (vuotoAcq) vuotoAcq.remove();
+    }
+    const ul = ultimoPrezzoAcquisto(id, g.codice, null);
+    g.righe.forEach(r => { r.ultimo = ul; r.prezzo = ul ? ul.prezzo : null; });
+    a.righe.push(...g.righe); a.gruppi.push(g);
+    creaGruppo(a, g);
+    a.aperta = true;
+    allineaFornitore(a);
+    return a;
+  };
+  const spostaGruppo = (da, g, id) => {
+    if (!id || id === da.az.id) return;
+    g.testa.remove();
+    g.righe.forEach(r => { r.nodi.forEach(n => n.remove()); const k = dateRighe.findIndex(d => d.r === r); if (k >= 0) dateRighe.splice(k, 1); });
+    da.gruppi.splice(da.gruppi.indexOf(g), 1);
+    da.righe = da.righe.filter(r => !g.righe.includes(r));
+    if (!da.righe.length) { da.card.remove(); bozze.splice(bozze.indexOf(da), 1); }
+    else allineaFornitore(da);
+    const a = mettiInBozza(id, g);
+    disegnaFiltro();
+    toast(g.codice + ' passato a ' + a.az.nome, 'ok');
   };
   // Il blocco di un terzista, come l'acquisto (17 dic, Nico: "sistema anche le righe dei
   // terzisti"): per PRODOTTO una testata (codice, descrizione, quante righe d'ordine) e
@@ -8886,24 +8937,43 @@ async function apriOfMassivi(poi) {
   const msg = el('span', { class:'sub', style:'margin-right:auto;font-size:12px;' });
   const ok = el('button', { class:'btnp' }, 'Emetti');
   v.corpo.append(el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
-    'Una bozza per ogni ultimo fornitore (quello dell’ultimo OF d’acquisto del codice; mai ordinato: il fornitore dei suoi codici fornitore), con i codici «da ordinare» di Materiali (di tutte le righe d’ordine) meno quanto è già negli OF emessi qui e non ancora arrivato, diviso fra le righe d’ordine in cui manca: consegna proposta 6 settimane prima della loro (mai prima di oggi); «＋» divide una riga su più date. Nell’OF stampato stesso codice e stessa consegna = una riga sola. '
+    'Una bozza per fornitore: quello dell’ultimo OF d’acquisto del codice (mai ordinato: quello dei suoi Codici fornitore), e lo cambi dalla tendina accanto al codice. Dentro, i codici «da ordinare» di Materiali (di tutte le righe d’ordine) meno quanto è già negli OF emessi qui e non ancora arrivato, diviso fra le righe d’ordine in cui manca: consegna proposta 6 settimane prima della loro (mai prima di oggi); «＋» divide una riga su più date. Nell’OF stampato stesso codice e stessa consegna = una riga sola. '
     + 'Clic sul fornitore per aprire le righe: correggi quantità e prezzi, togli righe o fornitori interi. I filtri nascondono soltanto: si emette tutto quello che è spuntato. '
     + '⚠ Regge solo se gli OF d’acquisto si fanno qui e non anche in Alnus.'
     + (state.movimenti == null ? ' I DDT non si sono potuti leggere: gli OF emessi si tolgono interi, anche la parte forse già arrivata.' : '')));
   if (bozze.length || bozzeT.length) v.corpo.append(barra, FILTRI.length > 1 ? kpis : '', barraSpunte);
   if (prova) secAcq.append(titoloSez('Acquisto'));
-  if (!bozze.length) secAcq.append(el('div', { class:'empty' }, 'Nessun codice da ordinare con un ultimo fornitore'
-    + (coperti.length ? ' (' + coperti.length + ' già tutti in un OF aperto).' : '.')));
+  if (!bozze.length) { vuotoAcq = el('div', { class:'empty' }, 'Nessun codice da ordinare con un fornitore'
+    + (coperti.length ? ' (' + coperti.length + ' già tutti in un OF aperto).' : '.')); secAcq.append(vuotoAcq); }
   else secAcq.append(...bozze.map(blocco));
+  secAcq.append(fineBozze);
   if (senza.length) {
-    const lista = el('div', { style:'display:none;margin-top:6px;' }, ...senza.map(r => el('div', { style:'font-size:12px;padding:2px 0;' },
-      el('span', { class:'mono', style:'font-weight:700;' }, r.codice), ' ', r.descrizione || '', el('span', { class:'sub' }, ' · ' + notaDaOrdinare(r)))));
-    const apri = el('button', { type:'button', class:'btnsm', onclick: () => { const vis = lista.style.display === 'none';
-      lista.style.display = vis ? '' : 'none'; apri.textContent = (vis ? '▾ ' : '▸ ') + testoSenza; } });
-    const testoSenza = senza.length + (senza.length === 1 ? ' codice da ordinare senza' : ' codici da ordinare senza')
-      + ' fornitore (mai in un OF d’acquisto, nessun codice fornitore): ordinali a mano';
-    apri.textContent = '▸ ' + testoSenza;
-    secAcq.append(el('div', { style:'margin-top:6px;padding:8px 10px;border:1px solid var(--or);border-radius:8px;' }, apri, lista));
+    // SENZA FORNITORE (17 dic, Nico): si sceglie qui il fornitore e il codice passa alla
+    // sua bozza, diviso fra le righe d'ordine come gli altri.
+    let restano = senza.length;
+    const testoSenza = () => restano + (restano === 1 ? ' codice da ordinare senza' : ' codici da ordinare senza')
+      + ' fornitore (mai in un OF d’acquisto, nessun codice fornitore): scegli il fornitore e passa alla sua bozza';
+    const lista = el('div', { style:'display:none;margin-top:6px;' }, ...senza.map(x => {
+      const sel = selFornitoreCodice(x.codice, '');
+      const riga = el('div', { style:'display:flex;gap:8px;align-items:center;font-size:12px;padding:2px 0;' },
+        el('span', { class:'mono', style:'font-weight:700;white-space:nowrap;' }, x.codice),
+        el('span', { style:'min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, x.descrizione || '',
+          el('span', { class:'sub' }, ' · ' + notaDaOrdinare(x))), sel);
+      sel.onchange = () => { if (!sel.value) return;
+        const righe = righeFornitore(sel.value, [x]);
+        righe.forEach(r => { if (!r.clienti || !r.clienti.size) r.clienti = clientiCodice.get(chiaveCodice(r.codice)) || new Set(); });
+        const a = mettiInBozza(sel.value, { codice: x.codice, righe });
+        riga.remove(); restano--;
+        if (!restano) boxSenza.remove(); else apri.textContent = '▾ ' + testoSenza();
+        disegnaFiltro();
+        toast(x.codice + ' passato a ' + a.az.nome, 'ok'); };
+      return riga;
+    }));
+    const apri = el('button', { type:'button', class:'btnsm', style:'white-space:normal;text-align:left;', onclick: () => { const vis = lista.style.display === 'none';
+      lista.style.display = vis ? '' : 'none'; apri.textContent = (vis ? '▾ ' : '▸ ') + testoSenza(); } });
+    apri.textContent = '▸ ' + testoSenza();
+    const boxSenza = el('div', { style:'margin-top:6px;padding:8px 10px;border:1px solid var(--or);border-radius:8px;' }, apri, lista);
+    secAcq.append(boxSenza);
   }
   if (coperti.length && bozze.length) secAcq.append(el('div', { class:'sub', style:'font-size:12px;margin-top:8px;' },
     coperti.length + (coperti.length === 1 ? ' codice da ordinare è' : ' codici da ordinare sono') + ' già tutti in un OF aperto: non proposti.'));
@@ -15320,9 +15390,40 @@ function mappaUltimiFornitori() {
   return map;
 }
 function ultimoFornitoreInfo(cod) { return mappaUltimiFornitori().get(chiaveCodice(cod)) || null; }
-function ultimoFornitoreDi(cod) { const x = ultimoFornitoreInfo(cod); return (x && x.nome) || null; }
-function ultimoFornitoreTitolo(x) {
-  return 'Ultimo fornitore di questo codice: ' + x.nome + ' (' + x.numero + (x.data ? ' del ' + fmtIT(String(x.data).slice(0, 10)) : '') + ')';
+// ⚠⚠ FORNITORE PROPOSTO (17 dic, Nico: "una sola regola per tutte le schermate"). UNA regola
+// per Fabbisogno, Articoli, Genera OF e Nuovo OF: l'ultimo OF d'acquisto del codice
+// (`fonte: 'of'`); mai ordinato = il fornitore dei suoi Codici fornitore (`fonte: 'codice'`;
+// piu' d'uno: l'ultimo aggiunto). { id, nome, fonte, numero?, data?, codiceFornitore? } o null.
+// Mappa dei codici fornitore per codice, rifatta quando cambia `state.codiciFornitore`.
+let _codForn = { src: null, n: -1, map: null };
+function mappaCodiciFornitore() {
+  const l = Array.isArray(state.codiciFornitore) ? state.codiciFornitore : [];
+  if (_codForn.map && _codForn.src === state.codiciFornitore && _codForn.n === l.length) return _codForn.map;
+  const map = new Map();
+  l.forEach(x => { const k = chiaveCodice(x && x.codice); if (!k || !x.azienda_id) return;
+    if (!map.has(k)) map.set(k, []); map.get(k).push(x); });
+  map.forEach(v => v.sort((a, b) => String(b.creato_il || '').localeCompare(String(a.creato_il || ''))));
+  _codForn = { src: state.codiciFornitore, n: l.length, map };
+  return map;
+}
+function fornitoreDaCodiciFornitore(codice) {
+  const l = mappaCodiciFornitore().get(chiaveCodice(codice));
+  if (!l || !l.length) return null;
+  return { id: l[0].azienda_id, nome: nomeAziendaDi(l[0].azienda_id) || '', fonte: 'codice',
+    codiceFornitore: String(l[0].codice_fornitore || '').trim() };
+}
+function fornitoreProposto(cod) {
+  const u = ultimoFornitoreInfo(cod);
+  return u ? Object.assign({ fonte: 'of' }, u) : fornitoreDaCodiciFornitore(cod);
+}
+function fornitorePropostoDi(cod) { const x = fornitoreProposto(cod); return (x && x.nome) || null; }
+// Da dove viene, in breve («ultimo OF 439/2026», «codice fornitore») e per esteso (titolo).
+function fornitorePropostoFonte(x) { return !x ? '' : x.fonte === 'codice' ? 'cod. fornitore' : 'ultimo ' + x.numero; }
+function fornitorePropostoTitolo(x) {
+  if (!x) return '';
+  if (x.fonte === 'codice') return 'Fornitore proposto: ' + x.nome + ' (mai ordinato: dai Codici fornitore della scheda'
+    + (x.codiceFornitore ? ', suo codice ' + x.codiceFornitore : '') + ')';
+  return 'Fornitore proposto: ' + x.nome + ' (ultimo OF d’acquisto ' + x.numero + (x.data ? ' del ' + fmtIT(String(x.data).slice(0, 10)) : '') + ')';
 }
 function matMancaDettaglio(m) {
   const alnus = matMancaAlnus(m);
@@ -15464,15 +15565,15 @@ function matColonne(nf, oggi, opDelGest, usiDi, apriChiudi) {
     // Il fornitore dell'OF; senza OF, l'ULTIMO fornitore del codice (15 dic, era
     // l'abituale) in grigio e dichiarato: non e' un ordine fatto.
     { k:'fornitore', t:'Fornitore',
-      ord: m => { const c = primaCons(m); return String((c && c.fornitore) || ultimoFornitoreDi(m.codice) || '').toUpperCase(); },
+      ord: m => { const c = primaCons(m); return String((c && c.fornitore) || fornitorePropostoDi(m.codice) || '').toUpperCase(); },
       cella: (m) => { const c = primaCons(m);
         const stile = 'display:block;font-size:11px;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
         if (c && c.fornitore) return el('span', { class:'sub', style: stile, title: c.fornitore }, c.fornitore);
-        const uf = ultimoFornitoreInfo(m.codice);
+        const uf = fornitoreProposto(m.codice);
         if (!uf) return el('span', { class:'sub', style: stile }, '—');
-        return el('div', { style:'max-width:150px;', title: ultimoFornitoreTitolo(uf) + ' · nessun OF in corso' },
+        return el('div', { style:'max-width:150px;', title: fornitorePropostoTitolo(uf) + ' · nessun OF in corso' },
           el('span', { style: stile + 'color:var(--mut);font-style:italic;' }, uf.nome),
-          el('span', { class:'sub', style:'font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);' }, 'ultimo')); } },
+          el('span', { class:'sub', style:'font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);' }, fornitorePropostoFonte(uf))); } },
     // (28 set, Nico) TUTTE le commesse che usano il codice, dalle nostre liste
     // congelate. Prima era solo la commessa che Alnus scrive accanto al codice
     // (`OdL Prossimo Impegno`): la PRIMA che lo consumera', non tutte — e le
@@ -15604,8 +15705,9 @@ function fabbColonne(nf, oggi) {
       cella: (m) => {
         const cons = mancanteConsegne(m);
         if (!cons.length) {
-          const uf = ultimoFornitoreInfo(m.codice);
-          return uf ? el('span', { style: sub + 'max-width:190px;font-style:italic;', title: ultimoFornitoreTitolo(uf) + ' · nessun OF in corso' }, uf.nome + ' (ultimo)')
+          const uf = fornitoreProposto(m.codice);
+          return uf ? el('span', { style: sub + 'max-width:190px;font-style:italic;', title: fornitorePropostoTitolo(uf) + ' · nessun OF in corso' },
+              uf.nome + ' (' + (uf.fonte === 'codice' ? 'cod. fornitore' : 'ultimo') + ')')
             : el('span', { style:'color:var(--mut);' }, '—');
         }
         const c = cons[0], tardi = c.data < oggi;
@@ -15747,7 +15849,7 @@ function renderFabbisogno(root) {
       righe = righe.filter(m => {
         const c = mancanteConsegne(m)[0];
         if ([m.codice, m.descrizione, m.um, m.tipo_parte, m.numero_op,
-          c && c.ordine, c && c.fornitore, ultimoFornitoreDi(m.codice)]
+          c && c.ordine, c && c.fornitore, fornitorePropostoDi(m.codice)]
           .some(v => String(v == null ? '' : v).toUpperCase().includes(q))) return true;
         return (codForn.get(String(m.codice || '').trim()) || []).some(cf =>
           cf.toUpperCase().includes(q) || (qc.length >= 3 && compatto(cf).includes(qc)));
