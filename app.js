@@ -8434,7 +8434,20 @@ async function apriOfMassivi(poi) {
   // soltanto: le spunte restano, e il riepilogo dice quante righe spuntate sono
   // nascoste; «Spunta solo quelle che vedi» allinea le spunte al filtro.
   // Ogni riga e ogni fornitore nascono UNA volta: il filtro cambia solo `display`.
-  const filtro = { cerca: '', cat: '', scade: '' };
+  const filtro = { cerca: '', cat: '', scade: '', cli: '' };
+  // CLIENTE (17 dic, Nico: "solo quello che botturi fa relativo al cliente JMA"): ogni riga
+  // sa i suoi clienti. Terzisti: il cliente della riga d'ordine. Acquisto: i clienti delle
+  // righe d'ordine aperte che hanno il codice nella lista materiali (come `usiArticolo`).
+  const clientiCodice = new Map();
+  (state.operazioni || []).forEach(o => {
+    if (o.stato === 'spedita' || o.stato === 'annullata' || !o.cliente_id || !Array.isArray(o.materiali)) return;
+    o.materiali.forEach(m => { const k = chiaveCodice(m.codice); if (!k) return;
+      if (!clientiCodice.has(k)) clientiCodice.set(k, new Set()); clientiCodice.get(k).add(o.cliente_id); });
+  });
+  bozze.forEach(b => b.righe.forEach(r => { r.clienti = clientiCodice.get(chiaveCodice(r.codice)) || new Set(); }));
+  bozzeT.forEach(b => b.righe.forEach(r => { const o = (state.operazioni || []).find(x => x.id === r.operazione_id);
+    r.clienti = new Set(o && o.cliente_id ? [o.cliente_id] : []); }));
+  const nomiClienti = (r) => [...r.clienti].map(id => nomeAziendaDi(id) || '').join(' ');
   const oggiIso = toLocalISO(new Date());
   const piu = (g) => { const d = new Date(); d.setDate(d.getDate() + g); return toLocalISO(d); };
   const compatto = (s) => String(s || '').toLowerCase().replace(/[\s\-_.\/]/g, '');
@@ -8443,8 +8456,7 @@ async function apriOfMassivi(poi) {
   const rigaVisibile = (r, b, ter) => {
     if (filtro.cat === 'acq' && ter) return false;
     if (filtro.cat === 'ter' && !ter) return false;
-    if (filtro.cat === 'senza_prezzo' && !senzaPrezzo(r, ter)) return false;
-    if (filtro.cat === 'senza_consegna' && r.consegna) return false;
+    if (filtro.cli && !r.clienti.has(filtro.cli)) return false;
     if (filtro.scade && !ter) return false;   // la scadenza c'e' solo sulle righe d'ordine dei terzisti
     if (filtro.scade) {
       const s = r.scadenza ? String(r.scadenza).slice(0, 10) : '';
@@ -8453,14 +8465,14 @@ async function apriOfMassivi(poi) {
     }
     if (filtro.cerca) {
       const q = filtro.cerca.toLowerCase(), qc = compatto(filtro.cerca);
-      const testo = [b.az.nome, r.codice, r.descrizione, r.etichetta, r.articolo, r.rif_cliente].filter(Boolean).join(' ');
+      const testo = [b.az.nome, r.codice, r.descrizione, r.etichetta, r.articolo, r.rif_cliente, nomiClienti(r)].filter(Boolean).join(' ');
       if (!testo.toLowerCase().includes(q) && !(qc && compatto(testo).includes(qc))) return false;
     }
     return true;
   };
   // «Stretto» = un filtro che sceglie righe dentro i fornitori: allora i fornitori
   // con righe visibili si aprono da soli (Acquisto/Terzisti scelgono fornitori interi).
-  const filtroStretto = () => !!(filtro.cerca || filtro.scade || filtro.cat === 'senza_prezzo' || filtro.cat === 'senza_consegna');
+  const filtroStretto = () => !!(filtro.cerca || filtro.scade || filtro.cli);
   const totGenEl = el('span', { style:'font-weight:700;' });
   const nascosteEl = el('span', { style:'color:var(--or);font-size:12px;' });
   const aggiornaTotali = () => {
@@ -8585,23 +8597,29 @@ async function apriOfMassivi(poi) {
     el('option', { value:'' }, 'Scadenza: tutte'), el('option', { value:'scadute' }, 'Già scadute'),
     el('option', { value:'7' }, 'Scade entro 7 giorni'), el('option', { value:'15' }, 'Scade entro 15 giorni'), el('option', { value:'30' }, 'Scade entro 30 giorni'));
   selScade.onchange = () => { filtro.scade = selScade.value; cambiaFiltro(); };
+  const nCli = new Map();
+  tutte().forEach(({ b }) => b.righe.forEach(r => r.clienti.forEach(id => nCli.set(id, (nCli.get(id) || 0) + 1))));
+  const selCli = el('select', { title:'Solo le righe di quel cliente (acquisto: i codici che servono alle sue righe d’ordine aperte)' },
+    el('option', { value:'' }, 'Cliente: tutti'),
+    ...[...nCli.entries()].map(([id, n]) => ({ id, n, nome: nomeAziendaDi(id) || '—' }))
+      .sort((a, b) => a.nome.localeCompare(b.nome, 'it'))
+      .map(c => el('option', { value: c.id }, c.nome + ' (' + c.n + ')')));
+  selCli.onchange = () => { filtro.cli = selCli.value; cambiaFiltro(); };
   const inCons = el('input', { type:'date', title:'Stessa consegna per tutte le righe spuntate e visibili' });
   inCons.onchange = () => { if (!inCons.value) return;
     dateRighe.forEach(d => { if (d.r.scelta && d.r.vis) { d.r.consegna = inCons.value; d.inp.value = inCons.value; } }); aggiornaKpi(); };
   const btnBarra = (t, fn, tit) => el('button', { type:'button', class:'btnsm', title: tit || '', onclick: fn }, t);
   const barra = el('div', { style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;' },
-    inCerca, bozzeT.length ? selScade : '',
+    inCerca, nCli.size ? selCli : '', bozzeT.length ? selScade : '',
     el('label', { class:'sub', style:'display:flex;gap:6px;align-items:center;font-size:12px;' }, 'Stessa consegna', inCons),
     btnBarra('▾ Apri tutti', () => { tutte().forEach(({ b }) => { b.aperta = true; }); disegnaFiltro(); }),
     btnBarra('▸ Chiudi tutti', () => { tutte().forEach(({ b }) => { b.aperta = false; }); disegnaFiltro(); }),
-    btnBarra('Azzera', () => { filtro.cerca = ''; filtro.cat = ''; filtro.scade = ''; inCerca.value = ''; selScade.value = ''; cambiaFiltro(); }, 'Toglie ricerca e filtri'));
+    btnBarra('Azzera', () => { filtro.cerca = ''; filtro.cat = ''; filtro.scade = ''; filtro.cli = ''; inCerca.value = ''; selScade.value = ''; selCli.value = ''; cambiaFiltro(); }, 'Toglie ricerca e filtri'));
 
   // I riquadri-filtro (come Fabbisogno): conteggio di righe, clic = solo quelle, di nuovo = tutte.
   const FILTRI = [
     { k:'acq', t:'Acquisto', n: () => bozze.reduce((s, b) => s + b.righe.length, 0), tip:'Solo gli OF d’acquisto' },
     { k:'ter', t:'Terzisti', n: () => bozzeT.reduce((s, b) => s + b.righe.length, 0), tip:'Solo gli ordini ai terzisti', solo: prova },
-    { k:'senza_prezzo', t:'Senza prezzo', n: () => tutte().reduce((s, { b, ter }) => s + b.righe.filter(r => senzaPrezzo(r, ter)).length, 0), tip:'Righe senza prezzo da scrivere' },
-    { k:'senza_consegna', t:'Senza consegna', n: () => tutte().reduce((s, { b }) => s + b.righe.filter(r => !r.consegna).length, 0), tip:'Righe senza data di consegna' },
   ].filter(f => f.solo !== false);
   const kpiDi = new Map();
   const kpis = el('div', { class:'kpis fabb-kpis' }, ...FILTRI.map(f => {
@@ -8617,20 +8635,26 @@ async function apriOfMassivi(poi) {
     kpiDi.forEach(({ d, kv, f }) => {
       const n = f.n();
       kv.textContent = String(n);
-      kv.style.color = (f.k === 'senza_prezzo' || f.k === 'senza_consegna') && n ? 'var(--or)' : '';
       d.classList.toggle('attiva', filtro.cat === f.k);
     });
   }
 
   const secAcq = el('div'), secTer = el('div');
   const vuotoFiltro = el('div', { class:'empty', style:'display:none;' }, 'Nessuna riga con questi filtri.');
-  const spuntaVisibili = btnBarra('Spunta solo quelle che vedi', () => {
+  // Spunta / togli quelle che vedi (17 dic, Nico: in alto, senza scorrere): toccano SOLO
+  // le righe visibili; le nascoste restano come sono (il riepilogo le conta).
+  const spuntaVisibili = (si) => {
     tutte().forEach(({ b }) => {
-      b.righe.forEach(r => { r.scelta = !!r.vis; r.cb.checked = r.scelta; r.segnaScelta(); });
-      b.scelta = b.righe.some(r => r.vis); b.cbF.checked = b.scelta; b.card.style.opacity = b.scelta ? '' : '.55';
+      b.righe.forEach(r => { if (r.vis) { r.scelta = si; r.cb.checked = si; r.segnaScelta(); } });
+      b.scelta = si ? (b.scelta || b.righe.some(r => r.vis)) : b.righe.some(r => r.scelta);
+      b.cbF.checked = b.scelta; b.card.style.opacity = b.scelta ? '' : '.55';
     });
     aggiornaTotali();
-  }, 'Toglie la spunta a tutto quello che il filtro nasconde e la mette a quello che vedi');
+  };
+  const barraSpunte = el('div', { style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:-2px 0 10px;font-size:13px;' },
+    btnBarra('☑ Spunta quelle che vedi', () => spuntaVisibili(true), 'Mette la spunta alle righe visibili; le nascoste restano come sono'),
+    btnBarra('☐ Togli quelle che vedi', () => spuntaVisibili(false), 'Toglie la spunta alle righe visibili; le nascoste restano come sono'),
+    el('span', { style:'margin-left:auto;' }, totGenEl, nascosteEl));
   // Filtro cambiato: le aperture a mano si dimenticano (col filtro stretto si aprono
   // da soli i fornitori con righe visibili; senza, tornano chiusi).
   function cambiaFiltro() { tutte().forEach(({ b }) => { b.aperta = undefined; }); disegnaFiltro(); }
@@ -8651,7 +8675,6 @@ async function apriOfMassivi(poi) {
     secAcq.style.display = (filtro.cat === 'ter' || (!bozze.some(b => b.card.style.display !== 'none') && (filtroStretto() || filtro.cat))) ? 'none' : '';
     secTer.style.display = (filtro.cat === 'acq' || (!bozzeT.some(b => b.card.style.display !== 'none') && (filtroStretto() || filtro.cat))) ? 'none' : '';
     vuotoFiltro.style.display = !visTot && (bozze.length || bozzeT.length) ? '' : 'none';
-    spuntaVisibili.style.display = (filtro.cerca || filtro.cat || filtro.scade) ? '' : 'none';
     aggiornaKpi();
     aggiornaTotali();
   }
@@ -8663,7 +8686,7 @@ async function apriOfMassivi(poi) {
     + 'Clic sul fornitore per aprire le righe: correggi quantità e prezzi, togli righe o fornitori interi. I filtri nascondono soltanto: si emette tutto quello che è spuntato. '
     + '⚠ Regge solo se gli OF d’acquisto si fanno qui e non anche in Alnus.'
     + (state.movimenti == null ? ' I DDT non si sono potuti leggere: gli OF emessi si tolgono interi, anche la parte forse già arrivata.' : '')));
-  if (bozze.length || bozzeT.length) v.corpo.append(barra, kpis);
+  if (bozze.length || bozzeT.length) v.corpo.append(barra, FILTRI.length > 1 ? kpis : '', barraSpunte);
   if (prova) secAcq.append(titoloSez('Acquisto'));
   if (!bozze.length) secAcq.append(el('div', { class:'empty' }, 'Nessun codice da ordinare con un ultimo fornitore'
     + (coperti.length ? ' (' + coperti.length + ' già tutti in un OF aperto).' : '.')));
@@ -8688,9 +8711,7 @@ async function apriOfMassivi(poi) {
     else secTer.append(...bozzeT.map(bloccoTerzista));
     v.corpo.append(secTer);
   }
-  v.corpo.append(vuotoFiltro,
-    el('div', { style:'display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:10px;font-size:13px;flex-wrap:wrap;' },
-      spuntaVisibili, el('span', {}, totGenEl, nascosteEl)));
+  v.corpo.append(vuotoFiltro);
   ok.onclick = async () => {
     const da = bozze.filter(b => b.scelta && b.righe.some(valido));
     const daT = bozzeT.filter(b => b.scelta && b.righe.some(validoT));
