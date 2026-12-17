@@ -8502,7 +8502,8 @@ async function apriOfMassivi(poi) {
   // Fuori dalla prova niente terzisti: se emetterli davvero si decide al cambio.
   const bozzeT = !prova ? [] : [...new Set((state.opFornitori || []).map(r => r.azienda_id).filter(id => id && !eReparto(id)))]
     .map(id => ({ az: (state.aziende || []).find(a => a.id === id) || { id, nome: nomeAziendaDi(id) }, scelta: true,
-      righe: commesseOrdinabiliTerzista(id).map(c => Object.assign(rigaOrdineTerzista(c, id), { consegna: null, scelta: true })) }))
+      righe: commesseOrdinabiliTerzista(id).map(c => { const cp = consegnaProposta(c, toLocalISO(new Date()));   // 6 settimane prima (17 dic)
+        return Object.assign(rigaOrdineTerzista(c, id), { consegna: cp.data, passata: cp.passata, scelta: true }); }) }))
     .filter(b => b.righe.length)
     .sort((a, b) => b.righe.length - a.righe.length || String(a.az.nome).localeCompare(String(b.az.nome), 'it'));
   const validoT = (r) => r.scelta && r.pezzi > 0;
@@ -8645,7 +8646,7 @@ async function apriOfMassivi(poi) {
       const inPz = el('input', { type:'text', inputmode:'decimal', value: r.pezzi ? nfIT(r.pezzi) : '', class:'mono', style:'font-size:12px;text-align:right;' });
       inPz.oninput = () => { const n = numeroDaTesto(inPz.value); r.pezzi = n == null || isNaN(n) ? 0 : n;
         inPz.style.color = n != null && isNaN(n) ? 'var(--red)' : ''; segna(); };
-      const inD = el('input', { type:'date', style:'font-size:12px;' });
+      const inD = el('input', { type:'date', style:'font-size:12px;', value: r.consegna || '' });
       inD.onchange = () => { r.consegna = inD.value || null; aggiornaKpi(); };
       dateRighe.push({ r, inp: inD });
       const inP = el('input', { type:'text', inputmode:'decimal', class:'mono', style:'font-size:12px;text-align:right;', placeholder:'da definire',
@@ -8654,6 +8655,7 @@ async function apriOfMassivi(poi) {
         inP.style.color = n != null && isNaN(n) ? 'var(--red)' : ''; segna(); aggiornaKpi(); };
       const sc = r.scadenza ? String(r.scadenza).slice(0, 10) : '';
       const note = [sc ? (sc < oggiIso ? '⚠ scaduta il ' : 'scade ') + fmtIT(sc) : 'senza scadenza',
+        r.passata && !(sc < oggiIso) ? '⚠ 6 settimane prima è già passato: proposta oggi' : '',
         r.fonte === 'commessa' ? 'prezzo da «€ ordine»' : r.fonte === 'prodotto' ? 'prezzo da scheda prodotto' : r.fonte === 'manuale' ? '' : 'prezzo da definire'].filter(Boolean).join(' · ');
       riga.append(r.cb,
         el('span', {}, el('span', { class:'mono', style:'font-weight:700;' }, r.etichetta),
