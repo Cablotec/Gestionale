@@ -13764,7 +13764,6 @@ function sezioneCicloProduttivo(o, art, poi, opts) {
     const verbo = (n) => (n === 1 ? (rep ? 'portato in reparto' : 'già consegnato') : (rep ? 'portati in reparto' : 'già consegnati'));
     if (nMat || nRich) {
       const dett = el('div', { style:'display:none;margin-top:8px;' });
-      let mostraDati = false;
       const etich = () => (dett.style.display === 'none' ? '▸ ' : '▾ ')
         + [nMat ? (daDare.length ? daDare.length + (daDare.length === 1 ? ' materiale' : ' materiali') + (rep ? ' da portare' : ' da dare') : 'materiali tutti ' + (rep ? 'portati' : 'consegnati'))
             + (dati.length && daDare.length ? ' · ' + dati.length + ' ' + verbo(dati.length) : '') : '',
@@ -13799,12 +13798,10 @@ function sezioneCicloProduttivo(o, art, poi, opts) {
           daDare.slice().sort(ord).forEach(v => lista.append(riga(v, false)));
           if (!daDare.length) lista.append(el('div', { class:'sub', style:'font-size:11px;padding:6px 0;color:var(--grn);' },
             '✓ Tutti i materiali sono ' + (rep ? 'stati portati in reparto.' : 'stati consegnati al terzista.')));
-          if (dati.length) {
-            if (mostraDati) dati.slice().sort(ord).forEach(v => lista.append(riga(v, true)));
-            lista.append(el('a', { href:'#', class:'sub', style:'display:inline-block;font-size:11px;margin-top:4px;',
-              onclick: (e) => { e.preventDefault(); mostraDati = !mostraDati; disegnaMat(); } },
-              (mostraDati ? 'Nascondi ' : 'Mostra ') + (dati.length === 1 ? 'quello ' : 'i ' + dati.length + ' ') + verbo(dati.length)));
-          }
+          // TUTTI SUBITO (17 dic, Nico: "niente nascondi [...] me li mostra tutti appena
+          // clicco. in alto per primi sempre i mancanti"): prima i da dare, poi i gia' dati
+          // (sbiaditi), senza il «Mostra i N gia' consegnati».
+          dati.slice().sort(ord).forEach(v => lista.append(riga(v, true)));
         };
         disegnaMat();
         dett.append(lista);
