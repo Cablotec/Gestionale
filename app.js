@@ -8613,6 +8613,27 @@ async function apriOfMassivi(poi) {
     if (senzaRiga > 0) pezzi.push('senza riga d’ordine (' + nfIT(senzaRiga) + ')');
     return pezzi.join(' — ');
   };
+  // STESSA DATA = UNA RIGA ANCHE DOPO (17 dic, Nico: "su stesso codice mettere la stessa
+  // data ma non mi unisce le righe"): cambiata una consegna (a mano o con «Stessa
+  // consegna»), le righe spuntate dello stesso codice con la stessa data diventano una:
+  // quantità sommate, righe d'ordine insieme. Le non spuntate restano a parte.
+  const unisciUguali = (b, g) => {
+    let unite = 0;
+    for (let i = 0; i < g.righe.length; i++) for (let j = i + 1; j < g.righe.length; j++) {
+      const a = g.righe[i], c = g.righe[j];
+      if (!a.consegna || a.consegna !== c.consegna || !a.scelta || !c.scelta) continue;
+      a.qta = +((Number(a.qta) || 0) + (Number(c.qta) || 0)).toFixed(6);
+      a.ordini = [...(a.ordini || []), ...(c.ordini || [])];
+      a.clienti = new Set([...(a.clienti || []), ...(c.clienti || [])]);
+      a.etichette = [a.etichette, c.etichette].filter(Boolean).join(' ');
+      a.passata = a.passata && c.passata;
+      c.nodi.forEach(x => x.remove());
+      g.righe.splice(j, 1); b.righe.splice(b.righe.indexOf(c), 1);
+      const k = dateRighe.findIndex(d => d.r === c); if (k >= 0) dateRighe.splice(k, 1);
+      a.ridisegna(); j--; unite++;
+    }
+    if (unite) { toast('Unite ' + (unite + 1) + ' righe di ' + g.codice + ' con la stessa consegna'); disegnaFiltro(); }
+  };
   const blocco = (b) => {
     b.corpo = el('div', { style:'padding:6px 0 0 0;display:none;' });
     b.corpo.append(el('div', { style: CA + 'padding-bottom:3px;border-bottom:1px solid var(--brd);' },
@@ -8651,16 +8672,20 @@ async function apriOfMassivi(poi) {
         inQ.oninput = () => { const n = numeroDaTesto(inQ.value); r.qta = n == null || isNaN(n) ? 0 : n;
           inQ.style.color = n != null && isNaN(n) ? 'var(--red)' : ''; r.segna(); };
         const inD = el('input', { type:'date', style:'font-size:12px;width:100%;min-width:0;box-sizing:border-box;', value: r.consegna || '' });
-        inD.onchange = () => { r.consegna = inD.value || null; aggiornaKpi(); };
-        dateRighe.push({ r, inp: inD });
-        const per = perRigheOrdine(r);
-        riga.append(r.cb, inD, inQ,
-          el('span', { class:'sub', style:'font-size:11px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', title: per },
-            r.passata ? el('span', { style:'color:var(--or);' }, '⚠ oggi: 6 settimane prima è già passato · ') : '', per || '—'),
-          totR);
+        inD.onchange = () => { r.consegna = inD.value || null; r.passata = false; r.ridisegna(); unisciUguali(b, g); aggiornaKpi(); };
+        dateRighe.push({ r, inp: inD, b, g });
+        const perEl = el('span', { class:'sub', style:'font-size:11px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' });
+        r.ridisegna = () => {
+          const per = perRigheOrdine(r);
+          perEl.title = per;
+          perEl.replaceChildren(r.passata ? el('span', { style:'color:var(--or);' }, '⚠ oggi: 6 settimane prima è già passato · ') : '', per || '—');
+          inQ.value = r.qta ? nfIT(r.qta) : '';
+          r.segna();
+        };
+        riga.append(r.cb, inD, inQ, perEl, totR);
         r.nodi = [riga];
         b.corpo.append(riga);
-        r.segna();
+        r.ridisegna();
       });
       inP.oninput = () => { const n = numeroDaTesto(inP.value); inP.style.color = n != null && isNaN(n) ? 'var(--red)' : '';
         g.righe.forEach(r => { r.prezzo = n; r.segna(); }); aggiornaKpi(); };
@@ -8668,44 +8693,66 @@ async function apriOfMassivi(poi) {
     b.card = el('div', { class:'card', style:'padding:8px 12px;margin-bottom:8px;' }, testataBozza(b, false), b.corpo);
     return b.card;
   };
-  // Il blocco di un terzista: le colonne di «＋ Crea OF» (riga d'ordine, prodotto, pz, consegna, €/pz, totale).
-  const CT = 'display:grid;grid-template-columns:22px 150px minmax(170px,1fr) 70px 128px 92px 92px;gap:6px;align-items:center;';
+  // Il blocco di un terzista, come l'acquisto (17 dic, Nico: "sistema anche le righe dei
+  // terzisti"): per PRODOTTO una testata (codice, descrizione, quante righe d'ordine) e
+  // sotto una riga per riga d'ordine: spunta · consegna · pz · riga d'ordine, cliente,
+  // rif., scadenza, da dove viene il prezzo · €/pz · totale. Le righe NON si uniscono:
+  // ogni riga dell'ordine al terzista resta legata alla sua riga d'ordine (rientri).
+  const CT = 'display:grid;grid-template-columns:22px 128px 80px minmax(0,1fr) 96px 96px;gap:8px;align-items:center;';
   const bloccoTerzista = (b) => {
     b.corpo = el('div', { style:'padding:6px 0 0 0;display:none;' });
     b.corpo.append(el('div', { style: CT + 'padding-bottom:3px;border-bottom:1px solid var(--brd);' },
-      el('span'), et('Riga d’ordine'), et('Prodotto'), et('Pz', 1), et('Consegna'), et('€/pz', 1), et('Totale', 1)));
-    b.righe.forEach(r => {
-      const ricalcola = () => { r.totale = (prezzoOkT(r) && r.pezzi > 0) ? Math.round(r.pezzi * r.prezzo_pz * 100) / 100 : null; };
-      const totR = el('span', { class:'mono', style:'text-align:right;font-weight:700;font-size:12px;' });
-      const segna = () => { ricalcola(); totR.textContent = r.totale == null ? '—' : cartaEuro(r.totale); aggiornaTotali(); };
-      r.cb = el('input', { type:'checkbox' });
-      r.cb.checked = r.scelta;
-      const riga = el('div', { style: CT + 'padding:3px 0;border-bottom:1px solid var(--brd);font-size:12px;', 'data-disp':'grid' });
-      r.segnaScelta = () => { riga.style.opacity = r.scelta ? '' : '.45'; };
-      r.cb.onchange = () => { r.scelta = r.cb.checked; r.segnaScelta(); aggiornaTotali(); };
-      const inPz = el('input', { type:'text', inputmode:'decimal', value: r.pezzi ? nfIT(r.pezzi) : '', class:'mono', style:'font-size:12px;text-align:right;' });
-      inPz.oninput = () => { const n = numeroDaTesto(inPz.value); r.pezzi = n == null || isNaN(n) ? 0 : n;
-        inPz.style.color = n != null && isNaN(n) ? 'var(--red)' : ''; segna(); };
-      const inD = el('input', { type:'date', style:'font-size:12px;', value: r.consegna || '' });
-      inD.onchange = () => { r.consegna = inD.value || null; aggiornaKpi(); };
-      dateRighe.push({ r, inp: inD });
-      const inP = el('input', { type:'text', inputmode:'decimal', class:'mono', style:'font-size:12px;text-align:right;', placeholder:'da definire',
-        value: prezzoOkT(r) ? String(r.prezzo_pz).replace('.', ',') : '' });
-      inP.oninput = () => { const n = numeroDaTesto(inP.value); r.prezzo_pz = n; r.fonte = 'manuale';
-        inP.style.color = n != null && isNaN(n) ? 'var(--red)' : ''; segna(); aggiornaKpi(); };
-      const sc = r.scadenza ? String(r.scadenza).slice(0, 10) : '';
-      const note = [sc ? (sc < oggiIso ? '⚠ scaduta il ' : 'scade ') + fmtIT(sc) : 'senza scadenza',
-        r.passata && !(sc < oggiIso) ? '⚠ 6 settimane prima è già passato: proposta oggi' : '',
-        r.fonte === 'commessa' ? 'prezzo da «€ ordine»' : r.fonte === 'prodotto' ? 'prezzo da scheda prodotto' : r.fonte === 'manuale' ? '' : 'prezzo da definire'].filter(Boolean).join(' · ');
-      riga.append(r.cb,
-        el('span', {}, el('span', { class:'mono', style:'font-weight:700;' }, r.etichetta),
-          el('div', { class:'sub', style:'font-size:10.5px;' + (sc && sc < oggiIso ? 'color:var(--red);' : '') }, note)),
-        el('span', { style:'min-width:0;' }, el('span', { class:'mono' }, r.articolo || '—'),
-          el('div', { class:'sub', style:'font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', title: r.descrizione }, r.descrizione || '')),
-        inPz, inD, inP, totR);
-      r.nodi = [riga];
-      b.corpo.append(riga);
-      segna();
+      el('span'), et('Consegna'), et('Pz', 1), et('Riga d’ordine'), et('€/pz', 1), et('Totale', 1)));
+    const perProd = new Map();
+    b.righe.forEach(r => { const k = r.articolo || '—'; if (!perProd.has(k)) perProd.set(k, []); perProd.get(k).push(r); });
+    b.gruppi = [...perProd.entries()].map(([codice, righe]) => ({ codice, righe }));
+    b.righe = b.gruppi.flatMap(g => g.righe);
+    b.gruppi.forEach(g => {
+      const r0 = g.righe[0];
+      g.testa = el('div', { style:'display:flex;gap:10px;align-items:center;padding:8px 0 3px;border-top:1px solid var(--brd);font-size:12px;' },
+        el('span', { class:'mono', style:'font-weight:700;white-space:nowrap;' }, r0.articolo || '—'),
+        el('span', { style:'min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', title: r0.descrizione || '' }, r0.descrizione || ''),
+        el('span', { class:'sub', style:'font-size:11px;white-space:nowrap;' }, g.righe.length + (g.righe.length === 1 ? ' riga d’ordine' : ' righe d’ordine')));
+      b.corpo.append(g.testa);
+      g.righe.forEach(r => {
+        const ricalcola = () => { r.totale = (prezzoOkT(r) && r.pezzi > 0) ? Math.round(r.pezzi * r.prezzo_pz * 100) / 100 : null; };
+        const totR = el('span', { class:'mono', style:'text-align:right;font-weight:700;font-size:12px;' });
+        const segna = () => { ricalcola(); totR.textContent = r.totale == null ? '—' : cartaEuro(r.totale); aggiornaTotali(); };
+        r.cb = el('input', { type:'checkbox' });
+        r.cb.checked = r.scelta;
+        const riga = el('div', { style: CT + 'padding:2px 0;font-size:12px;', 'data-disp':'grid' });
+        r.segnaScelta = () => { riga.style.opacity = r.scelta ? '' : '.45'; };
+        r.cb.onchange = () => { r.scelta = r.cb.checked; r.segnaScelta(); aggiornaTotali(); };
+        const W = 'font-size:12px;width:100%;min-width:0;box-sizing:border-box;';
+        const inPz = el('input', { type:'text', inputmode:'decimal', value: r.pezzi ? nfIT(r.pezzi) : '', class:'mono', style: W + 'text-align:right;' });
+        inPz.oninput = () => { const n = numeroDaTesto(inPz.value); r.pezzi = n == null || isNaN(n) ? 0 : n;
+          inPz.style.color = n != null && isNaN(n) ? 'var(--red)' : ''; segna(); };
+        const inD = el('input', { type:'date', style: W, value: r.consegna || '' });
+        const avviso = el('span', { style:'color:var(--or);' });
+        inD.onchange = () => { r.consegna = inD.value || null; r.passata = false; avviso.textContent = ''; aggiornaKpi(); };
+        dateRighe.push({ r, inp: inD });
+        const fontePrezzo = () => r.fonte === 'commessa' ? 'prezzo da «€ ordine»' : r.fonte === 'prodotto' ? 'prezzo da scheda prodotto' : r.fonte === 'manuale' ? '' : 'prezzo da definire';
+        const inP = el('input', { type:'text', inputmode:'decimal', class:'mono', style: W + 'text-align:right;', placeholder:'—', title:'€/pz: da definire se vuoto',
+          value: prezzoOkT(r) ? String(r.prezzo_pz).replace('.', ',') : '' });
+        const sc = r.scadenza ? String(r.scadenza).slice(0, 10) : '';
+        const scaduta = sc && sc < oggiIso;
+        if (r.passata && !scaduta) avviso.textContent = '⚠ oggi: 6 settimane prima è già passato · ';
+        const testo = [nomiClienti(r), r.rif_cliente ? 'rif. ' + r.rif_cliente : ''].filter(Boolean).join(' · ');
+        const fonteEl = el('span', {}, fontePrezzo() ? ' · ' + fontePrezzo() : '');
+        inP.oninput = () => { const n = numeroDaTesto(inP.value); r.prezzo_pz = n; r.fonte = 'manuale'; fonteEl.textContent = '';
+          inP.style.color = n != null && isNaN(n) ? 'var(--red)' : ''; segna(); aggiornaKpi(); };
+        const info = el('span', { class:'sub', style:'font-size:11px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;',
+          title: [r.etichetta, testo, sc ? (scaduta ? 'scaduta il ' : 'consegna cliente ') + fmtIT(sc) : 'senza scadenza', fontePrezzo()].filter(Boolean).join(' · ') },
+          avviso,
+          el('span', { class:'mono', style:'font-weight:700;color:var(--txt);' }, r.etichetta),
+          testo ? ' · ' + testo : '',
+          el('span', { style: scaduta ? 'color:var(--red);' : '' }, ' · ' + (sc ? (scaduta ? '⚠ scaduta il ' : 'consegna cliente ') + fmtIT(sc) : 'senza scadenza')),
+          fonteEl);
+        riga.append(r.cb, inD, inPz, info, inP, totR);
+        r.nodi = [riga];
+        b.corpo.append(riga);
+        segna();
+      });
     });
     b.card = el('div', { class:'card', style:'padding:8px 12px;margin-bottom:8px;' }, testataBozza(b, true), b.corpo);
     return b.card;
@@ -8730,7 +8777,11 @@ async function apriOfMassivi(poi) {
   selCli.onchange = () => { filtro.cli = selCli.value; cambiaFiltro(); };
   const inCons = el('input', { type:'date', title:'Stessa consegna per tutte le righe spuntate e visibili' });
   inCons.onchange = () => { if (!inCons.value) return;
-    dateRighe.forEach(d => { if (d.r.scelta && d.r.vis) { d.r.consegna = inCons.value; d.inp.value = inCons.value; } }); aggiornaKpi(); };
+    const gruppi = new Set();
+    dateRighe.slice().forEach(d => { if (d.r.scelta && d.r.vis) { d.r.consegna = inCons.value; d.inp.value = inCons.value; d.r.passata = false;
+      if (d.r.ridisegna) d.r.ridisegna(); if (d.g) gruppi.add(d); } });
+    [...gruppi].forEach(d => { if (d.b.gruppi.includes(d.g)) unisciUguali(d.b, d.g); });
+    aggiornaKpi(); };
   const btnBarra = (t, fn, tit) => el('button', { type:'button', class:'btnsm', title: tit || '', onclick: fn }, t);
   const barra = el('div', { style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;' },
     inCerca, nCli.size ? selCli : '', bozzeT.length ? selScade : '',
