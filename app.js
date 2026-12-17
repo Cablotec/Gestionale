@@ -8595,35 +8595,75 @@ async function apriOfMassivi(poi) {
       onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); b.aperta = !b.apertaOra; disegnaFiltro(); } } },
       b.freccia, b.cbF, b.az.nome, ter ? el('span', { class:'badge bvio', style:'font-size:10px;' }, 'terzista') : '', b.visEl, b.totEl);
   };
+  // RIGHE D'ACQUISTO ORDINATE (17 dic, Nico: "le righe sono molto caotiche, sistema come
+  // ritieni meglio"). Per ogni codice una TESTATA (codice, descrizione, UM, ultimo prezzo e
+  // UN €/unità per tutte le sue righe) e sotto una riga per consegna: spunta · consegna ·
+  // q.tà · per quali righe d'ordine (raggruppate per cliente) · totale.
+  const CA = 'display:grid;grid-template-columns:22px 128px 96px minmax(0,1fr) 96px;gap:8px;align-items:center;';
+  const perRigheOrdine = (r) => {
+    const perCli = new Map(); let senzaRiga = 0;
+    (r.ordini || []).forEach(p => { if (!p.o) { senzaRiga += p.qta; return; }
+      const k = p.o.cliente_id || ''; if (!perCli.has(k)) perCli.set(k, []); perCli.get(k).push(p); });
+    const pezzi = [];
+    perCli.forEach((l, k) => {
+      const sc = [...new Set(l.map(p => p.o.scadenza ? String(p.o.scadenza).slice(0, 10) : ''))];
+      pezzi.push((nomeAziendaDi(k) || '—') + ': ' + l.map(p => etiOpCortaTerzista(p.o) + ' (' + nfIT(p.qta) + ')').join(', ')
+        + (sc.length === 1 && sc[0] ? ' · consegna cliente ' + fmtIT(sc[0]) : ''));
+    });
+    if (senzaRiga > 0) pezzi.push('senza riga d’ordine (' + nfIT(senzaRiga) + ')');
+    return pezzi.join(' — ');
+  };
   const blocco = (b) => {
     b.corpo = el('div', { style:'padding:6px 0 0 0;display:none;' });
-    b.corpo.append(el('div', { style: C + 'padding-bottom:3px;border-bottom:1px solid var(--brd);' },
-      el('span'), et('Codice'), et('Descrizione'), et('UM'), et('Q.tà', 1), et('Consegna'), et('€/unità', 1), et('Totale', 1)));
+    b.corpo.append(el('div', { style: CA + 'padding-bottom:3px;border-bottom:1px solid var(--brd);' },
+      el('span'), et('Consegna'), et('Q.tà', 1), et('Per le righe d’ordine'), et('Totale', 1)));
+    b.gruppi = [];
     b.righe.forEach(r => {
-      const totR = el('span', { class:'mono', style:'text-align:right;font-weight:700;font-size:12px;' });
-      const segna = () => { totR.textContent = (r.qta > 0 && prezzoOk(r)) ? cartaEuro(r.qta * r.prezzo) : '—'; aggiornaTotali(); };
-      r.cb = el('input', { type:'checkbox' });
-      r.cb.checked = r.scelta;
-      const riga = el('div', { style: C + 'padding:3px 0 0;font-size:12px;' });
-      const nota = el('div', { class:'sub', style:'font-size:10.5px;margin:0 0 3px 28px;border-bottom:1px solid var(--brd);padding-bottom:3px;' },
-        [r.nota, r.ultimo ? 'ultimo prezzo ' + cartaEuro(r.ultimo.prezzo, 5) + ' (' + r.ultimo.numero + ' del ' + fmtIT(String(r.ultimo.data).slice(0, 10)) + ')' : 'prezzo mai pagato: da scrivere'].join(' · '));
-      r.segnaScelta = () => { riga.style.opacity = nota.style.opacity = r.scelta ? '' : '.45'; };
-      r.cb.onchange = () => { r.scelta = r.cb.checked; r.segnaScelta(); aggiornaTotali(); };
-      const inQ = el('input', { type:'text', inputmode:'decimal', value: r.qta ? nfIT(r.qta) : '', class:'mono', style:'font-size:12px;text-align:right;' });
-      inQ.oninput = () => { const n = numeroDaTesto(inQ.value); r.qta = n == null || isNaN(n) ? 0 : n;
-        inQ.style.color = n != null && isNaN(n) ? 'var(--red)' : ''; segna(); };
-      const inD = el('input', { type:'date', style:'font-size:12px;', value: r.consegna || '' });
-      inD.onchange = () => { r.consegna = inD.value || null; aggiornaKpi(); };
-      dateRighe.push({ r, inp: inD });
-      const inP = el('input', { type:'text', inputmode:'decimal', class:'mono', style:'font-size:12px;text-align:right;', placeholder:'da scrivere',
-        value: prezzoOk(r) ? String(r.prezzo).replace('.', ',') : '' });
-      inP.oninput = () => { const n = numeroDaTesto(inP.value); r.prezzo = n; inP.style.color = n != null && isNaN(n) ? 'var(--red)' : ''; segna(); aggiornaKpi(); };
-      riga.append(r.cb, el('span', { class:'mono', style:'font-weight:700;' }, r.codice),
-        el('span', { style:'min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', title: r.descrizione }, r.descrizione || '—'),
-        el('span', {}, r.um || ''), inQ, inD, inP, totR);
-      r.nodi = [riga, nota];
-      b.corpo.append(riga, nota);
-      segna();
+      let g = b.gruppi[b.gruppi.length - 1];
+      if (!g || g.codice !== r.codice) { g = { codice: r.codice, righe: [] }; b.gruppi.push(g); }
+      g.righe.push(r);
+    });
+    b.gruppi.forEach(g => {
+      const r0 = g.righe[0];
+      const inP = el('input', { type:'text', inputmode:'decimal', class:'mono', placeholder:'da scrivere',
+        style:'font-size:12px;text-align:right;width:96px;box-sizing:border-box;',
+        title:'€/unità per tutte le righe di questo codice',
+        value: prezzoOk(r0) ? String(r0.prezzo).replace('.', ',') : '' });
+      const ultimo = r0.ultimo ? 'ultimo ' + cartaEuro(r0.ultimo.prezzo, 5) + ' · ' + r0.ultimo.numero + ' del ' + fmtIT(String(r0.ultimo.data).slice(0, 10))
+        : 'prezzo mai pagato';
+      const inOf = r0.notaCod && /già in/.test(r0.notaCod) ? r0.notaCod.replace(/^da ordinare [^·]*· /, '') : '';
+      g.testa = el('div', { style:'display:flex;gap:10px;align-items:center;padding:8px 0 3px;border-top:1px solid var(--brd);font-size:12px;' },
+        el('span', { class:'mono', style:'font-weight:700;white-space:nowrap;' }, r0.codice),
+        el('span', { style:'min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', title: r0.descrizione || '' }, r0.descrizione || '—'),
+        el('span', { class:'sub', style:'font-size:11px;white-space:nowrap;' }, (r0.um || '') + (inOf ? ' · ' + inOf : '') + ' · ' + ultimo),
+        el('span', { class:'sub', style:'font-size:11px;' }, '€/' + (r0.um || 'unità')), inP);
+      b.corpo.append(g.testa);
+      g.righe.forEach(r => {
+        const totR = el('span', { class:'mono', style:'text-align:right;font-weight:700;font-size:12px;' });
+        r.segna = () => { totR.textContent = (r.qta > 0 && prezzoOk(r)) ? cartaEuro(r.qta * r.prezzo) : '—'; aggiornaTotali(); };
+        r.cb = el('input', { type:'checkbox' });
+        r.cb.checked = r.scelta;
+        const riga = el('div', { style: CA + 'padding:2px 0;font-size:12px;', 'data-disp':'grid' });
+        r.segnaScelta = () => { riga.style.opacity = r.scelta ? '' : '.45'; };
+        r.cb.onchange = () => { r.scelta = r.cb.checked; r.segnaScelta(); aggiornaTotali(); };
+        const inQ = el('input', { type:'text', inputmode:'decimal', value: r.qta ? nfIT(r.qta) : '', class:'mono',
+          style:'font-size:12px;text-align:right;width:100%;min-width:0;box-sizing:border-box;' });
+        inQ.oninput = () => { const n = numeroDaTesto(inQ.value); r.qta = n == null || isNaN(n) ? 0 : n;
+          inQ.style.color = n != null && isNaN(n) ? 'var(--red)' : ''; r.segna(); };
+        const inD = el('input', { type:'date', style:'font-size:12px;width:100%;min-width:0;box-sizing:border-box;', value: r.consegna || '' });
+        inD.onchange = () => { r.consegna = inD.value || null; aggiornaKpi(); };
+        dateRighe.push({ r, inp: inD });
+        const per = perRigheOrdine(r);
+        riga.append(r.cb, inD, inQ,
+          el('span', { class:'sub', style:'font-size:11px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', title: per },
+            r.passata ? el('span', { style:'color:var(--or);' }, '⚠ oggi: 6 settimane prima è già passato · ') : '', per || '—'),
+          totR);
+        r.nodi = [riga];
+        b.corpo.append(riga);
+        r.segna();
+      });
+      inP.oninput = () => { const n = numeroDaTesto(inP.value); inP.style.color = n != null && isNaN(n) ? 'var(--red)' : '';
+        g.righe.forEach(r => { r.prezzo = n; r.segna(); }); aggiornaKpi(); };
     });
     b.card = el('div', { class:'card', style:'padding:8px 12px;margin-bottom:8px;' }, testataBozza(b, false), b.corpo);
     return b.card;
@@ -8640,7 +8680,7 @@ async function apriOfMassivi(poi) {
       const segna = () => { ricalcola(); totR.textContent = r.totale == null ? '—' : cartaEuro(r.totale); aggiornaTotali(); };
       r.cb = el('input', { type:'checkbox' });
       r.cb.checked = r.scelta;
-      const riga = el('div', { style: CT + 'padding:3px 0;border-bottom:1px solid var(--brd);font-size:12px;' });
+      const riga = el('div', { style: CT + 'padding:3px 0;border-bottom:1px solid var(--brd);font-size:12px;', 'data-disp':'grid' });
       r.segnaScelta = () => { riga.style.opacity = r.scelta ? '' : '.45'; };
       r.cb.onchange = () => { r.scelta = r.cb.checked; r.segnaScelta(); aggiornaTotali(); };
       const inPz = el('input', { type:'text', inputmode:'decimal', value: r.pezzi ? nfIT(r.pezzi) : '', class:'mono', style:'font-size:12px;text-align:right;' });
@@ -8747,7 +8787,10 @@ async function apriOfMassivi(poi) {
     let visTot = 0;
     tutte().forEach(({ b, ter }) => {
       let n = 0;
-      b.righe.forEach(r => { r.vis = rigaVisibile(r, b, ter); if (r.vis) n++; r.nodi.forEach(x => { x.style.display = r.vis ? '' : 'none'; }); });
+      // ⚠ `display` = quello della riga (grid), non '': con '' la riga perdeva le colonne
+      // e tutto finiva in fila (17 dic, «righe molto caotiche»).
+      b.righe.forEach(r => { r.vis = rigaVisibile(r, b, ter); if (r.vis) n++; r.nodi.forEach(x => { x.style.display = r.vis ? (x.dataset.disp || '') : 'none'; }); });
+      (b.gruppi || []).forEach(g => { g.testa.style.display = g.righe.some(r => r.vis) ? 'flex' : 'none'; });
       visTot += n;
       b.card.style.display = n ? '' : 'none';
       b.apertaOra = stretto && b.aperta === undefined ? n > 0 : !!b.aperta;
