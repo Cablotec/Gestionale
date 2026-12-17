@@ -5637,7 +5637,12 @@ async function generaMaterialiCommessa(codiceArticolo, pezzi) {
 // `varianti` (24 nov): se passate si salvano accanto (null = nessuna); se
 // omesse la colonna non si tocca.
 async function salvaMaterialiCommessa(op, righe, varianti) {
-  const campi = { materiali: righe.length ? righe : null };
+  // Il tipo NON si copia sulla riga (17 dic): app e database lo leggono solo
+  // dalla scheda del codice (`tipoMateriale`, `tipo_scheda`). Le liste salvate
+  // prima lo hanno ancora: nessuno lo legge.
+  const senzaTipo = righe.map(r => { if (!r || typeof r !== 'object' || !('tipo' in r)) return r;
+    const c = Object.assign({}, r); delete c.tipo; return c; });
+  const campi = { materiali: senzaTipo.length ? senzaTipo : null };
   if (varianti !== undefined) campi.materiali_varianti = varianti && varianti.length ? varianti : null;
   const { data, error } = await eseguiConRetry(
     () => sb.from('operazioni').update(campi)
