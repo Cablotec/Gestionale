@@ -8066,13 +8066,21 @@ function daOrdinarePerFornitore(escludiId) {
     r.ofAperti = ap ? ap.ordini.filter(x => x.aperto > 0).map(x => x.serie + ' ' + x.numero + '/' + x.anno) : [];
     r.qta = Math.max(0, +(r.daOrdinare - r.inOf).toFixed(6));
     if (!(r.qta > 0)) { coperti.push(r); return; }
-    const uf = ultimoFornitoreInfo(r.codice);
+    const uf = ultimoFornitoreInfo(r.codice) || fornitoreDaCodiciFornitore(r.codice);
     if (!uf) { senza.push(r); return; }
     if (!per.has(uf.id)) per.set(uf.id, []);
     per.get(uf.id).push(r);
   });
   per.forEach(l => l.sort((a, b) => a.codice.localeCompare(b.codice, 'it', { numeric: true })));
   return { per, senza, coperti };
+}
+// Codice mai in un OF d'acquisto: il fornitore dei suoi CODICI FORNITORE (scheda articolo)
+// (17 dic, Nico su SP-TF4086893_CAP: "ho messo il codice fornitore"). Piu' fornitori:
+// l'ultimo aggiunto. { id } o null.
+function fornitoreDaCodiciFornitore(codice) {
+  const l = codiciFornitoreDi(codice).filter(x => x.azienda_id)
+    .sort((a, b) => String(b.creato_il || '').localeCompare(String(a.creato_il || '')));
+  return l.length ? { id: l[0].azienda_id, nome: nomeAziendaDi(l[0].azienda_id) || '' } : null;
 }
 // RIGHE DA ORDINARE PER RIGA D'ORDINE CLIENTE (17 dic, Nico: "dividere righe da ordinare
 // relativamente alle richieste degli ordini clienti in cui mancano"). Il codice da ordinare
@@ -8409,7 +8417,7 @@ async function apriOrdineAcquisto(poi) {
       + 'meno quanto è già negli OF emessi qui e non ancora arrivato.'
       + (coperti.length ? ' ' + coperti.length + (coperti.length === 1 ? ' codice da ordinare è' : ' codici da ordinare sono') + ' già tutti in un OF aperto.' : '')
       + (senza.length ? ' ' + senza.length + (senza.length === 1 ? ' codice da ordinare non ha' : ' codici da ordinare non hanno')
-        + ' un ultimo fornitore (mai in un OF d’acquisto): si aggiungono a mano.' : '')),
+        + ' un fornitore (mai in un OF d’acquisto, nessun codice fornitore): si aggiungono a mano.' : '')),
     numAlnus.nodo,
     campo('Fornitore', selForn),
     corpoRighe, piu,
@@ -8878,7 +8886,7 @@ async function apriOfMassivi(poi) {
   const msg = el('span', { class:'sub', style:'margin-right:auto;font-size:12px;' });
   const ok = el('button', { class:'btnp' }, 'Emetti');
   v.corpo.append(el('div', { class:'sub', style:'font-size:12px;line-height:1.6;margin-bottom:10px;' },
-    'Una bozza per ogni ultimo fornitore (quello dell’ultimo OF d’acquisto del codice), con i codici «da ordinare» di Materiali (di tutte le righe d’ordine) meno quanto è già negli OF emessi qui e non ancora arrivato, diviso fra le righe d’ordine in cui manca: consegna proposta 6 settimane prima della loro (mai prima di oggi); «＋» divide una riga su più date. Nell’OF stampato stesso codice e stessa consegna = una riga sola. '
+    'Una bozza per ogni ultimo fornitore (quello dell’ultimo OF d’acquisto del codice; mai ordinato: il fornitore dei suoi codici fornitore), con i codici «da ordinare» di Materiali (di tutte le righe d’ordine) meno quanto è già negli OF emessi qui e non ancora arrivato, diviso fra le righe d’ordine in cui manca: consegna proposta 6 settimane prima della loro (mai prima di oggi); «＋» divide una riga su più date. Nell’OF stampato stesso codice e stessa consegna = una riga sola. '
     + 'Clic sul fornitore per aprire le righe: correggi quantità e prezzi, togli righe o fornitori interi. I filtri nascondono soltanto: si emette tutto quello che è spuntato. '
     + '⚠ Regge solo se gli OF d’acquisto si fanno qui e non anche in Alnus.'
     + (state.movimenti == null ? ' I DDT non si sono potuti leggere: gli OF emessi si tolgono interi, anche la parte forse già arrivata.' : '')));
@@ -8893,7 +8901,7 @@ async function apriOfMassivi(poi) {
     const apri = el('button', { type:'button', class:'btnsm', onclick: () => { const vis = lista.style.display === 'none';
       lista.style.display = vis ? '' : 'none'; apri.textContent = (vis ? '▾ ' : '▸ ') + testoSenza; } });
     const testoSenza = senza.length + (senza.length === 1 ? ' codice da ordinare senza' : ' codici da ordinare senza')
-      + ' ultimo fornitore (mai in un OF d’acquisto): ordinali a mano';
+      + ' fornitore (mai in un OF d’acquisto, nessun codice fornitore): ordinali a mano';
     apri.textContent = '▸ ' + testoSenza;
     secAcq.append(el('div', { style:'margin-top:6px;padding:8px 10px;border:1px solid var(--or);border-radius:8px;' }, apri, lista));
   }
