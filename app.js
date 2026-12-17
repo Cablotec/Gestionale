@@ -10846,12 +10846,38 @@ function stampaOrdineFornitore(of, finestra) {
   const daDef = righe.some(r => r.totale == null);
   const dataRiga = (r) => { const d = consegnaRigaOf(of, r); return d ? fmtIT(d) : 'da concordare'; };
   const corpo = acq
-    ? righe.map(r => '<tr><td class="c">' + esc(r.codice) + '</td><td class="c">' + esc(r.codice_fornitore || codiceFornitoreDi(of.fornitore_id, r.codice)) + '</td><td>' + esc(r.descrizione) + '</td>'
-      + '<td class="q">' + esc(nfIT(r.qta)) + '</td><td class="u">' + esc(r.um) + '</td>'
-      + '<td class="d">' + esc(dataRiga(r)) + '</td>'
-      + '<td class="e">' + (r.prezzo == null ? 'da definire' : esc(euro(r.prezzo, 5))) + '</td>'
-      + '<td class="e"><b>' + esc(euro(r.totale)) + '</b></td></tr>').join('')
+    ? corpoAcquisto()
     : corpoTerzista();
+  // ACQUISTO RAGGRUPPATO PER CODICE (17 dic, Nico: "come per i terzisti in stampa che si
+  // vede codice raggruppato e le varie date"). Un codice con una riga = una riga; con piu'
+  // righe (consegne o prezzi diversi) una testata (codice, vs. codice, descrizione, q.tà
+  // totale, UM, totale) e sotto una riga per consegna. I codici restano nell'ordine in cui
+  // compaiono la prima volta (gli OF di Alnus tengono il loro ordine), le date in ordine.
+  function corpoAcquisto() {
+    const prezzo = (r) => r.prezzo == null ? 'da definire' : esc(euro(r.prezzo, 5));
+    const vs = (r) => esc(r.codice_fornitore || codiceFornitoreDi(of.fornitore_id, r.codice));
+    const gruppi = new Map();
+    righe.forEach(r => { const k = chiaveCodice(r.codice); if (!gruppi.has(k)) gruppi.set(k, []); gruppi.get(k).push(r); });
+    return [...gruppi.values()].map(l => {
+      l.sort((x, y) => String(consegnaRigaOf(of, x) || '9999').localeCompare(String(consegnaRigaOf(of, y) || '9999')));
+      const r0 = l[0];
+      if (l.length === 1) return '<tr><td class="c">' + esc(r0.codice) + '</td><td class="c">' + vs(r0) + '</td><td>' + esc(r0.descrizione) + '</td>'
+        + '<td class="q">' + esc(nfIT(r0.qta)) + '</td><td class="u">' + esc(r0.um) + '</td><td class="d">' + esc(dataRiga(r0)) + '</td>'
+        + '<td class="e">' + prezzo(r0) + '</td><td class="e"><b>' + esc(euro(r0.totale)) + '</b></td></tr>';
+      const q = l.reduce((t, r) => t + (Number(r.qta) || 0), 0);
+      const tot = l.reduce((t, r) => t + (Number(r.totale) || 0), 0);
+      const senza = l.some(r => r.totale == null);
+      const sotto = 'style="border-top:none;padding-top:1px;padding-bottom:1px;color:#555;"';
+      return '<tr><td class="c">' + esc(r0.codice) + '</td><td class="c">' + vs(r0) + '</td><td>' + esc(r0.descrizione)
+        + '<span class="s">' + l.length + ' consegne</span></td>'
+        + '<td class="q"><b>' + esc(nfIT(Math.round(q * 1e6) / 1e6)) + '</b></td><td class="u">' + esc(r0.um) + '</td><td class="d"></td>'
+        + '<td class="e"></td><td class="e"><b>' + esc(euro(tot)) + '</b>' + (senza ? '<span class="s">senza le righe da definire</span>' : '') + '</td></tr>'
+        + l.map(r => '<tr><td ' + sotto + '></td><td ' + sotto + '></td><td ' + sotto + '></td>'
+          + '<td class="q" ' + sotto + '>' + esc(nfIT(r.qta)) + '</td><td class="u" ' + sotto + '>' + esc(r.um) + '</td>'
+          + '<td class="d" ' + sotto + '>' + esc(dataRiga(r)) + '</td><td class="e" ' + sotto + '>' + prezzo(r) + '</td>'
+          + '<td class="e" ' + sotto + '>' + esc(euro(r.totale)) + '</td></tr>').join('');
+    }).join('');
+  }
   // CONTO LAVORAZIONE RAGGRUPPATO (17 dic; poi «per tutti a prescindere [...] raggruppi per
   // totale e sotto le date»: il gruppo e' il PRODOTTO, le date stanno sulle righe sotto).
   // Prima stesura, Nico: "raggruppa per prodotto e data in stampa,
