@@ -8479,13 +8479,13 @@ async function apriOfMassivi(poi) {
         .map(p => ({ p, cp: consegnaProposta(p.o, oggiOf) }))
         .sort((a, b) => String(a.cp.data || '9999').localeCompare(String(b.cp.data || '9999')))
         .forEach(({ p, cp }) => out.push({ codice: x.codice, descrizione: x.descrizione, um: x.um, qta: p.qta, consegna: cp.data,
-          prezzo: ul ? ul.prezzo : null, ultimo: ul, notaCod: notaDaOrdinare(x), ordini: [p], passata: cp.passata, scelta: true,
+          prezzo: ul ? ul.prezzo : null, ultimo: ul, notaCod: notaDaOrdinare(x), ordini: [p], passata: cp.passata, scelta: false,
           clienti: new Set(p.o && p.o.cliente_id ? [p.o.cliente_id] : []), etichette: p.o ? etiOpTerzista(p.o) : '' }));
     });
     return out;
   };
   const bozze = [...per.entries()]
-    .map(([id, l]) => ({ az: (state.aziende || []).find(a => a.id === id) || { id, nome: nomeAziendaDi(id) }, scelta: true,
+    .map(([id, l]) => ({ az: (state.aziende || []).find(a => a.id === id) || { id, nome: nomeAziendaDi(id) }, scelta: false,
       righe: righeFornitore(id, l) }))
     .sort((a, b) => b.righe.length - a.righe.length || String(a.az.nome).localeCompare(String(b.az.nome), 'it'));
   // 🧪 TERZISTI, SOLO IN PROVA (16 dic, Nico: "aggiungili in prova"). Una bozza per
@@ -8493,9 +8493,9 @@ async function apriOfMassivi(poi) {
   // di «＋ Crea OF» (`commesseOrdinabiliTerzista`, prezzo da `rigaOrdineTerzista`).
   // Fuori dalla prova niente terzisti: se emetterli davvero si decide al cambio.
   const bozzeT = !prova ? [] : [...new Set((state.opFornitori || []).map(r => r.azienda_id).filter(id => id && !eReparto(id)))]
-    .map(id => ({ az: (state.aziende || []).find(a => a.id === id) || { id, nome: nomeAziendaDi(id) }, scelta: true,
+    .map(id => ({ az: (state.aziende || []).find(a => a.id === id) || { id, nome: nomeAziendaDi(id) }, scelta: false,
       righe: commesseOrdinabiliTerzista(id).map(c => { const cp = consegnaProposta(c, toLocalISO(new Date()));   // 6 settimane prima (17 dic)
-        return Object.assign(rigaOrdineTerzista(c, id), { consegna: cp.data, passata: cp.passata, scelta: true }); }) }))
+        return Object.assign(rigaOrdineTerzista(c, id), { consegna: cp.data, passata: cp.passata, scelta: false }); }) }))
     .filter(b => b.righe.length)
     .sort((a, b) => b.righe.length - a.righe.length || String(a.az.nome).localeCompare(String(b.az.nome), 'it'));
   const validoT = (r) => r.scelta && r.pezzi > 0;
@@ -8573,12 +8573,21 @@ async function apriOfMassivi(poi) {
   };
   const dateRighe = [];   // { r, inp }: «stessa consegna» le riscrive
   // La riga riassuntiva del fornitore: ▸/▾, spunta, nome, (terzista), conto. Clic = apre/chiude.
+  const allineaFornitore = (b) => {
+    const n = b.righe.filter(r => r.scelta).length;
+    b.scelta = n > 0;
+    if (b.cbF) { b.cbF.checked = n > 0 && n === b.righe.length; b.cbF.indeterminate = n > 0 && n < b.righe.length; }
+  };
   const testataBozza = (b, ter) => {
     b.totEl = el('span', { class:'sub', style:'font-size:12px;margin-left:auto;' });
     b.cbF = el('input', { type:'checkbox' });
     b.cbF.checked = b.scelta;
     b.cbF.onclick = (e) => e.stopPropagation();
-    b.cbF.onchange = () => { b.scelta = b.cbF.checked; b.card.style.opacity = b.scelta ? '' : '.55'; aggiornaTotali(); };
+    // NIENTE SPUNTATO DI SERIE (17 dic, Nico: "togli che di default [...] è tutto già
+    // selezionato"). La spunta del fornitore spunta/toglie le sue righe visibili; il
+    // fornitore e' «scelto» se ha almeno una riga spuntata (a meta' = trattino).
+    b.cbF.onchange = () => { b.righe.forEach(r => { if (r.vis !== false) { r.scelta = b.cbF.checked; r.cb.checked = r.scelta; r.segnaScelta(); } });
+      allineaFornitore(b); aggiornaTotali(); };
     b.freccia = el('span', { class:'mono', style:'width:12px;color:var(--mut);' }, '▸');
     b.visEl = el('span', { class:'sub', style:'font-size:11px;font-weight:400;' });
     return el('div', { role:'button', tabindex:'0', style:'display:flex;gap:8px;align-items:center;font-weight:700;cursor:pointer;user-select:none;',
@@ -8622,8 +8631,8 @@ async function apriOfMassivi(poi) {
     r.cb = el('input', { type:'checkbox' });
     r.cb.checked = r.scelta;
     const riga = el('div', { style: CA + 'padding:2px 0;font-size:12px;', 'data-disp':'grid' });
-    r.segnaScelta = () => { riga.style.opacity = r.scelta ? '' : '.45'; };
-    r.cb.onchange = () => { r.scelta = r.cb.checked; r.segnaScelta(); aggiornaTotali(); };
+    r.segnaScelta = () => {};
+    r.cb.onchange = () => { r.scelta = r.cb.checked; allineaFornitore(b); aggiornaTotali(); };
     const inQ = r.inQ = el('input', { type:'text', inputmode:'decimal', value: r.qta ? nfIT(r.qta) : '', class:'mono',
       style:'font-size:12px;text-align:right;width:100%;min-width:0;box-sizing:border-box;' });
     inQ.oninput = () => { const n = numeroDaTesto(inQ.value); r.qta = n == null || isNaN(n) ? 0 : n;
@@ -8651,19 +8660,20 @@ async function apriOfMassivi(poi) {
           onclick: () => { const m = r.madre; m.figlie = m.figlie.filter(c => c !== r);
             riga.remove(); g.righe.splice(g.righe.indexOf(r), 1); b.righe.splice(b.righe.indexOf(r), 1);
             const k = dateRighe.findIndex(d => d.r === r); if (k >= 0) dateRighe.splice(k, 1);
-            ricalcolaMadre(m); disegnaFiltro(); } }, '✕')
+            ricalcolaMadre(m); allineaFornitore(b); disegnaFiltro(); } }, '✕')
       : el('button', { type:'button', class:'btnsm', style:'padding:2px 6px;', title:'Dividi su un’altra data: aggiunge una riga sotto, la q.tà che scrivi lì si toglie da questa',
           onclick: () => {
             if (!r.figlie) r.figlie = [];
             if (!r.figlie.length) r.tot = Number(r.qta) || 0;
             const c = { codice: r.codice, descrizione: r.descrizione, um: r.um, qta: 0, consegna: null, prezzo: r.prezzo, ultimo: r.ultimo,
-              notaCod: r.notaCod, ordini: r.ordini, clienti: r.clienti, etichette: r.etichette, passata: false, scelta: true, madre: r, vis: true };
+              notaCod: r.notaCod, ordini: r.ordini, clienti: r.clienti, etichette: r.etichette, passata: false, scelta: r.scelta, madre: r, vis: true };
             const ultima = r.figlie.length ? r.figlie[r.figlie.length - 1] : r;
             r.figlie.push(c);
             g.righe.splice(g.righe.indexOf(ultima) + 1, 0, c);
             b.righe.splice(b.righe.indexOf(ultima) + 1, 0, c);
             creaRigaAcq(b, g, c, ultima.nodi[0]);
             r.ridisegna();
+            allineaFornitore(b);
             disegnaFiltro();
             c.nodi[0].querySelector('input[type=date]').focus();
           } }, '＋');
@@ -8733,8 +8743,8 @@ async function apriOfMassivi(poi) {
         r.cb = el('input', { type:'checkbox' });
         r.cb.checked = r.scelta;
         const riga = el('div', { style: CT + 'padding:2px 0;font-size:12px;', 'data-disp':'grid' });
-        r.segnaScelta = () => { riga.style.opacity = r.scelta ? '' : '.45'; };
-        r.cb.onchange = () => { r.scelta = r.cb.checked; r.segnaScelta(); aggiornaTotali(); };
+        r.segnaScelta = () => {};
+        r.cb.onchange = () => { r.scelta = r.cb.checked; allineaFornitore(b); aggiornaTotali(); };
         const W = 'font-size:12px;width:100%;min-width:0;box-sizing:border-box;';
         const inPz = el('input', { type:'text', inputmode:'decimal', value: r.pezzi ? nfIT(r.pezzi) : '', class:'mono', style: W + 'text-align:right;' });
         inPz.oninput = () => { const n = numeroDaTesto(inPz.value); r.pezzi = n == null || isNaN(n) ? 0 : n;
@@ -8830,8 +8840,7 @@ async function apriOfMassivi(poi) {
   const spuntaVisibili = (si) => {
     tutte().forEach(({ b }) => {
       b.righe.forEach(r => { if (r.vis) { r.scelta = si; r.cb.checked = si; r.segnaScelta(); } });
-      b.scelta = si ? (b.scelta || b.righe.some(r => r.vis)) : b.righe.some(r => r.scelta);
-      b.cbF.checked = b.scelta; b.card.style.opacity = b.scelta ? '' : '.55';
+      allineaFornitore(b);
     });
     aggiornaTotali();
   };
