@@ -10835,7 +10835,9 @@ function stampaOrdineFornitore(of, finestra) {
       + '<td class="e">' + (r.prezzo == null ? 'da definire' : esc(euro(r.prezzo, 5))) + '</td>'
       + '<td class="e"><b>' + esc(euro(r.totale)) + '</b></td></tr>').join('')
     : corpoTerzista();
-  // CONTO LAVORAZIONE RAGGRUPPATO (17 dic, Nico: "raggruppa per prodotto e data in stampa,
+  // CONTO LAVORAZIONE RAGGRUPPATO (17 dic; poi «per tutti a prescindere [...] raggruppi per
+  // totale e sotto le date»: il gruppo e' il PRODOTTO, le date stanno sulle righe sotto).
+  // Prima stesura, Nico: "raggruppa per prodotto e data in stampa,
   // riga d'ordine lo sposterei a destra, fra Prodotto che diventa la prima colonna e i
   // pezzi"). Solo la carta: nell'ordine ogni riga d'ordine resta una riga (rientri). Per
   // prodotto + consegna: con una riga d'ordine sola una riga; con piu' righe una testata
@@ -10848,7 +10850,7 @@ function stampaOrdineFornitore(of, finestra) {
     const gruppi = [];
     righe.slice().sort((x, y) => String(x.articolo || '').localeCompare(String(y.articolo || ''), 'it', { numeric: true })
       || String(consegnaRigaOf(of, x) || '9999').localeCompare(String(consegnaRigaOf(of, y) || '9999')))
-      .forEach(r => { const k = String(r.articolo || '') + '|' + (consegnaRigaOf(of, r) || '');
+      .forEach(r => { const k = String(r.articolo || '');   // per prodotto, a prescindere dalla data (17 dic)
         const g = gruppi[gruppi.length - 1];
         if (g && g.k === k) g.righe.push(r); else gruppi.push({ k, righe: [r] }); });
     return gruppi.map(g => {
@@ -10861,10 +10863,10 @@ function stampaOrdineFornitore(of, finestra) {
       const senza = g.righe.some(r => r.totale == null);
       const sotto = 'style="border-top:none;padding-top:1px;padding-bottom:1px;color:#555;"';
       return '<tr><td>' + prodotto(r0) + '</td><td class="c"><span class="s">' + g.righe.length + ' righe d’ordine</span></td>'
-        + '<td class="q"><b>' + esc(nfIT(pz)) + '</b></td><td class="d">' + esc(dataRiga(r0)) + '</td>'
+        + '<td class="q"><b>' + esc(nfIT(pz)) + '</b></td><td class="d"></td>'
         + '<td class="e"></td><td class="e"><b>' + esc(euro(tot)) + '</b>' + (senza ? '<span class="s">senza le righe da definire</span>' : '') + '</td></tr>'
         + g.righe.map(r => '<tr><td ' + sotto + '></td><td class="c" ' + sotto + '>' + rigaOrd(r) + '</td>'
-          + '<td class="q" ' + sotto + '>' + esc(nfIT(r.pezzi)) + '</td><td class="d" ' + sotto + '></td>'
+          + '<td class="q" ' + sotto + '>' + esc(nfIT(r.pezzi)) + '</td><td class="d" ' + sotto + '>' + esc(dataRiga(r)) + '</td>'
           + '<td class="e" ' + sotto + '>' + prezzo(r) + '</td><td class="e" ' + sotto + '>' + esc(euro(r.totale)) + '</td></tr>').join('');
     }).join('');
   }
