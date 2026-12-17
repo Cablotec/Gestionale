@@ -8923,7 +8923,9 @@ async function apriOfMassivi(poi) {
     }
     // Terzisti: solo in prova (bozzeT e' vuota fuori), ordini finti come quelli d'acquisto.
     daT.forEach(b => {
-      const righe = b.righe.filter(validoT).map(r => ({ operazione_id: r.operazione_id, etichetta: r.etichetta, articolo: r.articolo,
+      // Nell'OF (e in stampa) per codice prodotto, poi consegna (17 dic, Nico: come l'acquisto).
+      const righe = b.righe.filter(validoT).slice().sort((x, y) => String(x.articolo || '').localeCompare(String(y.articolo || ''), 'it', { numeric: true })
+        || String(x.consegna || '9999').localeCompare(String(y.consegna || '9999'))).map(r => ({ operazione_id: r.operazione_id, etichetta: r.etichetta, articolo: r.articolo,
         descrizione: r.descrizione, pezzi: r.pezzi, prezzo_pz: prezzoOkT(r) ? r.prezzo_pz : null,
         totale: prezzoOkT(r) ? Math.round(r.pezzi * r.prezzo_pz * 100) / 100 : null, fonte: r.fonte,
         rif_cliente: r.rif_cliente, scadenza: r.scadenza, consegna: r.consegna || null }));
