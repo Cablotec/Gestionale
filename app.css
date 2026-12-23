@@ -634,7 +634,6 @@ input.search:focus{border-color:var(--acc);}
 .kiosk-tipo-btn:hover,.kiosk-tipo-btn:active{transform:scale(.98);}
 .ktipo-color-bar{width:60px;height:8px;border-radius:4px;}
 .ktipo-name{font-size:22px;font-weight:700;}
-.ktipo-meta{font-family:'JetBrains Mono',monospace;font-size:calc(12px + var(--fp));color:var(--mut);}
 .kiosk-tipo-btn.mia-fase{border-width:3px;background:rgba(78,255,163,.08);box-shadow:0 0 0 2px var(--grn) inset;}
 .ktipo-mia-badge{font-family:'JetBrains Mono',monospace;font-size:calc(11px + var(--fp));color:var(--grn);font-weight:700;letter-spacing:.06em;}
 /* Fase già completata dall'operatore: smorzata, spunta verde, niente bordo "tua" */

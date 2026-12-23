@@ -29375,7 +29375,6 @@ function kioskRenderTipo() {
       },
         el('div', { class:'ktipo-color-bar', style:'background:'+col+';' }),
         el('div', { class:'ktipo-name' }, tipo?.nome || 'Lavorazione'),
-        el('div', { class:'ktipo-meta' }, (Number(f.minuti_unitari) > 0 ? f.minuti_unitari + ' min/pz' : '—')),
         fatta ? el('div', { class:'ktipo-fatta-badge' }, '✓ Completata da te')
               : (mia ? el('div', { class:'ktipo-mia-badge' }, '★ La tua lavorazione') : null),
       ));
