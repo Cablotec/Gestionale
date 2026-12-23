@@ -518,9 +518,7 @@ input.search:focus{border-color:var(--acc);}
 .kiosk-op-row.kio-draggable{cursor:grab;}
 .kiosk-op-row.kio-draggable:active{cursor:grabbing;}
 .kiosk-op-row.dragging{opacity:.45;border-color:var(--acc);}
-.kiosk-op-row.stato-prog-ok{border-left-color:var(--grn);}
-.kiosk-op-row.stato-prog-vicino{border-left-color:var(--yel);}
-.kiosk-op-row.stato-prog-sfora{border-left-color:var(--red);}
+.kiosk-op-row.stato-iniziata{border-left-color:var(--blu);}
 .kiosk-op-row.stato-noprev{border-left-color:var(--yel);}
 .kop-row-foot{display:flex;align-items:center;justify-content:space-between;gap:14px;}
 .kop-reopen-btn{font-family:'JetBrains Mono',monospace;font-size:calc(12px + var(--fp));font-weight:700;color:var(--acc);background:rgba(212,255,78,.08);border:1px solid var(--acc);border-radius:6px;padding:6px 12px;cursor:pointer;flex-shrink:0;}
@@ -529,10 +527,7 @@ input.search:focus{border-color:var(--acc);}
    barretta, perche sono due affermazioni diverse e non una frase sola. */
 .kop-mat-conto{font-weight:700;padding-left:10px;border-left:1px solid var(--brd);white-space:nowrap;}
 .kop-mat-conto.manca{border-left-color:var(--red);}
-.kop-prog-chip{font-family:'JetBrains Mono',monospace;font-size:calc(13px + var(--fp));font-weight:700;color:var(--grn);flex-shrink:0;}
-.kop-prog-chip.vicino{color:var(--yel);}
-.kop-prog-chip.sfora{color:var(--red);}
-.kop-rowbar{position:relative;height:6px;background:var(--sur2);border-radius:4px;overflow:hidden;margin-top:2px;}
+.kop-noprev-chip{font-family:'JetBrains Mono',monospace;font-size:calc(13px + var(--fp));font-weight:700;color:var(--red);flex-shrink:0;}
 /* Striscia fasi PER-OPERATORE: cosa ha già chiuso (✓) e cosa gli resta (⏳) */
 .kop-fasi-strip{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;}
 .kop-fasi-label{font-family:'JetBrains Mono',monospace;font-size:calc(11px + var(--fp));color:var(--mut);letter-spacing:.06em;text-transform:uppercase;}
@@ -602,15 +597,6 @@ input.search:focus{border-color:var(--acc);}
 /* Stati colorati: bordo + tinta sfondo del colore di stato.
    L'hover preserva il colore di stato (più scuro), così l'utente non
    "perde" l'informazione visiva passando il mouse sopra. */
-.kiosk-op-card.stato-prog-ok{border-color:var(--grn);background:rgba(78,255,163,.07);}
-.kiosk-op-card.stato-prog-ok:hover,.kiosk-op-card.stato-prog-ok:active{
-  border-color:var(--grn);background:rgba(78,255,163,.14);}
-.kiosk-op-card.stato-prog-vicino{border-color:var(--yel);background:rgba(255,204,78,.08);}
-.kiosk-op-card.stato-prog-vicino:hover,.kiosk-op-card.stato-prog-vicino:active{
-  border-color:var(--yel);background:rgba(255,204,78,.16);}
-.kiosk-op-card.stato-prog-sfora{border-color:var(--red);background:rgba(255,78,107,.08);}
-.kiosk-op-card.stato-prog-sfora:hover,.kiosk-op-card.stato-prog-sfora:active{
-  border-color:var(--red);background:rgba(255,78,107,.16);}
 .kiosk-op-card.stato-noprev{border-color:var(--yel);background:rgba(255,204,78,.08);}
 .kiosk-op-card.stato-noprev:hover,.kiosk-op-card.stato-noprev:active{
   border-color:var(--yel);background:rgba(255,204,78,.16);}
@@ -632,14 +618,6 @@ input.search:focus{border-color:var(--acc);}
 .kop-bottom{display:flex;gap:10px;align-items:baseline;font-family:'JetBrains Mono',monospace;font-size:calc(11px + var(--fp));margin-top:auto;padding-top:6px;border-top:1px solid var(--brd);}
 .kop-qta{color:var(--txt);font-weight:700;}
 .kop-note{color:var(--mut);font-size:calc(11px + var(--fp));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;}
-/* Riga progresso: barra orizzontale per commesse iniziate, sotto la riga bottom */
-.kop-progress{margin-top:8px;display:flex;align-items:center;gap:10px;font-family:'JetBrains Mono',monospace;font-size:calc(11px + var(--fp));}
-.kop-progress-bar{flex:1;position:relative;height:10px;background:var(--sur2);border:1px solid var(--brd);border-radius:5px;overflow:hidden;}
-.kop-progress-fill{position:absolute;left:0;top:0;bottom:0;background:var(--grn);transition:width .25s;}
-.kop-progress-fill.vicino{background:var(--yel);}
-.kop-progress-fill.sfora{background:var(--red);}
-.kop-progress-val{font-weight:700;color:var(--txt);min-width:48px;text-align:right;}
-.kop-progress-val.sfora{color:var(--red);}
 /* Badge avviso "iniziata ma senza preventivo" — caso anomalo da risolvere */
 .kop-noprev{margin-top:8px;padding:6px 10px;background:rgba(255,204,78,.12);
   border:1px solid var(--yel);border-radius:4px;

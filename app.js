@@ -26928,7 +26928,6 @@ const kioskState = {
   isAdmin: false,              // true se chi ha aperto il kiosk è un admin
   mezzoInUscita: null,         // mezzo in fase di check-out (in attesa rientro previsto)
   opIniziate: new Set(),       // id operazioni con almeno una sessione chiusa
-  opOreCons: {},               // operazione_id → ore consuntivate (sessioni chiuse)
   spezzoniSaltati: new Set(),  // spezzoni della pausa già annotati o saltati (non richiederli a ogni identificazione)
   inactivityTimer: null,
   doneTimer: null,
@@ -27315,25 +27314,21 @@ async function kioskLoadAll() {
   });
 
   // Set degli id operazione che hanno almeno una sessione chiusa (cioè
-  // hanno avuto almeno una timbratura completata) + mappa delle ore reali
-  // consuntivate per ogni operazione. Usati nelle card del kiosk per la
-  // barra di progresso preventivo/consuntivo.
+  // hanno avuto almeno una timbratura completata). Le ore NON si leggono
+  // piu': la % di avanzamento e' stata tolta dal kiosk (23 dic).
   // Query mirata: solo sulle operazioni aperte attualmente in cache,
   // peso minimo anche se lo storico è grande.
   kioskState.opIniziate = new Set();
-  kioskState.opOreCons = {};       // operazione_id → ore consuntivate (sessioni chiuse)
   if (opIdsVive.length > 0) {
     try {
       const { data: sessChiuse, error: errIniz } = await sb
         .from('sessioni_lavoro')
-        .select('operazione_id, durata_secondi')
+        .select('operazione_id')
         .in('operazione_id', opIdsVive)
         .not('fine', 'is', null);
       if (errIniz) console.error('[KIOSK] Errore caricamento op iniziate:', errIniz);
       else (sessChiuse || []).forEach(s => {
         kioskState.opIniziate.add(s.operazione_id);
-        kioskState.opOreCons[s.operazione_id] =
-          (kioskState.opOreCons[s.operazione_id] || 0) + (s.durata_secondi || 0) / 3600;
       });
     } catch (e) {
       console.error('[KIOSK] Errore caricamento op iniziate:', e);
@@ -27342,10 +27337,9 @@ async function kioskLoadAll() {
 }
 
 // Applica al kiosk una sessione cambiata da un'altra postazione SENZA
-// riscaricare tutto. Oltre alla riga tiene aggiornate le due cose che
-// kioskLoadAll ricalcolava per la barra preventivo/consuntivo delle card.
+// riscaricare tutto. Oltre alla riga tiene aggiornato l'elenco delle
+// operazioni gia' iniziate, che kioskLoadAll calcola per le card.
 function kioskApplySessione(p) {
-  const oreDi = s => (s && s.fine && s.durata_secondi) ? s.durata_secondi / 3600 : 0;
   const id = (p.new && p.new.id) || (p.old && p.old.id);
   // La copia PRIMA della modifica va letta da state, non da p.old: senza
   // REPLICA IDENTITY FULL, p.old contiene solo la chiave primaria.
@@ -27354,8 +27348,6 @@ function kioskApplySessione(p) {
   const dopo = p.eventType === 'DELETE' ? null : state.sessioni.find(x => x.id === id);
   const opId = (dopo && dopo.operazione_id) || (prima && prima.operazione_id);
   if (!opId) return null;
-  const delta = oreDi(dopo) - oreDi(prima);
-  if (delta) kioskState.opOreCons[opId] = Math.max(0, (kioskState.opOreCons[opId] || 0) + delta);
   if (dopo && dopo.fine) kioskState.opIniziate.add(opId);
   return opId;
 }
@@ -28951,37 +28943,20 @@ function kioskInfoBlock(op, opts = {}) {
 }
 
 function kioskOpCard(o, opts = {}) {
-  // Stato avanzamento (se la commessa è già stata iniziata).
-  let stato = 'intonsa';
-  let oreCons = 0, orePrev = 0, perc = 0;
+  // ⚠ NIENTE % DI AVANZAMENTO QUI (23 dic, richiesta dei reparti: creava
+  // polemica). Ne' il numero, ne' la barra, ne' il bordo verde/giallo/rosso,
+  // che dicevano la stessa cosa. Resta solo "gia' iniziata", con un colore
+  // unico. L'avanzamento si guarda nel gestionale.
+  let stato = 'intonsa', avviso = null;
   if (kioskState.opIniziate.has(o.id)) {
-    oreCons = kioskState.opOreCons[o.id] || 0;
-    orePrev = ((o.quantita || 0) * (o.minuti_unitari || 0)) / 60;
-    if (orePrev > 0) {
-      perc = oreCons / orePrev;
-      if (oreCons > orePrev + tolleranzaOre(orePrev)) stato = 'prog-sfora';
-      else if (perc >= 0.9) stato = 'prog-vicino';
-      else                  stato = 'prog-ok';
-    } else {
+    if ((o.quantita || 0) * (o.minuti_unitari || 0) > 0) stato = 'iniziata';
+    else {
       stato = 'noprev';
+      avviso = el('span', {
+        class:'kop-noprev-chip',
+        title: 'Iniziata senza minuti unitari: nessun preventivo ore. Aggiornare in pianificazione.',
+      }, '⚠ no prev.');
     }
-  }
-
-  // Indicatore avanzamento compatto a destra della riga + barra in fondo.
-  let progEl = null, progBar = null;
-  if (stato === 'prog-ok' || stato === 'prog-vicino' || stato === 'prog-sfora') {
-    const percRound = Math.round(perc * 100);
-    const chipCls = stato === 'prog-sfora' ? 'sfora' : stato === 'prog-vicino' ? 'vicino' : '';
-    const tip = oreCons.toFixed(1) + 'h su ' + orePrev.toFixed(1) + 'h preventivate'
-      + (oreCons > orePrev + tolleranzaOre(orePrev) ? ' (sforamento +' + (oreCons - orePrev).toFixed(1) + 'h)' : '');
-    progEl = el('span', { class:'kop-prog-chip ' + chipCls, title: tip }, percRound + '%');
-    progBar = el('div', { class:'kop-rowbar', title: tip },
-      el('div', { class:'kop-progress-fill ' + chipCls, style:'width:' + Math.min(100, perc * 100) + '%;' }));
-  } else if (stato === 'noprev') {
-    progEl = el('span', {
-      class:'kop-prog-chip sfora',
-      title: 'Iniziata senza minuti unitari: nessun preventivo ore. Aggiornare in pianificazione.',
-    }, '⚠ no prev.');
   }
 
   // Nota (extra, solo dove presente)
@@ -29035,11 +29010,11 @@ function kioskOpCard(o, opts = {}) {
   // Pulsante "Riapri" per le schede completate (annulla "ho finito la mia fase").
   const footRight = opts.reopen
     ? el('div', { style:'display:flex;align-items:center;gap:10px;flex-shrink:0;' },
-        progEl,
+        avviso,
         el('button', { class:'kop-reopen-btn',
           onclick: (e) => { e.stopPropagation(); kioskRiapriManuale(o.id); } },
           '↩ Riapri'))
-    : progEl;
+    : avviso;
   const footer = el('div', { class:'kop-row-foot' }, prepInline, footRight);
   const rowClass = 'kiosk-op-row' + (stato !== 'intonsa' ? ' stato-' + stato : '');
   // Banner GRUPPO: la card rappresenta più commesse accorpate. Il tempo che
@@ -29053,7 +29028,7 @@ function kioskOpCard(o, opts = {}) {
       title:'Timbrando qui il tempo si divide sulle ' + voci.length + ' righe d’ordine in proporzione ai pezzi' },
       '⊞ Gruppo di ' + voci.length + ' — tempo diviso per pezzi su: ' + voci.join('  ·  '));
   }
-  const children = [ gruppoBanner, kioskInfoBlock(o), noteRow, fasiStrip, footer, progBar ];
+  const children = [ gruppoBanner, kioskInfoBlock(o), noteRow, fasiStrip, footer ];
 
   // Modalità sola lettura: riga non cliccabile.
   if (opts.readonly) {
@@ -29806,7 +29781,7 @@ function kioskGoToAttiva() {
 
 // Riga "prossima assegnata": contenitore + blocco-info standard (anteprima).
 function kioskProssimaRow(op) {
-  // Stesse informazioni delle righe di selezione (prep materiale, avanzamento,
+  // Stesse informazioni delle righe di selezione (prep materiale, note,
   // bordo di stato), ma in sola lettura: schermate simili = stesse info.
   return kioskOpCard(op, { readonly: true });
 }
