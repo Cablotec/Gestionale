@@ -519,7 +519,6 @@ input.search:focus{border-color:var(--acc);}
 .kiosk-op-row.kio-draggable:active{cursor:grabbing;}
 .kiosk-op-row.dragging{opacity:.45;border-color:var(--acc);}
 .kiosk-op-row.stato-iniziata{border-left-color:var(--blu);}
-.kiosk-op-row.stato-noprev{border-left-color:var(--yel);}
 .kop-row-foot{display:flex;align-items:center;justify-content:space-between;gap:14px;}
 .kop-reopen-btn{font-family:'JetBrains Mono',monospace;font-size:calc(12px + var(--fp));font-weight:700;color:var(--acc);background:rgba(212,255,78,.08);border:1px solid var(--acc);border-radius:6px;padding:6px 12px;cursor:pointer;flex-shrink:0;}
 .kop-prep-inline{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;font-family:'JetBrains Mono',monospace;font-size:calc(12px + var(--fp));color:var(--txt);}
@@ -527,7 +526,6 @@ input.search:focus{border-color:var(--acc);}
    barretta, perche sono due affermazioni diverse e non una frase sola. */
 .kop-mat-conto{font-weight:700;padding-left:10px;border-left:1px solid var(--brd);white-space:nowrap;}
 .kop-mat-conto.manca{border-left-color:var(--red);}
-.kop-noprev-chip{font-family:'JetBrains Mono',monospace;font-size:calc(13px + var(--fp));font-weight:700;color:var(--red);flex-shrink:0;}
 /* Striscia fasi PER-OPERATORE: cosa ha già chiuso (✓) e cosa gli resta (⏳) */
 .kop-fasi-strip{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;}
 .kop-fasi-label{font-family:'JetBrains Mono',monospace;font-size:calc(11px + var(--fp));color:var(--mut);letter-spacing:.06em;text-transform:uppercase;}

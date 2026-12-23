@@ -28947,17 +28947,8 @@ function kioskOpCard(o, opts = {}) {
   // polemica). Ne' il numero, ne' la barra, ne' il bordo verde/giallo/rosso,
   // che dicevano la stessa cosa. Resta solo "gia' iniziata", con un colore
   // unico. L'avanzamento si guarda nel gestionale.
-  let stato = 'intonsa', avviso = null;
-  if (kioskState.opIniziate.has(o.id)) {
-    if ((o.quantita || 0) * (o.minuti_unitari || 0) > 0) stato = 'iniziata';
-    else {
-      stato = 'noprev';
-      avviso = el('span', {
-        class:'kop-noprev-chip',
-        title: 'Iniziata senza minuti unitari: nessun preventivo ore. Aggiornare in pianificazione.',
-      }, '⚠ no prev.');
-    }
-  }
+  // Via anche «no prev.» (24 dic): i minuti mancanti li mette l'ufficio.
+  const iniziata = kioskState.opIniziate.has(o.id);
 
   // Nota (extra, solo dove presente)
   const noteRow = o.note ? el('div', { class:'kop-note-row', title: o.note }, '✎ ' + o.note) : null;
@@ -29010,13 +29001,12 @@ function kioskOpCard(o, opts = {}) {
   // Pulsante "Riapri" per le schede completate (annulla "ho finito la mia fase").
   const footRight = opts.reopen
     ? el('div', { style:'display:flex;align-items:center;gap:10px;flex-shrink:0;' },
-        avviso,
         el('button', { class:'kop-reopen-btn',
           onclick: (e) => { e.stopPropagation(); kioskRiapriManuale(o.id); } },
           '↩ Riapri'))
-    : avviso;
+    : null;
   const footer = el('div', { class:'kop-row-foot' }, prepInline, footRight);
-  const rowClass = 'kiosk-op-row' + (stato !== 'intonsa' ? ' stato-' + stato : '');
+  const rowClass = 'kiosk-op-row' + (iniziata ? ' stato-iniziata' : '');
   // Banner GRUPPO: la card rappresenta più commesse accorpate. Il tempo che
   // timbri qui si divide in parti uguali su tutte quelle elencate.
   let gruppoBanner = null;
