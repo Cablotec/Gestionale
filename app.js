@@ -26948,24 +26948,6 @@ const PAUSA_PRANZO_MIN = 30;
 // cambia un dato — cambia solo il traffico.
 const PAUSA_CHECK_MS = 5 * 60 * 1000;
 
-function setupKioskExitButton() {
-  const btn = document.getElementById('kiosk-exit-btn');
-  if (!btn) return;
-  // Se la tab è stata aperta da window.open(), window.opener è valorizzato
-  // e window.history.length è tipicamente 1 (nessuna navigazione precedente)
-  const apertaDaTabAdmin = !!window.opener;
-  if (apertaDaTabAdmin) {
-    btn.textContent = '✕ Chiudi tab';
-    btn.title = 'Chiudi la tab kiosk e torna alla tua sessione admin';
-    btn.href = '#';
-    btn.onclick = (e) => {
-      e.preventDefault();
-      window.close();
-    };
-  }
-  // Altrimenti: lascia comportamento default (href="./" porta all'app)
-}
-
 // Chiude automaticamente le sessioni di lavoro per la pausa pranzo.
 // Logica: per ogni sessione aperta (fine = NULL), se è iniziata prima
 // delle 12:30 di un certo giorno *passato* (es. oggi alle 9, o ieri alle 11),
@@ -27127,9 +27109,6 @@ function mostraAccessoPostazione(messaggio) {
 }
 
 async function kioskInit() {
-  // Setup bottone "Admin": se la tab è stata aperta da window.open, "chiudi tab"; altrimenti naviga
-  setupKioskExitButton();
-
   // Controlla se c'è già una sessione attiva. Se sì (es. admin che apre il kiosk),
   // usa quella sessione invece di forzare il login kiosk.
   let sessioneEsistente = null;
