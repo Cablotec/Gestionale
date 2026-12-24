@@ -22148,7 +22148,7 @@ function openOperazioneModal(o, opts) {
   o = o || {
     cliente_id:'', articolo_id:'', numero_ordine:'', numero_op:'', riferimento_cliente:'', pos:'',
     quantita:1, minuti_unitari:0,
-    scadenza:'', cl_consegna_materiali:'',
+    scadenza:'',
     stato:'aperta', stato_preparazione:'vuoto', note:'',
     consegnato_il:'', giustificazione_ritardo:'', nc_post_consegna:'', responsabilita:'',
   };
@@ -23750,8 +23750,6 @@ function openOperazioneModal(o, opts) {
             : 'Data calcolata automaticamente. Clicca il lucchetto per forzarla.')),
     ),
     el('div', { class:'frow' },
-      el('div', { class:'field' }, el('label', {}, 'Consegna materiali entro'),
-        el('input', { type:'date', name:'cl_consegna_materiali', value:o.cl_consegna_materiali||'' })),
       el('div', { class:'field' }, el('label', {}, 'Stato'), selStato),
     ),
     el('div', { class:'field' }, el('label', {}, 'Note'),
@@ -25073,7 +25071,6 @@ function openOperazioneModal(o, opts) {
         inizio_manuale: (form._inizioBloccato && form._inizioBloccato())
           ? (fd.get('inizio') || null)
           : null,
-        cl_consegna_materiali: fd.get('cl_consegna_materiali') || null,
         stato: fd.get('stato') || 'aperta',
         stato_preparazione: fd.get('stato_preparazione') || 'vuoto',
         note: (fd.get('note')||'').trim() || null,
